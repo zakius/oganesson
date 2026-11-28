@@ -1192,7 +1192,9 @@ class Relaunched:
 class Server:
     """A local HTTP server. `routes` maps a path to (status, headers, body), or
     to a function of the request's headers that returns them; a header whose
-    value is a list is sent once for each value (Set-Cookie). With `tls`, a
+    value is a list is sent once for each value (Set-Cookie). A body that is
+    an iterable of bytes, not bytes, is sent in its parts, each as soon as it
+    comes (a page that loads slowly). With `tls`, a
     (certificate, key) pair of files, it speaks HTTPS; with `ipv6`, it listens
     on ::1 instead of 127.0.0.1. `requests` lists the paths the browser asked for, in order; `headers` maps a
     path to the headers of its last request, and `bodies` to the body of its
@@ -1232,9 +1234,16 @@ class Server:
                 for key, value in headers.items():
                     for each in value if isinstance(value, list) else [value]:
                         self.send_header(key, each)
-                self.send_header('Content-Length', str(len(body)))
+                if isinstance(body, bytes):
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                # A body in parts: each goes as it comes, and the closed
+                # connection ends the body.
                 self.end_headers()
-                self.wfile.write(body)
+                for part in body:
+                    self.wfile.write(part)
 
             def log_message(self, *args):
                 pass
