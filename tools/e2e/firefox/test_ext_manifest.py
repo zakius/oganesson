@@ -95,7 +95,7 @@ class ManifestTest(FirefoxTest):
         extension.startup()
 
         # The warnings that chrome://extensions shows.
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         self.is_(len(warnings), 1, 'Got the expected number of manifest warnings')
 
         expected_message = 'Reading manifest: Warning processing background.wrong_prop'
@@ -128,7 +128,7 @@ class ManifestTest(FirefoxTest):
         self.is_(info['name'],
                  '123456789_123456789_123456789_123456789_123456789_123456789_123456789_12345',
                  'Name should be truncated')
-        self.is_(info['installWarnings'],
+        self.is_(self.browser.install_warnings(extension.id),
                  ['Reading manifest: Warning processing "name": must be shorter than 75'],
                  'Expected error message when the name is too long')
         extension.unload()
@@ -209,7 +209,7 @@ class ManifestTest(FirefoxTest):
         extension.startup()
 
         info = self.browser.extension_info(extension.id)
-        self.is_(info['installWarnings'], [], 'expected no warnings')
+        self.is_(self.browser.install_warnings(extension.id), [], 'expected no warnings')
 
         self.check(self.get_addon_by_id(extension.id), 'got an add-on')
         # The ID that the browser takes from the Gecko ID: the manifest has no
@@ -406,7 +406,7 @@ class ManifestTest(FirefoxTest):
         extension.startup()
 
         self.check(self.get_addon_by_id(extension.id), 'Add-on is installed')
-        self.is_(self.browser.extension_info(extension.id)['installWarnings'], [],
+        self.is_(self.browser.install_warnings(extension.id), [],
                  'expected no warnings')
 
         extension.unload()
@@ -431,7 +431,7 @@ class ManifestTest(FirefoxTest):
         extension = self.load_extension(manifest=manifest, use_addon_manager='temporary')
         extension.startup()
 
-        self.is_(self.browser.extension_info(extension.id)['installWarnings'],
+        self.is_(self.browser.install_warnings(extension.id),
                  [
                      'Reading manifest: Warning processing browser_specific_settings.gecko.'
                      'aPropThatIsNotSupported: An unexpected property was found in the '

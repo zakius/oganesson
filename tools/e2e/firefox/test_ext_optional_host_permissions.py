@@ -59,7 +59,7 @@ class OptionalHostPermissionsTest(FirefoxTest):
                                         files={'request.html': '<!DOCTYPE html>'})
         extension.startup()
 
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         page = self.open_tab(f'chrome-extension://{extension.id}/request.html')
         try:
             candidates = optional_host_permissions or []

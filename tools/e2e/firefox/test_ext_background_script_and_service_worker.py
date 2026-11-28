@@ -46,7 +46,7 @@ class BackgroundScriptAndServiceWorkerTest(FirefoxTest):
         self.is_(extension.await_message('from_bg'), expected_background_type,
                  'Expected background type')
 
-        self.is_(self.browser.extension_info(extension.id)['installWarnings'],
+        self.is_(self.browser.install_warnings(extension.id),
                  list(expected_manifest_warnings), 'Expected manifest warnings')
 
         extension.unload()

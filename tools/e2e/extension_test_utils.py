@@ -681,7 +681,7 @@ class FirefoxTest(BrowserTest):
             extension.startup()
         except RuntimeError as refused:
             return {'error': str(refused), 'errors': [str(refused)]}
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         extension.unload()
         return {'error': None, 'errors': warnings}
 

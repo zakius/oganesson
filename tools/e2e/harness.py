@@ -987,6 +987,15 @@ class Browser:
         finally:
             self.close_target(page)
 
+    def install_warnings(self, extension_id):
+        """The add-on's install warnings, which are Firefox's manifest
+        warnings. In developer mode chrome://extensions has its error console
+        on and gives them as `manifestErrors`, recorded when the add-on
+        installs, and leaves `installWarnings` empty. An add-on from
+        --load-extension shows none in either."""
+        info = self.extension_info(extension_id)
+        return info['installWarnings'] + [e['message'] for e in info['manifestErrors']]
+
     def extension_errors(self, extension_id):
         """The add-on's errors: the warnings and errors chrome://extensions
         shows, then its console messages (the `CONSOLE` lines of browser.log,

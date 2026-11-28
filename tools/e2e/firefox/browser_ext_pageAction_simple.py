@@ -98,7 +98,7 @@ class PageActionSimpleTest(FirefoxTest):
     }'''))
 
         extension.startup()
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         self.check(any(re.search(r'Reading manifest: Warning processing page_action.unrecognized_property: '
                                  'An unexpected property was found', w) for w in warnings),
                    f'the unrecognized property is warned about - Actual: {warnings}')

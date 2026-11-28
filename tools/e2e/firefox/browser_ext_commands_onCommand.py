@@ -292,7 +292,7 @@ class CommandsOnCommandTest(FirefoxTest):
         extension.startup()
         extension.await_message('ready')
 
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         self.check(any(re.search(r'Reading manifest: Warning processing commands.*.unrecognized_property: '
                                  'An unexpected property was found', w) for w in warnings),
                    f'the unrecognized property is warned about - Actual: {warnings}')

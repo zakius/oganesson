@@ -78,7 +78,7 @@ class BrowserActionSimpleTest(FirefoxTest):
             extension.await_message('popup')
             self.browser.close_target(popup)
 
-        warnings = self.browser.extension_info(extension.id)['installWarnings']
+        warnings = self.browser.install_warnings(extension.id)
         expected = (f'Reading manifest: Warning processing {action}.unrecognized_property: '
                     'An unexpected property was found')
         self.check(any(expected in warning for warning in warnings),
