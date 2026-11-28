@@ -6,8 +6,7 @@ equal in this browser are read from its profile prefs (chrome://prefs-internals)
 and given in Firefox's form (FIREFOX_PREFS); the class's `prefs` set them first,
 as Firefox's test sets its prefs. The checks of the others are left out, since
 this browser has no such setting: the cache (browser.cache.*), the events that
-may open pop-ups (dom.popup_allowed_events), when the context menu opens
-(ui.context_menus.after_mouseup), double-click to close a tab, opening
+may open pop-ups (dom.popup_allowed_events), double-click to close a tab, opening
 bookmarks, searches and address bar results in new tabs, the content colour
 scheme, document fonts, zoom, colour management and vertical tabs. Left out
 too: AddonTestUtils' start and stop of Gecko's add-on manager.
@@ -65,6 +64,9 @@ FIREFOX_PREFS = {
     'browser.tabs.insertAfterCurrent':
         lambda prefs: prefs['helium']['browser']['new_tab_next_to_active']['value'],
     'browser.display.document_color_use': document_color_use,
+    # The pref that browserSettings.contextMenuShowEvent sets (dubna#94).
+    'ui.context_menus.after_mouseup':
+        lambda prefs: prefs['firefox_add_ons']['context_menu_on_mouse_up']['value'],
 }
 
 

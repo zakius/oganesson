@@ -1173,7 +1173,7 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
         await browser.browserSettings.overrideContentColorScheme.set({value: 'system'}),
         await browser.browserSettings.zoomSiteSpecific.clear({}),
     ];
-    return {settings, results: results.map(result => result === undefined),
+    return {settings, results: results.map(String),
             after: (await browser.browserSettings.contextMenuShowEvent.get({})).value,
             verticalTabs: 'verticalTabs' in browser.browserSettings,
             warnings: await browser.management.getPermissionWarningsByManifest(JSON.stringify(
@@ -1185,7 +1185,8 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
 class FirefoxBrowserSettingsTest(BrowserTest):
     """Firefox's browserSettings, read-only: get() gives each setting's value
     in this browser, from its pref where it has one; set() and clear() change
-    nothing and resolve without a value, which reads as Firefox's false."""
+    nothing and resolve without a value, which reads as Firefox's false. The
+    add-on sets contextMenuShowEvent (FirefoxContextMenuShowEventTest)."""
     prefs = {
         **DEVELOPER_MODE,
         'homepage': 'https://example.org/start',
@@ -1243,16 +1244,104 @@ class FirefoxBrowserSettingsTest(BrowserTest):
             'zoomFullPage': True,
             'zoomSiteSpecific': True,
         })
-        self.assertEqual({setting['levelOfControl'] for setting in result['settings'].values()},
-                         {'not_controllable'})
-        self.assertEqual(result['results'], [True, True, True])
-        self.assertEqual(result['after'], 'mousedown')
+        controls = {name: setting['levelOfControl'] for name, setting in result['settings'].items()}
+        self.assertEqual(controls.pop('contextMenuShowEvent'), 'controllable_by_this_extension')
+        self.assertEqual(set(controls.values()), {'not_controllable'})
+        self.assertEqual(result['results'], ['true', 'undefined', 'undefined'])
+        self.assertEqual(result['after'], 'mouseup')
         # Tree Style Tab checks for it: this browser has no equal.
         self.assertFalse(result['verticalTabs'])
-        # The home page and another add-on's new tab page are no one's
-        # business without a warning, as in Firefox.
-        self.assertEqual(result['warnings'], ['Read and change user and device settings'])
+        # Firefox's warning.
+        self.assertEqual(result['warnings'], ['Read and modify browser settings'])
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+# Logs the right button's events in `seen`; the page leaves the context menu
+# to the browser.
+CONTEXT_MENU_PAGE = (b'<!doctype html><title>Context menu</title><body style="height:100vh">'
+                     b'<script>self.seen = []; for (const t of ["mousedown", "mouseup",'
+                     b' "contextmenu"]) addEventListener(t, e => e.button == 2 && seen.push(t),'
+                     b' true); self.clicked = false; addEventListener("click", () => clicked = true);'
+                     b'</script>')
+
+
+class FirefoxContextMenuShowEventTest(FirefoxTest):
+    """browserSettings.contextMenuShowEvent.set (dubna#94), as mouse gesture
+    add-ons (Gesturefy, Foxy Gestures) call it: with "mouseup", a right button
+    press in a page already open opens no context menu, and its release opens
+    it. clear(), and the add-on's removal, give the menu back to the press,
+    Chromium's default on Linux. The browser's own gestures are off, as for
+    such an add-on, so the press reaches the page when it is made."""
+    prefs = {'oganesson': {'mouse_gestures': {}}}
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, CONTEXT_MENU_PAGE)}
+
+    def button(self, action):
+        """A real right button press or release ("mousedown", "mouseup") in
+        the page, and the page's events once it has the button's own."""
+        x, y = self.browser.wait_view('ContentsWebView').center
+        self.browser.xdotool('mousemove', str(x), str(y), action, '3')
+
+        # Blink sends contextmenu in the same task as the button's event, so
+        # once that is in, so is a contextmenu that comes with it.
+        def seen():
+            events = self.page.eval('seen')
+            return action in events and events
+        return wait_for(seen, what=f'the {action} in the page')
+
+    def menu_on_press(self):
+        """A right button press opens the context menu."""
+        self.page.eval('seen = []')
+        self.assertEqual(self.button('mousedown'), ['mousedown', 'contextmenu'])
+        head.open_menus(self)
+        # The open menu would take the release.
+        head.close_context_menu(self)
+        self.browser.xdotool('mouseup', '3')
+
+    def test_context_menu_show_event(self):
+        self.page = self.open_tab('http://example.com/page')
+        self.page.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
+        # Left clicks until the page has one, as the gesture tests click
+        # first: the first press on a new display never reaches the page,
+        # and the checks below count each press.
+        contents = self.browser.wait_view('ContentsWebView')
+
+        def clicked():
+            self.browser.click_view(contents)
+            return self.page.eval('clicked')
+        wait_for(clicked, what='a click in the page')
+        extension = self.load_extension(
+            manifest={'permissions': ['browserSettings']},
+            background=JS('''function background() {
+              const setting = browser.browserSettings.contextMenuShowEvent;
+              browser.test.onMessage.addListener(async (msg, value) => {
+                const result = msg == "set" ? await setting.set({value}) : await setting.clear({});
+                browser.test.sendMessage(msg, {result: result ?? null, setting: await setting.get({})});
+              });
+            }'''))
+        extension.startup()
+
+        extension.send_message('set', 'mouseup')
+        self.assertEqual(extension.await_message('set'), {
+            'result': True,
+            'setting': {'value': 'mouseup', 'levelOfControl': 'controlled_by_this_extension'}})
+        self.assertEqual(self.button('mousedown'), ['mousedown'])
+        self.assertEqual(self.browser.menus(), [])
+        self.assertEqual(self.button('mouseup'), ['mousedown', 'mouseup', 'contextmenu'])
+        head.open_menus(self)
+        head.close_context_menu(self)
+
+        extension.send_message('clear')
+        self.assertEqual(extension.await_message('clear'), {
+            'result': None,
+            'setting': {'value': 'mousedown', 'levelOfControl': 'controllable_by_this_extension'}})
+        self.menu_on_press()
+
+        # The add-on's removal drops its value.
+        extension.send_message('set', 'mouseup')
+        self.assertEqual(extension.await_message('set')['setting']['value'], 'mouseup')
+        extension.unload()
+        self.menu_on_press()
 
 
 class FirefoxBrowserSettingsNewTabHomeTest(FirefoxBrowserSettingsTest):
