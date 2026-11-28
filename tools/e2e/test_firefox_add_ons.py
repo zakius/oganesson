@@ -507,6 +507,66 @@ class FirefoxLocaleTest(BrowserTest):
             background.close()
 
 
+
+def locale_folder_add_on(name, locale):
+    """An add-on whose only locale folder is _locales/`locale`, its default."""
+    return {
+        'manifest.json': json.dumps({
+            'manifest_version': 2,
+            'name': '__MSG_name__',
+            'version': '1',
+            'default_locale': locale,
+            'browser_specific_settings': {'gecko': {'id': f'firefox-locale-{name}@oganesson.test'}},
+            'background': {'scripts': ['background.js']},
+        }),
+        f'_locales/{locale}/messages.json': json.dumps({
+            'name': {'message': f'Firefox {locale} test add-on'},
+            'greeting': {'message': f'Hello from {locale}.'},
+        }),
+        'background.js': 'self.started = true;',
+    }
+
+
+class FirefoxLocaleFolderTest(BrowserTest):
+    """Locale folders as Firefox reads them (dubna#218): a default_locale
+    folder named as its language tag, "en-US", where Chromium reads "en_US",
+    and an unpacked add-on whose only folder is one that ICU doesn't know,
+    "jp". Chromium loads the first without its messages and refuses the
+    second."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-locale-folder-'))
+        cls.unpacked = {}
+        for name, locale in (('tag', 'en-US'), ('unknown', 'jp')):
+            xpi = cls.folder / f'{name}.xpi'
+            xpi.write_bytes(zipped(locale_folder_add_on(name, locale)))
+            cls.unpacked[locale] = unpack_xpi(xpi, cls.folder / name)
+        cls.browser_args = (f'--load-extension={",".join(map(str, cls.unpacked.values()))}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def check_messages(self, locale):
+        background = self.browser.extension_background(extension_id(self.unpacked[locale]))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            self.assertEqual(background.eval("browser.i18n.getMessage('greeting')"),
+                             f'Hello from {locale}.')
+            self.assertEqual(background.eval('browser.runtime.getManifest().name'),
+                             f'Firefox {locale} test add-on')
+        finally:
+            background.close()
+
+    def test_language_tag_folder(self):
+        self.check_messages('en-US')
+
+    def test_unknown_locale_folder(self):
+        self.check_messages('jp')
+
 SHORTCUTS_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
