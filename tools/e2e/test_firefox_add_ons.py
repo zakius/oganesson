@@ -6,6 +6,7 @@ the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 import hashlib
 import json
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -2555,6 +2556,7 @@ PROXY_ADD_ON = {
                 case 'nulled.test': return proxy;
                 case 'later.test': return proxy;
                 case 'ended.test': return [proxy, null, {type: 'gopher'}];
+                case 'bypassed.test': return proxy;
                 default: return {type: 'direct'};
             }
         };
@@ -2723,6 +2725,62 @@ class FirefoxProxyTest(BrowserTest):
         self.assertEqual(seen_after, len(seen))
         self.assertEqual(self.proxy.requests.count('/page'), pages)
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxProxyBypassTest(BrowserTest):
+    """Firefox's proxy.onRequest for a request to a host on the browser's
+    proxy exceptions (the bypass list of a fixed proxy, Firefox's
+    network.proxy.no_proxies_on): the add-on is asked, as in Firefox, and the
+    request goes direct whatever it answers. A host off the list takes the
+    add-on's proxy, as without exceptions."""
+
+    @classmethod
+    def setUpClass(cls):
+        page = (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Direct</title>direct')
+        cls.server = Server({'/page': page})
+        cls.proxy = Server({'/page': (200, {'Content-Type': 'text/html'},
+                                      b'<!doctype html><title>Through the proxy</title>proxied')})
+        # The browser's fixed proxy, which nothing reaches.
+        with socket.socket() as closed:
+            closed.bind(('127.0.0.1', 0))
+            port = closed.getsockname()[1]
+        cls.prefs = {'proxy': {'mode': 'fixed_servers', 'server': f'127.0.0.1:{port}',
+                               'bypass_list': 'bypassed.test'}}
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-bypass-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',
+                            f'--host-resolver-rules=MAP bypassed.test 127.0.0.1:{cls.server.port}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_bypassed_host(self):
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval(f'self.port = {self.proxy.port}')
+            bypassed = background.eval(f'{PROXY_FETCH}("http://bypassed.test/page")')
+            # The request doesn't wait for the add-on's answer.
+            wait_for(lambda: background.eval(
+                'self.seen.some(d => d.url === "http://bypassed.test/page")'),
+                what='proxy.onRequest for the bypassed host')
+            proxied = background.eval(f'{PROXY_FETCH}("http://proxied.test/page")')
+        finally:
+            background.close()
+        self.assertTrue(bypassed.endswith('</title>direct'), bypassed)
+        self.assertEqual(self.server.requests, ['/page'])
+        self.assertTrue(proxied.endswith('</title>proxied'), proxied)
+        self.assertEqual(self.proxy.headers['/page']['Host'], 'proxied.test')
+        self.assertEqual(self.proxy.requests, ['/page'])
 
 
 GECKO_ID = 'gecko-id@oganesson.test'
