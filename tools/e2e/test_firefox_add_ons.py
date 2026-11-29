@@ -1291,6 +1291,30 @@ CONTEXT_MENU_PAGE = (b'<!doctype html><title>Context menu</title><body style="he
                      b'</script>')
 
 
+class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
+    """browsingData.remove's hostnames (dubna#250) removes only the cookies
+    whose domain is a listed host, as in Firefox: not the rest of its site,
+    nor its subdomains' own cookies."""
+
+    def test_hostnames_cookies(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData', 'cookies', '<all_urls>']},
+            background=JS('''async function background() {
+              const set = (url, name, domain) =>
+                browser.cookies.set({url, name, value: "1", domain});
+              await set("https://a.example.com/", "host");
+              await set("https://a.example.com/", "domain", "a.example.com");
+              await set("https://example.com/", "site");
+              await set("https://b.a.example.com/", "sub");
+              await browser.browsingData.remove({hostnames: ["a.example.com"]}, {cookies: true});
+              const left = await browser.cookies.getAll({});
+              browser.test.sendMessage("left", left.map(c => c.name).sort());
+            }'''))
+        extension.startup()
+        self.assertEqual(extension.await_message('left'), ['site', 'sub'])
+        extension.unload()
+
+
 class FirefoxOptionsPageInTabTest(FirefoxTest):
     """browser_style in options_ui (dubna#150) is for the options page inline
     in the add-ons page, as in Firefox: the same page opened in a tab gets
