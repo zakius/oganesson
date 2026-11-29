@@ -402,6 +402,11 @@ class Extension:
             self.test.restart_browser()
         else:
             self.id = self.test.browser.pipe_call('Extensions.loadUnpacked', path=str(folder))['id']
+        # An add-on loaded again with the same ID upgrades the running one:
+        # the older wrapper's background is gone, and the add-on is this one's.
+        for other in self.test.extensions:
+            if other.id == self.id:
+                other.replaced = True
         # Only a loaded add-on is one that the test's end removes.
         self.state = 'running'
         self.test.extensions.append(self)
@@ -554,7 +559,8 @@ class Extension:
         the test, as in Firefox."""
         if self.state != 'running':
             raise AssertionError('Extension not running')
-        if check:
+        replaced = getattr(self, 'replaced', False)
+        if check and not replaced:
             self.flush()
         self.state = 'unloaded'
         self.test.extensions.remove(self)
@@ -580,7 +586,7 @@ class Extension:
                 wait_for(removed, interval=0.5, what='the add-on to go')
             finally:
                 browser.close_target(page)
-        else:
+        elif not replaced:
             self.test.browser.pipe_call('Extensions.uninstall', id=self.id)
         if check:
             self.test.assertEqual(json.dumps([m[0] for m in self.messages]), '[]',
