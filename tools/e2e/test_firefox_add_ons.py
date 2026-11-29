@@ -17,8 +17,9 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head
-from harness import (DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed, extension_id,
-                     signature_root_arg, signing_root, unpack_xpi, wait_for, zipped)
+from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
+                     extension_id, signature_root_arg, signing_root, unpack_xpi, wait_for,
+                     zipped)
 from test_google_lens import png
 
 MENUS_PAGE = f'{head.BASE}context.html'
@@ -567,6 +568,31 @@ class FirefoxLocaleFolderTest(BrowserTest):
 
     def test_unknown_locale_folder(self):
         self.check_messages('jp')
+
+
+class FirefoxLocaleFolderPackTest(unittest.TestCase):
+    """Pack extension of a folder with a gecko key (dubna#247): the .crx it
+    makes is never a Firefox add-on, so its locales get Chromium's checks,
+    which leave a folder named as its language tag, "pt-BR", unread. A broken
+    messages.json there still packs, as in Chromium."""
+
+    def setUp(self):
+        if not BINARY.is_file():
+            raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build')
+        self.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-locale-pack-'))
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def test_pack_skips_language_tag_folder(self):
+        source = self.folder / 'add-on'
+        files = {**locale_folder_add_on('pack', 'en'), '_locales/pt-BR/messages.json': '{'}
+        for name, text in files.items():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_text(text)
+        packed = subprocess.run([str(BINARY), f'--pack-extension={source}', '--no-message-box',
+                                 '--lang=en-US', f'--user-data-dir={self.folder / "profile"}'],
+                                capture_output=True, text=True, timeout=60)
+        self.assertTrue((self.folder / 'add-on.crx').is_file(),
+                        f'no .crx, exit {packed.returncode}: {packed.stdout}{packed.stderr}')
 
 SHORTCUTS_ADD_ON = {
     'manifest.json': json.dumps({
