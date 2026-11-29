@@ -1291,6 +1291,26 @@ CONTEXT_MENU_PAGE = (b'<!doctype html><title>Context menu</title><body style="he
                      b'</script>')
 
 
+class FirefoxOptionsPageInTabTest(FirefoxTest):
+    """browser_style in options_ui (dubna#150) is for the options page inline
+    in the add-ons page, as in Firefox: the same page opened in a tab gets
+    no extension.css, though browser_style defaults to true there."""
+
+    def test_options_page_in_tab(self):
+        extension = self.load_extension(
+            manifest={'options_ui': {'page': 'options.html'}},
+            files={'options.html': '<!doctype html><body>Options</body>'})
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/options.html')
+        try:
+            wait_for(lambda: page.eval('document.readyState') == 'complete',
+                     what='the options page')
+            self.assertEqual(page.eval('getComputedStyle(document.body).display'), 'block')
+        finally:
+            self.browser.close_target(page)
+        extension.unload()
+
+
 class FirefoxContextMenuShowEventTest(FirefoxTest):
     """browserSettings.contextMenuShowEvent.set (dubna#94), as mouse gesture
     add-ons (Gesturefy, Foxy Gestures) call it: with "mouseup", a right button
