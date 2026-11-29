@@ -91,23 +91,25 @@
            ?hidden="${this.getLeftMenuHidden_()}"
 --- a/chrome/browser/resources/settings/settings_ui/settings_ui.ts
 +++ b/chrome/browser/resources/settings/settings_ui/settings_ui.ts
-@@ -76,12 +76,15 @@ export class SettingsUiElement extends SettingsUiElementBase {
+@@ -74,6 +74,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
+ 
    static override get properties() {
      return {
-       toolbarSpinnerActive_: {type: Boolean},
 +      // oganesson: setup's page shows instead of Settings.
 +      setup_: {type: Boolean},
+       toolbarSpinnerActive_: {type: Boolean},
        narrow_: {type: Boolean},
        lastSearchQuery_: {type: String},
-       isSettingsRefresh2026_: {type: Boolean},
-     };
-   }
+@@ -91,6 +93,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
+ 
+   private activeTimer_: ActiveTimer|null = null;
  
 +  protected accessor setup_: boolean = false;
-   protected accessor toolbarSpinnerActive_: boolean = false;
-   protected accessor narrow_: boolean = false;
-   private accessor lastSearchQuery_: string = '';
-@@ -187,6 +190,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
++
+   private searchMetricsRecorder_: SearchMetricsRecorder =
+       new SearchMetricsRecorder();
+ 
+@@ -187,6 +191,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
    }
  
    override currentRouteChanged(route: Route) {
@@ -117,14 +119,14 @@
  
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -63,6 +63,7 @@
+@@ -62,6 +62,7 @@
+ #include "chrome/common/chrome_version.h"
  #include "chrome/common/pref_names.h"
  #include "chrome/common/webui_url_constants.h"
- #include "components/custom_handlers/protocol_handler_registry.h"
 +#include "components/browser_traffic/browser_traffic.h"
+ #include "components/custom_handlers/protocol_handler_registry.h"
  #include "components/helium_services/pref_names.h"
  #include "components/prefs/pref_service.h"
- #include "components/signin/public/base/signin_switches.h"
 @@ -661,8 +662,13 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
    bool no_first_run =
        base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun);
