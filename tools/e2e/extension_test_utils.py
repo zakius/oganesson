@@ -565,7 +565,12 @@ class Extension:
         self.state = 'unloaded'
         self.test.extensions.remove(self)
         self.test.unloaded.append(self)
-        if self.permanent:
+        if replaced:
+            # The add-on is the newer wrapper's, which removes it; a restart
+            # loads only its folder.
+            if self.permanent:
+                self.test.permanent.remove(self.folder)
+        elif self.permanent:
             # DevTools removes only the add-ons that it loaded: the user
             # removes this one, and confirms.
             self.test.permanent.remove(self.folder)
@@ -586,7 +591,7 @@ class Extension:
                 wait_for(removed, interval=0.5, what='the add-on to go')
             finally:
                 browser.close_target(page)
-        elif not replaced:
+        else:
             self.test.browser.pipe_call('Extensions.uninstall', id=self.id)
         if check:
             self.test.assertEqual(json.dumps([m[0] for m in self.messages]), '[]',

@@ -21,8 +21,8 @@ In test_contextualIdentity_extensions_enable_containers, the add-on that
 Firefox disables and enables runs its background again: the port waits for
 that run's notifyPass, so that its check counts. In
 test_contextualIdentity_preference_change, Firefox's second add-on has the
-first one's ID, so it upgrades the first; here it is a second add-on, whose
-background runs the same checks, and the port unloads both.
+first one's ID, so it upgrades the first, as it does here: the harness's
+first wrapper then leaves the add-on to the second, which removes it.
 test_contextualIdentity_event_page needs EVENT_PAGE_ARGS, and its restart of
 the add-on manager is a restart of the browser. After the restart, Firefox's
 event page waits for an event; this browser starts it as it loads the add-on,
