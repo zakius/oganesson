@@ -50,14 +50,11 @@
    if (enable_extensions) {
 --- a/chrome/browser/ui/web_applications/pwa_install_page_action.cc
 +++ b/chrome/browser/ui/web_applications/pwa_install_page_action.cc
-@@ -16,9 +16,11 @@
- #include "chrome/browser/ui/page_action/page_action_observer.h"
- #include "chrome/browser/ui/tabs/public/tab_features.h"
- #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
-+#include "chrome/browser/ui/web_applications/web_install_badge.h"
+@@ -19,6 +19,8 @@
  #include "chrome/browser/web_applications/web_app_constants.h"
  #include "chrome/browser/web_applications/web_app_helpers.h"
  #include "chrome/browser/web_applications/web_app_pref_guardrails.h"
++#include "chrome/browser/ui/web_applications/web_install_badge.h"
 +#include "chrome/browser/web_applications/web_install_request.h"
  #include "chrome/grit/generated_resources.h"
  #include "components/feature_engagement/public/feature_constants.h"
@@ -92,11 +89,13 @@
    }
 --- a/chrome/browser/ui/web_applications/pwa_install_page_action.h
 +++ b/chrome/browser/ui/web_applications/pwa_install_page_action.h
-@@ -131,6 +131,7 @@
+@@ -128,6 +128,7 @@
+   // Whether the IPH feature is enabled.
+   const bool iph_is_enabled_ = false;
  
++  base::CallbackListSubscription web_install_request_subscription_;
    base::CallbackListSubscription will_discard_contents_subscription_;
    base::CallbackListSubscription will_deactivate_subscription_;
-+  base::CallbackListSubscription web_install_request_subscription_;
  
    base::WeakPtrFactory<PwaInstallPageActionController> weak_ptr_factory_{this};
  };
