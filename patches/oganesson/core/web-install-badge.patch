@@ -97,8 +97,6 @@
    base::CallbackListSubscription will_discard_contents_subscription_;
    base::CallbackListSubscription will_deactivate_subscription_;
  
-   base::WeakPtrFactory<PwaInstallPageActionController> weak_ptr_factory_{this};
- };
 --- a/chrome/browser/web_applications/BUILD.gn
 +++ b/chrome/browser/web_applications/BUILD.gn
 @@ -416,6 +416,8 @@
