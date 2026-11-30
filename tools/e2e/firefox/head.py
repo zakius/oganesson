@@ -682,10 +682,11 @@ def page_action_button(test, extension):
 STAR = 2
 
 
-def bookmark_star(test):
-    """Chromium's bookmark star in the location bar, if it shows."""
+def bookmark_star(test, button):
+    """Chromium's bookmark star in the location bar of `button`'s window, if
+    it shows."""
     return next((view for view in test.browser.views('PageActionView', TooltipText='Bookmark this tab')
-                 if view.visible), None)
+                 if view.visible and view.widget == button.widget), None)
 
 
 def wait_page_action_button(test, extension):
@@ -693,21 +694,25 @@ def wait_page_action_button(test, extension):
     and stops moving: the location bar lays its items out anew as buttons
     come and go. The bookmark star, right of the button, can show after the
     page has loaded and after the button, and then moves the button left;
-    so the button settles together with the star, which every tab of a
-    normal window gets, once it shows (or STAR seconds after the button)."""
+    so the button settles together with the star once it shows. The star
+    doesn't show on the new tab page: after STAR seconds without it, the
+    button settles alone."""
     button = test.browser.wait_settled(lambda: page_action_button(test, extension),
                                        what="the add-on's page action button")
     try:
-        wait_for(lambda: bookmark_star(test), timeout=STAR, what='the bookmark star')
+        wait_for(lambda: bookmark_star(test, button), timeout=STAR, what='the bookmark star')
     except AssertionError:
-        return button
+        return test.browser.wait_settled(lambda: page_action_button(test, extension),
+                                         what="the add-on's page action button")
 
     def button_and_star():
         found = page_action_button(test, extension)
-        star = bookmark_star(test)
-        if found and star:
-            return [found, star]
-        return None
+        if not found:
+            return None
+        star = bookmark_star(test, found)
+        if not star:
+            return None
+        return [found, star]
 
     views = test.browser.wait_settled(button_and_star,
                                       what="the add-on's page action button and the bookmark star")
