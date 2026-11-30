@@ -390,9 +390,19 @@ class Extension:
     def startup(self):
         """Loads the add-on, and waits for its background to load."""
         folder = self.folder = self.test.browser.root / 'firefox-tests' / self.token
+        # Firefox starts an add-on with private access already granted, but
+        # here the grant reloads it (allow_in_incognito()). So the first
+        # load gets empty background scripts, and the background runs once,
+        # after the grant: a first run's private window, made while the
+        # add-on couldn't see it, stayed focused for the second one.
+        held = set()
+        if self.incognito_override == 'spanning' and not self.permanent:
+            held = self.background_scripts()
         for name, content in self.files.items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(content, bytes):
+            if name in held:
+                (folder / name).write_text('')
+            elif isinstance(content, bytes):
                 (folder / name).write_bytes(content)
             else:
                 (folder / name).write_text(content)
@@ -413,13 +423,25 @@ class Extension:
         if 'background' in self.manifest:
             self.test.wait_reports(lambda: self.ready, 'the background to load')
         if self.incognito_override == 'spanning':
+            for name in held:
+                (folder / name).write_text(self.files[name])
             self.allow_in_incognito(folder)
+
+    def background_scripts(self):
+        """The add-on's own background scripts, without the test API."""
+        background = self.manifest.get('background', {})
+        names = set(background.get('scripts', [])) - {TEST_API_FILE}
+        worker = background.get('service_worker')
+        if worker == 'fxtest-worker.js':
+            imported = re.findall(r'"/([^"]+)"', self.files[worker])
+            names |= set(imported) - {TEST_API_FILE}
+        return {name for name in names if isinstance(self.files.get(name), str)}
 
     def allow_in_incognito(self, folder):
         """incognitoOverride: "spanning": the user lets the add-on run in
-        private windows. That reloads it, so its background runs twice, where
-        Firefox's runs once. Its reports start again under a new token: those
-        of its first start, failures included, don't count."""
+        private windows. That reloads it, and its background scripts, empty
+        until then (startup()), run. Its reports start again under a new
+        token: those of its first load don't count."""
         first = self.token
         self.test.read_reports()
         self.test.failures[:] = [f for f in self.test.failures if f[0] != first]
