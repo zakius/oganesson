@@ -181,24 +181,24 @@ export class SettingsContainersPageElement extends
           <select class="md-select rich-select" id="newTabs"
               aria-label="[[i18n('containersNewTabs')]]"
               on-change="onNewTabsChange_">
-            <option value="" selected$="[[isEqual_('', newTabs_)]]">
+            <option value="" selected="[[isEqual_('', newTabs_)]]">
               <span class="rich-select-icon"></span>
               [[i18n('trafficControlNone')]]
             </option>
             <template is="dom-repeat" items="[[containers_]]">
               <option value="[[item.id]]"
-                  selected$="[[isEqual_(item.id, newTabs_)]]">
+                  selected="[[isEqual_(item.id, newTabs_)]]">
                 <span class="container-icon rich-select-icon"
                     style$="[[iconStyle_(item.icon, item.color)]]"></span>
                 [[item.name]]
               </option>
             </template>
             <option value="temporary"
-                selected$="[[isEqual_('temporary', newTabs_)]]">
+                selected="[[isEqual_('temporary', newTabs_)]]">
               <span class="rich-select-icon"></span>
               [[i18n('trafficControlTemporary')]]
             </option>
-            <option value="ask" selected$="[[isEqual_('ask', newTabs_)]]">
+            <option value="ask" selected="[[isEqual_('ask', newTabs_)]]">
               <span class="rich-select-icon"></span>
               [[i18n('containersNewTabsAsk')]]
             </option>
