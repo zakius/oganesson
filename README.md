@@ -34,7 +34,50 @@ Release builds are in a signed apt and dnf repository for x86-64-v2 machines. [d
 
 On Windows, an installer and a zip to unpack anywhere are on the [site](https://dubna.zakius.xyz/install.html#windows). They have no Authenticode signature. A per-user install updates itself; an all-users install updates by hand ([docs/windows.md](docs/windows.md)).
 
+[Verifying downloads](#verifying-downloads) has the keys that sign the packages.
+
 The browser keeps its own profile in `~/.config/oganesson`, separate from Helium's and Chromium's (on Windows, `%LOCALAPPDATA%\oganesson`). A profile in `~/.config/oganesson-focused`, its name before October 2026, moves there on the first start.
+
+## Verifying downloads
+
+The site also publishes the keys below, but someone who can change the site can change the keys and the files they sign. Compare the keys with this README too.
+
+### Linux
+
+The apt and dnf repository key, `oganesson packages`, signs the repository's metadata and each `.rpm`. Its fingerprint:
+
+```
+B039 7C2A 0CA2 9690 A77E 029D 4314 5B0A 1197 2D6E
+```
+
+Check the key before you add the repository ([docs/packages.md](docs/packages.md)), and check an `.rpm` from a [GitHub release](https://github.com/zakius/oganesson/releases) with the key:
+
+```sh
+curl -fsSL https://packages.zakius.xyz/oganesson.asc | gpg --show-keys --with-fingerprint
+sudo rpm --import https://packages.zakius.xyz/oganesson.asc
+rpm -K oganesson-*.rpm      # "digests signatures OK"
+```
+
+A `.deb` has no signature of its own: apt checks it against the repository's signed metadata.
+
+### Windows
+
+The update key signs each update, which the browser checks before it installs it. It also signs `SHA256SUMS`, which lists the installer, the zip and the update. Its public key, also in [windows/update-key.pem](windows/update-key.pem):
+
+```
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAQgYVC6XeOMGV9u0PCJ5sTaCsxGgBa/621CAkbecgR58=
+-----END PUBLIC KEY-----
+```
+
+Save it as `update-key.pem`. Download `SHA256SUMS` and `SHA256SUMS.sig` from [dubna.zakius.xyz/windows](https://dubna.zakius.xyz/windows/) next to the downloaded package, then check the signature and the package:
+
+```sh
+openssl pkeyutl -verify -pubin -inkey update-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+Git for Windows includes `openssl` and `sha256sum`. Without them, `certutil -hashfile <file> SHA256` prints the hash to find in `SHA256SUMS`, but that doesn't check the signature.
 
 ## Layout
 
