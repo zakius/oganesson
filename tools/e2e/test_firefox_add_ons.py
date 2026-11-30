@@ -2295,9 +2295,10 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         self.assertEqual(result['work']['colorCode'], '#ff9f00')
         self.assertEqual(result['errors'], ['Invalid contextual identity: firefox-container-none',
                                             'Invalid contextual identity: firefox-default'])
-        # The add-on may not reach incognito windows, as in Chromium.
+        # The add-on may not reach incognito windows, so Firefox's private
+        # store refuses it.
         self.assertEqual(result['cookies'],
-                         [None, 'Invalid cookie store id: "firefox-private".'])
+                         [None, 'Extension disallowed access to the private cookies storeId.'])
 
         original = self.settings_eval(
             "chrome.settingsPrivate.getPref('containers.list').then(p => p.value)")
@@ -2342,7 +2343,8 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
 
 
 # In a new incognito window: its tab's cookieStoreId, and the cookies API on
-# firefox-private and on an ID that is no store.
+# firefox-private and on an ID that is no store, which has no cookies, as in
+# Firefox.
 PRIVATE_STORE_CALLS = '''(async () => {
     if (!await browser.extension.isAllowedIncognitoAccess()) {
         return null;
@@ -2353,7 +2355,7 @@ PRIVATE_STORE_CALLS = '''(async () => {
     const result = {
         store: tab.cookieStoreId,
         cookies: [await error(browser.cookies.getAll({storeId: 'firefox-private'})),
-                  await error(browser.cookies.getAll({storeId: 'firefox-none'}))],
+                  await browser.cookies.getAll({storeId: 'firefox-none'}).then(c => c, e => e.message)],
     };
     await browser.windows.remove(window.id);
     return result;
@@ -2390,7 +2392,7 @@ class FirefoxPrivateCookieStoreTest(BrowserTest):
         finally:
             background.close()
         self.assertEqual(result, {'store': 'firefox-private',
-                                  'cookies': [None, 'Invalid cookie store id: "firefox-none".']})
+                                  'cookies': [None, []]})
 
 
 UPDATE_FILTER_ADD_ON = {
