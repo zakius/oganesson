@@ -2,9 +2,11 @@
 # Packs a built output folder for download into DEST/<version>: the .deb and .rpm packages and
 # the tarball (oganesson-<version>-x86_64-x86-64-v2_linux.tar.xz), all three from the same
 # stripped files and at the same time, made in the
-# packager images (linux/package/deb.Dockerfile and rpm.Dockerfile). linux/publish-repo.sh
-# uploads the packages. <version> is the packages' version-release; DEST/latest links to the one
-# just packed.
+# packager images (linux/package/deb.Dockerfile and rpm.Dockerfile). The .rpm is signed with the
+# package repository's key, from GNUPGHOME (default ~/.local/share/oganesson-repo/gnupg, as for
+# linux/publish-repo.sh), so `rpm -K` checks one on its own and dnf's gpgcheck=1 checks it.
+# linux/publish-repo.sh uploads the packages. <version> is the packages' version-release;
+# DEST/latest links to the one just packed.
 # Usage: linux/pack.sh [OUT_DIR] [DEST]   (default: the release build, work/dl)
 #        linux/pack.sh --prune DEST [KEEP]   (only the pruning below)
 set -euo pipefail
@@ -25,6 +27,9 @@ out="$(realpath "${1:-$root/work/helium-linux/build/src/out/Release}")"
 dest="$(realpath -m "${2:-$root/work/dl}")"
 # The packager images see the repository at /oganesson, so OUT_DIR must be in it.
 case "$out" in "$root"/*) ;; *) echo "pack.sh: $out is outside $root" >&2; exit 1 ;; esac
+export GNUPGHOME="${GNUPGHOME:-$HOME/.local/share/oganesson-repo/gnupg}"
+key="$(gpg --list-secret-keys --with-colons 'oganesson packages' | awk -F: '/^fpr/ { print $10; exit }')"
+[ -n "$key" ] || { echo "pack.sh: no signing key in $GNUPGHOME" >&2; exit 1; }
 stage="$(mktemp -d -p "$root/work")"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/packages"
@@ -55,6 +60,12 @@ rpm=$!
 wait "$tarball"
 wait "$rpm"
 rm "$stage/packages/$tar"
+# Signing changes the file, so it comes before anything takes the .rpm's checksum: the GitHub
+# release and the repository's metadata get the signed one. The container's gpg-agent ends
+# with the signing.
+"${run[@]}" -e GNUPGHOME=/gnupg -v "$GNUPGHOME:/gnupg" oganesson-rpm-packager sh -c \
+    'rpmsign --define "_gpg_name $0" --addsign "$1"/*.rpm && gpgconf --kill gpg-agent' \
+    "$key" "$packages"
 
 # DEST/<version> appears only once all the files are in it: they are copied
 # to <version>.part first, so a full DEST keeps the old folders.

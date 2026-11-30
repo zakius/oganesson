@@ -64,8 +64,8 @@ cat > "$work/tools/oganesson.repo" <<REPO
 name=oganesson
 baseurl=https://$REPO_DOMAIN/rpm
 enabled=1
-# The packages aren't signed; the signed repodata carries their checksums.
-gpgcheck=0
+# linux/pack.sh signs the packages, and the signed repodata carries their checksums.
+gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://$REPO_DOMAIN/oganesson.asc
 # dnf keeps metadata for 48 hours by default; builds come out several times a day.

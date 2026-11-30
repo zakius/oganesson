@@ -90,7 +90,7 @@ A merge to main only merges. To release, push a tag whose name starts with `rele
 python3 tools/e2e/firefox_tests.py      # stops on a test that passed in dubna's score and fails now
 python3 tools/e2e/corpus.py             # stops on an add-on lower than in dubna's score
 ./oganesson.py build --windows          # in the background; packages in work/dl/windows
-linux/pack.sh                           # then the GitHub release, with the Linux packages
+linux/pack.sh                           # signs the .rpm; then the GitHub release, with the Linux packages
 linux/publish-repo.sh                   # the server gets the metadata for the new .deb and .rpm
 windows/publish.sh                      # after the Windows packages join the GitHub release
 ```
