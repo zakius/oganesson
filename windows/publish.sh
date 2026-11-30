@@ -87,8 +87,9 @@ cat "$out/SHA256SUMS"
 ssh "$host" mkdir -p "$path"
 rsync --chmod=644 "$out/redirects.conf" "$target/"
 ssh "$host" "cd $site && docker compose exec -T site nginx -s reload"
-# The install page links to the site's names, so they must redirect before the packages go.
-link="$(curl -sS -o /dev/null -w '%{redirect_url}' https://dubna.zakius.xyz/windows/oganesson-windows-x64-installer.exe)"
+# The install page links to the site's names, so they must redirect before the packages go. The
+# query string gets past Cloudflare's cache, which can hold the name's earlier answer.
+link="$(curl -sS -o /dev/null -w '%{redirect_url}' "https://dubna.zakius.xyz/windows/oganesson-windows-x64-installer.exe?$tag")"
 [ "$link" = "$release/$installer" ] || { echo "publish.sh: the site's installer link goes to '$link', not the" \
     "GitHub release: has the server dubna's site/server/nginx.conf, which includes windows/redirects.conf?" >&2; exit 1; }
 rsync -a "$root/windows/update-key.pem" "$target/"
