@@ -2332,8 +2332,8 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
 
     def test_site_associations(self):
         """An add-on's site association is a rule in Traffic Control's list,
-        which Settings shows, and a rule the user adds there is an association
-        the add-on hears of (dubna#113)."""
+        which Settings shows, and a rule for one host that the user adds there
+        is an association the add-on hears of (dubna#113)."""
         def rules():
             return self.settings_eval(
                 "chrome.settingsPrivate.getPref('containers.traffic_control').then(p => p.value)")
@@ -2345,9 +2345,11 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
                 "{site: 'Shop.Example', cookieStoreId: 'firefox-container-shopping'})")
             self.assertIn({'url_filter': '.shop.example', 'container': 'shopping', 'enabled': True},
                           rules())
-            # As the user adds a rule in Settings.
+            # As the user adds rules in Settings: one for a host alone, an
+            # association, and one for a site and its subdomains, which isn't.
             self.set_pref('containers.traffic_control', rules() + [
-                {'url_filter': 'mail.example', 'container': 'work', 'enabled': True}])
+                {'url_filter': '.mail.example', 'container': 'work', 'enabled': True},
+                {'url_filter': 'news.example', 'container': 'work', 'enabled': True}])
             events = wait_for(lambda: (lambda e: len(e) >= 2 and e)(
                 self.background_eval('self.siteEvents')), what='the two association events')
             self.assertEqual(events, [
