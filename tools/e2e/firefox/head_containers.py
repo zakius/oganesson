@@ -49,9 +49,10 @@ def remove(test, container_id):
 
 def set_site_association(test, site, container_id):
     """ContextualIdentityService.setSiteAssociation(site, userContextId): a
-    Traffic Control rule that opens `site` in the container."""
+    Traffic Control rule that opens the host `site` alone in the container,
+    ".site" ("site" would match its subdomains too)."""
     rules = get_pref(test, 'containers.traffic_control')
-    rules.append({'url_filter': site, 'container': container_id, 'enabled': True})
+    rules.append({'url_filter': '.' + site, 'container': container_id, 'enabled': True})
     set_pref(test, 'containers.traffic_control', rules)
 
 
@@ -59,5 +60,5 @@ def remove_site_association(test, site):
     """ContextualIdentityService.removeSiteAssociation(site): the rule for
     `site` goes."""
     rules = get_pref(test, 'containers.traffic_control')
-    kept = [rule for rule in rules if rule['url_filter'] != site]
+    kept = [rule for rule in rules if rule['url_filter'] != '.' + site]
     set_pref(test, 'containers.traffic_control', kept)
