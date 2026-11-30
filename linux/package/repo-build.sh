@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs on the repository server for linux/publish-repo.sh, in DIR (default
-# ~/pkgrepo): stages the repository of the packages in src/<version>/ in next/,
-# with unsigned metadata, made in the packager images.
+# Runs on the build machine for linux/publish-repo.sh, in DIR (its work/repo):
+# stages the repository of the packages in src/<version>/ in next/, with
+# unsigned metadata, made in the packager images.
 set -euo pipefail
-cd "${1:-$HOME/pkgrepo}"
+cd "$1"
 for format in deb rpm; do
     docker build -q -t "oganesson-$format-packager" -f "tools/$format.Dockerfile" tools > /dev/null
 done

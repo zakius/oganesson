@@ -108,8 +108,8 @@ jobs:
             gh release create "$TAG" "${assets[@]}" --target "$RELEASE_SHA" \
                 --title "oganesson $VERSION ($RELEASE)" --notes-file work/release-notes.md
           fi
-      # The token is for the download links that let the server fetch the packages from the
-      # GitHub release (tools/from-github.sh).
+      # The token is for checking that the GitHub release has the packages, which the repository's
+      # downloads redirect to.
       - name: Linux packages, to the repository
         env:
           GH_TOKEN: ${{ github.token }}

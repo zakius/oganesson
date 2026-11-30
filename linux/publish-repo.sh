@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Publishes DL's version folders (linux/pack.sh keeps the newest 3) as a signed
 # apt repository (deb/, flat) and dnf repository (rpm/) at https://REPO_DOMAIN.
-# Each folder's .deb and .rpm go to REPO_TARGET (HOST:DIR): the host downloads
-# the ones a GitHub release has (tools/from-github.sh) and rsync sends the other
-# new ones; linux/package/repo-build.sh makes the metadata there, and it comes
-# back here to be signed. DIR/www is served by
-# linux/package/repo-compose.yaml, whose nginx (linux/package/repo-nginx.conf)
-# sends a request for a build no longer there to its GitHub release. Machines set up with docs/packages.md update
-# from it with their normal system updates.
+# The server holds only the metadata: its nginx (linux/package/repo-nginx.conf)
+# sends every .deb and .rpm download to the same file in the GitHub release "v"
+# and the folder's name, where release.yml puts it first. So nothing is published
+# unless each release has its files with the same SHA-256. linux/package/repo-build.sh
+# makes the metadata here, from the files, and it is signed here; then it goes to
+# REPO_TARGET (HOST:DIR), as DIR/www, served by linux/package/repo-compose.yaml.
+# Machines set up with docs/packages.md update from it with their normal system
+# updates.
 # REPO_DOMAIN and REPO_TARGET come from the environment or from
 # ~/.local/share/oganesson-repo/repo.env. The signing key lives only in
 # GNUPGHOME (default ~/.local/share/oganesson-repo/gnupg).
@@ -27,25 +28,38 @@ dir="${target#*:}"
 export GNUPGHOME="${GNUPGHOME:-$config/gnupg}"
 key="$(gpg --list-secret-keys --with-colons 'oganesson packages' | awk -F: '/^fpr/ { print $10; exit }')"
 [ -n "$key" ] || { echo "publish-repo.sh: no signing key in $GNUPGHOME" >&2; exit 1; }
+github="$(cd "$root" && gh repo view --json nameWithOwner -q .nameWithOwner)"
 
-# repo-build.sh can run for minutes without output, as when it builds the
-# packager images; without keepalives the cloud network drops the idle
-# connection and ssh waits on it forever.
+# Without keepalives the cloud network can drop an idle connection, as while
+# docker compose pulls the nginx image, and ssh waits on it forever.
 keepalive=(-o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
-upload="$root/work/repo-upload"
-rm -rf "$upload"
-mkdir -p "$upload/src" "$upload/tools" "$upload/nginx"
+work="$root/work/repo"
+rm -rf "$work"
+mkdir -p "$work/src" "$work/tools" "$work/nginx"
 for version in "$dl"/[0-9]*-1.[0-9]*/; do
     case "$version" in *.part/) continue ;; esac
-    mkdir "$upload/src/$(basename "$version")"
-    ln "$version"oganesson_*.deb "$version"oganesson-*.rpm "$upload/src/$(basename "$version")/"
+    name="$(basename "$version")"
+    chromium="${name%%-*}"
+    mkdir "$work/src/$name"
+    ln "$version"oganesson_*.deb "$version"oganesson-*.rpm "$work/src/$name/"
+    assets="$(cd "$root" && gh release view "v$name" --json assets -q '.assets[] | "\(.name) \(.digest)"')" ||
+        { echo "publish-repo.sh: no GitHub release v$name" >&2; exit 1; }
+    for file in "$work/src/$name"/*; do
+        file="$(basename "$file")"
+        # The names repo-nginx.conf makes from the repository's names for them.
+        case "$file" in
+            "oganesson-$chromium-x86-64-v2.x86_64.rpm" | "oganesson_$chromium-x86-64-v2_amd64.deb") ;;
+            *) echo "publish-repo.sh: linux/package/repo-nginx.conf doesn't redirect to $file" >&2; exit 1 ;;
+        esac
+        grep -qxF "$file sha256:$(sha256sum < "$version$file" | cut -d ' ' -f 1)" <<< "$assets" ||
+            { echo "publish-repo.sh: the GitHub release v$name has no $file with this file's SHA-256" >&2; exit 1; }
+    done
 done
-cp -a "$root/linux/package/." "$upload/tools/"
-gpg --armor --export "$key" > "$upload/tools/oganesson.asc"
-github="$(cd "$root" && gh repo view --json nameWithOwner -q .nameWithOwner)"
-sed "s|@GITHUB@|$github|g" "$root/linux/package/repo-nginx.conf" > "$upload/nginx/default.conf"
-cat > "$upload/tools/oganesson.repo" <<REPO
+cp -a "$root/linux/package/." "$work/tools/"
+gpg --armor --export "$key" > "$work/tools/oganesson.asc"
+sed "s|@GITHUB@|$github|g" "$root/linux/package/repo-nginx.conf" > "$work/nginx/default.conf"
+cat > "$work/tools/oganesson.repo" <<REPO
 [oganesson]
 name=oganesson
 baseurl=https://$REPO_DOMAIN/rpm
@@ -57,28 +71,19 @@ gpgkey=https://$REPO_DOMAIN/oganesson.asc
 # dnf keeps metadata for 48 hours by default; builds come out several times a day.
 metadata_expire=1h
 REPO
-ssh "${keepalive[@]}" "$host" mkdir -p "$dir"
-# The host downloads what a GitHub release has, and rsync then sends only the rest.
-for version in "$upload"/src/*/; do
-    "$root/tools/from-github.sh" "$host" "$dir/src/$(basename "$version")" "$version"*
-done
-rsync -a --delete -e "ssh ${keepalive[*]}" "$upload/src" "$upload/tools" "$upload/nginx" "$target/"
-ssh "${keepalive[@]}" "$host" "cd $dir && cp tools/repo-compose.yaml compose.yaml &&
-    echo REPO_DOMAIN=$REPO_DOMAIN > .env && docker compose up -d --quiet-pull &&
-    docker compose exec -T packages nginx -s reload"
-ssh "${keepalive[@]}" "$host" bash "$dir/tools/repo-build.sh" "$dir"
+bash "$root/linux/package/repo-build.sh" "$work"
+next="$work/next"
+gpg --batch --yes -u "$key" --clearsign -o "$next/deb/InRelease" "$next/deb/Release"
+gpg --batch --yes -u "$key" -abs -o "$next/deb/Release.gpg" "$next/deb/Release"
+gpg --batch --yes -u "$key" --detach-sign --armor -o "$next/rpm/repodata/repomd.xml.asc" "$next/rpm/repodata/repomd.xml"
 
-sign="$root/work/repo-sign"
-rm -rf "$sign"
-mkdir -p "$sign"
-scp -q "${keepalive[@]}" "$target/next/deb/Release" "$target/next/rpm/repodata/repomd.xml" "$sign/"
-gpg --batch --yes -u "$key" --clearsign -o "$sign/InRelease" "$sign/Release"
-gpg --batch --yes -u "$key" -abs -o "$sign/Release.gpg" "$sign/Release"
-gpg --batch --yes -u "$key" --detach-sign --armor -o "$sign/repomd.xml.asc" "$sign/repomd.xml"
-scp -q "${keepalive[@]}" "$sign/InRelease" "$sign/Release.gpg" "$target/next/deb/"
-scp -q "${keepalive[@]}" "$sign/repomd.xml.asc" "$target/next/rpm/repodata/"
-# The new packages first, then the metadata naming them, with what's gone deleted last: www/
-# never has metadata that names a missing package.
-ssh "${keepalive[@]}" "$host" "cd $dir &&
-    rsync -a --include='*/' --include='*.deb' --include='*.rpm' --exclude='*' next/ www/ &&
-    rsync -a --delete-after --delay-updates next/ www/ && ls www/deb/*.deb"
+# The redirects first, then the metadata all at once, with the old metadata and any
+# package the server still had deleted last.
+ssh "${keepalive[@]}" "$host" mkdir -p "$dir/www"
+rsync -a --delete -e "ssh ${keepalive[*]}" "$work/nginx" "$target/"
+rsync -a -e "ssh ${keepalive[*]}" "$root/linux/package/repo-compose.yaml" "$target/compose.yaml"
+ssh "${keepalive[@]}" "$host" "cd $dir && echo REPO_DOMAIN=$REPO_DOMAIN > .env &&
+    docker compose up -d --quiet-pull && docker compose exec -T packages nginx -s reload"
+rsync -a --delete-after --delay-updates --delete-excluded --exclude='*.deb' --exclude='*.rpm' \
+    -e "ssh ${keepalive[*]}" "$next/" "$target/www/"
+(cd "$next/deb" && ls ./*.deb)
