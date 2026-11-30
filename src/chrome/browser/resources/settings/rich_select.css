@@ -11,14 +11,17 @@
 /* A select with the classes md-select and rich-select is a customizable
  * select (appearance: base-select), so an option can show an icon
  * (.rich-select-icon) and a description (.rich-select-description) besides
- * its name. Its first child is <button><selectedcontent></selectedcontent>
- * </button>, which shows the chosen option without its description. The
- * open list looks like cr-action-menu. The option's text must read well
- * alone, as screen readers and type-to-select use it: a
+ * its name. The open list looks like cr-action-menu. The option's text must
+ * read well alone, as screen readers and type-to-select use it: a
  * .rich-select-separator (": ") between the name and the description is in
- * that text but not shown. An option without an icon among options with one
- * keeps its name in line with a .rich-select-icon.rich-select-no-icon, which
- * the closed select leaves out. */
+ * that text but not shown. An empty .rich-select-icon keeps an option's name
+ * in line with the others'.
+ *
+ * The closed select shows the chosen option's text, and follows changes to
+ * it. With <button><selectedcontent></selectedcontent></button> as its first
+ * child it shows a copy of the option instead, without the description,
+ * which Blink makes only when the choice changes: use it only for options
+ * whose content never changes. */
 
 .md-select.rich-select,
 .md-select.rich-select::picker(select) {
@@ -51,7 +54,7 @@
 }
 
 .md-select.rich-select selectedcontent :is(.rich-select-description,
-    .rich-select-no-icon, .rich-select-separator) {
+    .rich-select-separator) {
   display: none;
 }
 

@@ -181,9 +181,8 @@ export class SettingsContainersPageElement extends
           <select class="md-select rich-select" id="newTabs"
               aria-label="[[i18n('containersNewTabs')]]"
               on-change="onNewTabsChange_">
-            <button><selectedcontent></selectedcontent></button>
             <option value="" selected$="[[isEqual_('', newTabs_)]]">
-              <span class="rich-select-icon rich-select-no-icon"></span>
+              <span class="rich-select-icon"></span>
               [[i18n('trafficControlNone')]]
             </option>
             <template is="dom-repeat" items="[[containers_]]">
@@ -196,11 +195,11 @@ export class SettingsContainersPageElement extends
             </template>
             <option value="temporary"
                 selected$="[[isEqual_('temporary', newTabs_)]]">
-              <span class="rich-select-icon rich-select-no-icon"></span>
+              <span class="rich-select-icon"></span>
               [[i18n('trafficControlTemporary')]]
             </option>
             <option value="ask" selected$="[[isEqual_('ask', newTabs_)]]">
-              <span class="rich-select-icon rich-select-no-icon"></span>
+              <span class="rich-select-icon"></span>
               [[i18n('containersNewTabsAsk')]]
             </option>
           </select>
@@ -311,14 +310,13 @@ export class SettingsContainersPageElement extends
             <select class="md-select rich-select" id="target"
                 aria-label="[[i18n('trafficControlOpenIn')]]"
                 on-change="onTargetChange_">
-              <button><selectedcontent></selectedcontent></button>
               <option value="" selected$="[[isEqual_('', editingRule_.container)]]">
-                <span class="rich-select-icon rich-select-no-icon"></span>
+                <span class="rich-select-icon"></span>
                 [[i18n('trafficControlNone')]]
               </option>
               <option value="temporary"
                   selected$="[[isEqual_('temporary', editingRule_.container)]]">
-                <span class="rich-select-icon rich-select-no-icon"></span>
+                <span class="rich-select-icon"></span>
                 [[i18n('trafficControlTemporary')]]
               </option>
               <template is="dom-repeat" items="[[containers_]]">

@@ -87,7 +87,6 @@ class RichSelectTest(BrowserTest):
 
         self.choose(page, select, 'work')
         wait_for(lambda: self.pref(page, 'containers.new_tab') == 'work', what='the pref set')
-        self.assertTrue(page.eval(f"!!{select}.querySelector('selectedcontent .container-icon')"))
         self.choose(page, select, '')
         wait_for(lambda: self.pref(page, 'containers.new_tab') == '', what='the pref cleared')
 
