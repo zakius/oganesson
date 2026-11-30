@@ -1,10 +1,10 @@
 # Package repository
 
-`linux/publish-repo.sh` publishes signed apt and dnf repositories with the 3 newest release builds, for x86-64-v2 machines. Below, `<domain>` is the repository's domain.
+`linux/publish-repo.sh` publishes signed apt and dnf repositories with the 3 newest release builds, for x86-64-v2 machines. The server holds only their metadata: the packages download from the GitHub releases. Below, `<domain>` is the repository's domain.
 
 ## Server setup
 
-The server needs Docker, a Traefik that routes containers by their labels on a `websecure` entry point, and a DNS record for `<domain>`. Packages exceed Cloudflare's proxy file size limits, so the record must not be proxied.
+The server needs Docker, a Traefik that routes containers by their labels on a `websecure` entry point, and a DNS record for `<domain>`. The server sends only metadata and redirects, so the record may be proxied by Cloudflare.
 
 On the build machine:
 
@@ -29,9 +29,9 @@ Back up `~/.local/share/oganesson-repo`. The key exists only there; with a new k
 2. `linux/pack.sh`
 3. `linux/publish-repo.sh`
 
-`pack.sh` makes the .deb with `dpkg-deb` in a Debian image and the .rpm with `rpmbuild` in a Fedora image (`linux/package/deb.Dockerfile`, `rpm.Dockerfile`), and the tarball next to them, all three from the same stripped files and at the same time. `publish-repo.sh` puts the .deb and .rpm of each kept version on `REPO_TARGET`. The server downloads the new ones from their GitHub release when they are there, and keeps a download only when its SHA-256 is the local file's (`tools/from-github.sh`); rsync sends the others. There, `linux/package/repo-build.sh` makes the repository metadata, which comes back to the build machine to be signed. `publish-repo.sh` also starts the server's compose project (`linux/package/repo-compose.yaml`), which serves the repository.
+`pack.sh` makes the .deb with `dpkg-deb` in a Debian image and the .rpm with `rpmbuild` in a Fedora image (`linux/package/deb.Dockerfile`, `rpm.Dockerfile`), and the tarball next to them, all three from the same stripped files and at the same time. `publish-repo.sh` checks that each kept version's GitHub release has its .deb and .rpm with the same SHA-256, and stops if one doesn't: `release.yml` posts the release first. It makes the repository metadata from the local files (`linux/package/repo-build.sh`, in the same images), signs it, and sends only the metadata to `REPO_TARGET`, where it starts the compose project that serves it (`linux/package/repo-compose.yaml`).
 
-The repository lists the 3 newest builds, but a machine downloads by the file names in the metadata it already has: Discover and GNOME Software install the updates they found hours or days earlier. So a request for a build the server no longer has goes to that build's GitHub release, which has the same file (`linux/package/repo-nginx.conf`); dnf and apt follow the redirect and check the file against their metadata's checksum. Before, such an update failed with a 404.
+The server's nginx sends each .deb and .rpm download to the same file in its build's GitHub release (`linux/package/repo-nginx.conf`); dnf and apt follow the redirect and check the file against their metadata's checksum. That holds for a build no longer in the repository too: a machine downloads by the file names in the metadata it already has, as Discover and GNOME Software install the updates they found hours or days earlier, and that used to fail with a 404 once the server deleted the build.
 
 ## Adding the repository
 
