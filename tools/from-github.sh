@@ -2,7 +2,7 @@
 # Has HOST download FILEs into its folder DIR from the GitHub release that already has them,
 # so they aren't sent from here a second time: the uplink here is the slowest part of a
 # release, and a server downloads from GitHub in seconds. A FILE's release is the tag "v" and
-# the name of FILE's folder, as release.yml names it. The repository is private, so HOST gets
+# the name of FILE's folder, as release.yml names it. HOST gets
 # GitHub's own download link for each file, which works for an hour, and never a token.
 # HOST keeps a download only when its SHA-256 is the local file's, and gives it the local
 # file's time, so that the caller's rsync skips it. The same rsync sends whatever this script
