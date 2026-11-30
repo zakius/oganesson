@@ -2343,8 +2343,8 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
 
 
 # In a new incognito window: its tab's cookieStoreId, a cookie set in
-# firefox-private and read back from it, and an ID that is no store, which
-# has no cookies, as in Firefox.
+# firefox-private and read back from it but not from firefox-default, and an
+# ID that is no store, which has no cookies, as in Firefox.
 PRIVATE_STORE_CALLS = '''(async () => {
     if (!await browser.extension.isAllowedIncognitoAccess()) {
         return null;
@@ -2358,6 +2358,7 @@ PRIVATE_STORE_CALLS = '''(async () => {
                                                    value: '1', storeId: 'firefox-private'})),
                   (await browser.cookies.getAll({storeId: 'firefox-private'}))
                       .map(c => [c.name, c.storeId]),
+                  (await browser.cookies.getAll({storeId: 'firefox-default'})).map(c => c.name),
                   await browser.cookies.getAll({storeId: 'firefox-none'}).then(c => c, e => e.message)],
     };
     await browser.windows.remove(window.id);
@@ -2395,7 +2396,7 @@ class FirefoxPrivateCookieStoreTest(BrowserTest):
         finally:
             background.close()
         self.assertEqual(result, {'store': 'firefox-private',
-                                  'cookies': [None, [['private', 'firefox-private']], []]})
+                                  'cookies': [None, [['private', 'firefox-private']], [], []]})
 
 
 UPDATE_FILTER_ADD_ON = {
