@@ -2293,10 +2293,10 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         self.assertEqual(result['all'][0], {
             'name': 'Personal', 'icon': 'fingerprint',
             'iconUrl': 'resource://usercontext-content/fingerprint.svg',
-            'color': 'blue', 'colorCode': '#37adff',
+            'color': 'blue', 'colorCode': '#455fe7',
             'cookieStoreId': 'firefox-container-personal'})
         self.assertEqual(result['named'], [result['work']])
-        self.assertEqual(result['work']['colorCode'], '#ff9f00')
+        self.assertEqual(result['work']['colorCode'], '#f4682c')
         self.assertEqual(result['errors'], ['Invalid contextual identity: firefox-container-none',
                                             'Invalid contextual identity: firefox-default'])
         # The add-on may not reach incognito windows, so Firefox's private
@@ -2315,7 +2315,7 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
                 self.background_eval('self.events')), what='the three events')
             self.assertEqual(self.background_eval(
                 "browser.contextualIdentities.get('firefox-container-test').then(c => c.colorCode)"),
-                '#51cd00')
+                '#008865')
         finally:
             self.set_pref('containers.list', original)
         # Putting the list back gives the three events the other way round,
