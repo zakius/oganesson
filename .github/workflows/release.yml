@@ -42,7 +42,7 @@ jobs:
       # "Firefox add-ons only"): about a second, no browser.
       - name: Firefox add-ons only
         run: cd "$MAIN" && python3 dubna/tools/firefox_gates.py
-      - name: Linux build and browser tests
+      - name: Linux build, unit tests and browser tests
         run: cd "$MAIN" && flock "$BUILDS_LOCK" sh -c './oganesson.py build --release && ./oganesson.py test --release'
       # All of Firefox's ported WebExtensions tests (dubna's webextensions/README.md, "Test
       # score"), before Windows takes the builds lock: a test that passed in the score committed

@@ -63,10 +63,12 @@ A build needs Linux x86-64, Python 3, Git, Docker, and room for a Chromium build
 ./oganesson.py check-patches --chromium-version 159.0.8154.13   # ours on the next milestone's beta
 ./oganesson.py build --release          # without --release: the dev build
 ./oganesson.py build --windows          # the Windows build and its packages (docs/windows.md)
-./oganesson.py test --release           # all browser tests, or name suites: toolbar web_app_links
+./oganesson.py test --release           # the unit tests, then all browser tests; or name suites: toolbar web_app_links
 ./oganesson.py test --release --repeat 10   # each test 10 times, listing the flaky ones
 ./oganesson.py run                      # the dev build, with the profile in work/profile
 ```
+
+A full `test` run first builds dubna's C++ unit tests, `containers_unittests` and `browser_traffic_unittests`, in the build's output folder in the builder container, and runs them. A failure stops the run before the browser tests. With suites named, only those suites run.
 
 The browser tests need Xvfb, xdotool and xwd, and use throwaway profiles. Each test class has its own browser and X display, so classes run side by side, as many as a quarter of the CPUs and at most eight (`-j`). `-j1` runs them one after another, with unittest's output as it comes.
 
@@ -86,7 +88,7 @@ A merge to main only merges. To release, push a tag whose name starts with `rele
 
 ```sh
 ./oganesson.py build --release
-./oganesson.py test --release
+./oganesson.py test --release           # dubna's unit tests, then the browser tests
 python3 tools/e2e/firefox_tests.py      # stops on a test that passed in dubna's score and fails now
 python3 tools/e2e/corpus.py             # stops on an add-on lower than in dubna's score
 ./oganesson.py build --windows          # in the background; packages in work/dl/windows

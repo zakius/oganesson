@@ -8,7 +8,8 @@ build:    prepares the Chromium tree in work/ (once per patch set) and builds it
 snapshot: makes work/ a btrfs snapshot of the shared base tree, so a first
           build reuses its sources and build cache.
 run:      starts the dev build with a profile in work/profile.
-test:     runs the end-to-end tests in tools/e2e against the dev build.
+test:     builds and runs dubna's C++ unit tests, then runs the end-to-end
+          tests in tools/e2e, against the dev build.
 stamp:    marks work/ as prepared for the current patches, after the same edit
           was made in the tree by hand, so build doesn't reset it. Refuses
           when a patch or new file changed since the last stamp isn't in
@@ -72,6 +73,10 @@ IMAGE = 'oganesson-builder'
 WINDOWS_IMAGE = 'oganesson-windows-builder'
 MOUNT = '/oganesson'
 WORK_MOUNT = '/work'
+# dubna's C++ unit tests (dubna/src/chrome/browser/containers and
+# dubna/src/components/browser_traffic), which a full test run builds and runs
+# first.
+UNIT_TESTS = ('containers_unittests', 'browser_traffic_unittests')
 
 
 def fail(message):
@@ -496,6 +501,20 @@ def e2e_tests():
             for path in sorted((ROOT / 'tools/e2e').glob('test_*.py'))}
 
 
+def unit_tests(out):
+    """Builds UNIT_TESTS in OUT, a build folder of SRC, and runs them, in the
+    builder container. Returns the first failure's exit code, or 0."""
+    build_image()
+    out = f'out/{out.name}'
+    jobs = f'-j {os.environ["OGANESSON_JOBS"]}' if os.environ.get('OGANESSON_JOBS') else ''
+    script = (f'cd {WORK_MOUNT}/helium-linux/build/src && '
+              'export SISO_PATH=$PWD/third_party/siso/cipd/siso && '
+              f'python3 third_party/depot_tools/autoninja.py -C {out} {jobs} {" ".join(UNIT_TESTS)}')
+    for name in UNIT_TESTS:
+        script += f' && {out}/{name}'
+    return docker_run(['bash', '-c', script])
+
+
 def test(args):
     tests = e2e_tests()
     if args.list:
@@ -520,6 +539,14 @@ def test(args):
     if not binary.is_file():
         fail(f'no browser binary at {binary}; run ./oganesson.py build')
     lock = hold_checkout('test')  # noqa: F841 (held until exit)
+    # A full run starts with the unit tests, in the binary's build folder.
+    if not args.suites:
+        if binary.parent.parent == (SRC / 'out').resolve():
+            code = unit_tests(binary.parent)
+            if code:
+                sys.exit(code)
+        else:
+            print(f'oganesson: no unit tests, {binary} is not from a build in work/', file=sys.stderr)
     env = dict(os.environ, OGANESSON_BINARY=str(binary))
     # Test profiles, kept when a test fails, go under work/ on the home disk:
     # /tmp is a tmpfs with a per-user quota.
@@ -605,10 +632,11 @@ def main():
     run_parser = commands.add_parser('run', help='start the built browser')
     run_parser.add_argument('extra', nargs=argparse.REMAINDER, help='extra browser flags')
     run_parser.set_defaults(handler=run)
-    test_parser = commands.add_parser('test', help='run the end-to-end tests against the build')
+    test_parser = commands.add_parser('test', help="run dubna's unit tests and the end-to-end tests "
+                                                   'against the build')
     test_parser.add_argument('suites', nargs='*',
                              help='suites or suite.test to run, e.g. toolbar gestures.internal_page '
-                                  '(default: all)')
+                                  '(default: the unit tests, then every suite)')
     test_parser.add_argument('--list', action='store_true', help='list the suite.test names')
     test_target = test_parser.add_mutually_exclusive_group()
     test_target.add_argument('--binary', type=Path, help='browser to test (default: the dev build)')
