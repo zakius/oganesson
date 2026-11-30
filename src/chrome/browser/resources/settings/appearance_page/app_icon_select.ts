@@ -46,7 +46,7 @@ export class AppIconSelectElement extends AppIconSelectElementBase {
           aria-label="[[i18n('appIcon')]]" on-change="onChange_">
         <button><selectedcontent></selectedcontent></button>
         <template is="dom-repeat" items="[[variants_]]">
-          <option value="[[item]]" selected$="[[isEqual_(item, value_)]]">
+          <option value="[[item]]" selected="[[isEqual_(item, value_)]]">
             <img class$="rich-select-icon [[iconClass_(item)]]" alt=""
                 src="[[iconUrl_(item)]]">
             [[name_(item)]]
