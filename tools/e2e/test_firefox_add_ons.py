@@ -2222,6 +2222,9 @@ CONTEXTUAL_IDENTITIES_ADD_ON = {
             browser.contextualIdentities[name].addListener(
                 ({contextualIdentity: c}) => self.events.push([name, c.cookieStoreId, c.name]));
         }
+        self.siteEvents = [];
+        browser.contextualIdentities.onSiteAssociationChanged.addListener(
+            change => self.siteEvents.push(change));
         self.started = true;
     ''',
 }
@@ -2242,9 +2245,10 @@ CONTEXTUAL_IDENTITIES_CALLS = '''(async () => {
 
 
 class FirefoxContextualIdentitiesTest(BrowserTest):
-    """Firefox's contextualIdentities, the read side: query() and get() give
-    the browser's containers in Firefox's shape, the events follow the user's
-    list, and tabs carry Firefox's cookieStoreId."""
+    """Firefox's contextualIdentities: query() and get() give the browser's
+    containers in Firefox's shape, the events follow the user's list, tabs
+    carry Firefox's cookieStoreId, and site associations are Traffic Control's
+    rules for one site."""
 
     @classmethod
     def setUpClass(cls):
@@ -2324,6 +2328,37 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         self.assertEqual(sorted(events[3:]), [['onCreated', 'firefox-container-shopping', 'Shopping'],
                                               ['onRemoved', 'firefox-container-test', 'Test'],
                                               ['onUpdated', 'firefox-container-work', 'Work']])
+        self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
+
+    def test_site_associations(self):
+        """An add-on's site association is a rule in Traffic Control's list,
+        which Settings shows, and a rule the user adds there is an association
+        the add-on hears of (dubna#113)."""
+        def rules():
+            return self.settings_eval(
+                "chrome.settingsPrivate.getPref('containers.traffic_control').then(p => p.value)")
+
+        original = rules()
+        try:
+            self.background_eval(
+                "browser.contextualIdentities.setSiteAssociation("
+                "{site: 'Shop.Example', cookieStoreId: 'firefox-container-shopping'})")
+            self.assertIn({'url_filter': '.shop.example', 'container': 'shopping', 'enabled': True},
+                          rules())
+            # As the user adds a rule in Settings.
+            self.set_pref('containers.traffic_control', rules() + [
+                {'url_filter': 'mail.example', 'container': 'work', 'enabled': True}])
+            events = wait_for(lambda: (lambda e: len(e) >= 2 and e)(
+                self.background_eval('self.siteEvents')), what='the two association events')
+            self.assertEqual(events, [
+                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'},
+                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'}])
+            self.assertEqual(
+                self.background_eval('browser.contextualIdentities.querySiteAssociations({})'),
+                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'},
+                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'}])
+        finally:
+            self.set_pref('containers.traffic_control', original)
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
 
     def test_tab_cookie_store_id(self):
