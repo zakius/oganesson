@@ -126,7 +126,7 @@ jobs:
           cat work/windows-build.log
           [ "$(cat work/windows-build.code)" = 0 ]
           win="work/dl/windows/$VERSION-$RELEASE"
-          gh release upload "$TAG" "$win"/*-installer.exe "$win"/*-windows-x64.zip --clobber
+          gh release upload "$TAG" "$win"/*-installer.exe "$win"/*-windows-x64.zip "$win"/*-update.exe --clobber
           windows/publish.sh
       - name: GitHub release, noting a failed Windows build
         if: steps.windows.outcome != 'success'

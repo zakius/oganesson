@@ -31,6 +31,8 @@ Back up `~/.local/share/oganesson-repo`. The key exists only there; with a new k
 
 `pack.sh` makes the .deb with `dpkg-deb` in a Debian image and the .rpm with `rpmbuild` in a Fedora image (`linux/package/deb.Dockerfile`, `rpm.Dockerfile`), and the tarball next to them, all three from the same stripped files and at the same time. `publish-repo.sh` puts the .deb and .rpm of each kept version on `REPO_TARGET`. The server downloads the new ones from their GitHub release when they are there, and keeps a download only when its SHA-256 is the local file's (`tools/from-github.sh`); rsync sends the others. There, `linux/package/repo-build.sh` makes the repository metadata, which comes back to the build machine to be signed. `publish-repo.sh` also starts the server's compose project (`linux/package/repo-compose.yaml`), which serves the repository.
 
+The repository lists the 3 newest builds, but a machine downloads by the file names in the metadata it already has: Discover and GNOME Software install the updates they found hours or days earlier. So a request for a build the server no longer has goes to that build's GitHub release, which has the same file (`linux/package/repo-nginx.conf`); dnf and apt follow the redirect and check the file against their metadata's checksum. Before, such an update failed with a 404.
+
 ## Adding the repository
 
 Debian, Ubuntu, PikaOS:
