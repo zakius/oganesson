@@ -1,0 +1,129 @@
+/* Copyright 2026 The oganesson Authors
+ * You can use, redistribute, and/or modify this source code under
+ * the terms of the GPL-3.0 license that can be found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style
+ * #import=//resources/cr_elements/md_select.css.js
+ * #include=md-select
+ * #css_wrapper_metadata_end */
+
+/* A select with the classes md-select and rich-select is a customizable
+ * select (appearance: base-select), so an option can show an icon
+ * (.rich-select-icon) and a description (.rich-select-description) besides
+ * its name. Its first child is <button><selectedcontent></selectedcontent>
+ * </button>, which shows the chosen option without its description. The
+ * open list looks like cr-action-menu. The option's text must read well
+ * alone, as screen readers and type-to-select use it: a
+ * .rich-select-separator (": ") between the name and the description is in
+ * that text but not shown. An option without an icon among options with one
+ * keeps its name in line with a .rich-select-icon.rich-select-no-icon, which
+ * the closed select leaves out. */
+
+.md-select.rich-select,
+.md-select.rich-select::picker(select) {
+  appearance: base-select;
+}
+
+.md-select.rich-select {
+  align-items: center;
+  display: inline-flex;
+}
+
+/* md-select draws its own arrow. */
+.md-select.rich-select::picker-icon {
+  display: none;
+}
+
+.md-select.rich-select > button {
+  align-items: center;
+  display: flex;
+  min-width: 0;
+}
+
+.md-select.rich-select selectedcontent {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.md-select.rich-select selectedcontent :is(.rich-select-description,
+    .rich-select-no-icon, .rich-select-separator) {
+  display: none;
+}
+
+.md-select.rich-select::picker(select) {
+  background-color: var(--color-menu-background,
+      var(--cr-fallback-color-surface));
+  border: none;
+  border-radius: 4px;
+  box-shadow: var(--cr-elevation-2);
+  color: var(--color-menu-item-foreground,
+      var(--cr-fallback-color-on-surface));
+  margin-block: 4px;
+  min-width: anchor-size(width);
+  padding: 8px 0;
+}
+
+.md-select.rich-select option {
+  align-items: center;
+  background-color: transparent;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  gap: 12px;
+  min-height: 32px;
+  padding: 8px 24px 8px 12px;
+}
+
+.md-select.rich-select option:is(:hover, :focus) {
+  background-color: var(--cr-hover-background-color);
+  outline: none;
+}
+
+.md-select.rich-select option:focus-visible {
+  outline: solid 2px var(--cr-focus-outline-color);
+  outline-offset: -2px;
+}
+
+.md-select.rich-select option:disabled {
+  background-color: transparent;
+  cursor: default;
+  opacity: 0.65;
+}
+
+.rich-select-icon {
+  flex-shrink: 0;
+  height: 16px;
+  width: 16px;
+}
+
+.rich-select-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rich-select-description {
+  color: var(--cr-secondary-text-color);
+  font-size: 12px;
+}
+
+.rich-select-separator {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+@media (forced-colors: active) {
+  .md-select.rich-select::picker(select) {
+    border: var(--cr-border-hcm);
+  }
+}

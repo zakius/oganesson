@@ -36,11 +36,29 @@
    RegisterSafetyHubProfilePrefs(registry);
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -559,6 +559,23 @@ build_webui("build") {
+@@ -48,6 +48,16 @@
+     "settings.html",
+   ]
+ 
++  static_files += [
++    "images/app_icon_black.svg",
++    "images/app_icon_clear_black.svg",
++    "images/app_icon_clear_white.svg",
++    "images/app_icon_crimson.svg",
++    "images/app_icon_orange.svg",
++    "images/app_icon_teal.svg",
++    "images/app_icon_white.svg",
++  ]
++
+   # -----------------web_component_files start ---------------------------------
+   web_component_files = [
+     "appearance_page/appearance_behavior_page.ts",
+@@ -561,6 +571,24 @@
      ]
    }
  
 +  ts_files += [
++    "appearance_page/app_icon_select.ts",
 +    "appearance_page/tab_behavior.ts",
 +    "autofill_page/firefox_sync.ts",
 +    "privacy_page/browser_traffic_page.ts",
@@ -60,6 +78,15 @@
    # -----------------ts_files end -------------------------------
  
    icons_html_files = [ "privacy_page/security/fingerprint_icons.html" ]
+@@ -733,6 +761,8 @@
+     "system_page/system_page.css",
+   ]
+ 
++  css_files += [ "rich_select.css" ]
++
+   mojo_files_deps = [
+     "//chrome/browser/ui/webui/settings:mojo_bindings_ts__generator",
+     "//components/autofill/core/browser/data_model/autofill_ai:mojo_bindings_ts__generator",
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -162,6 +162,24 @@ source_set("impl") {

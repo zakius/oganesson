@@ -1,6 +1,6 @@
 # App icon
 
-Settings > Appearance > App icon chooses one of the Og icon's variants, the same ones tennessine's Settings > App icon offers:
+Settings > Appearance > App icon chooses one of the Og icon's variants, the same ones tennessine's Settings > App icon offers. Each option shows its icon:
 
 | Value | Icon |
 |---|---|

@@ -74,7 +74,8 @@ class AppIconTest(BrowserTest):
             dropdown = (f"({FIND})('settings-appearance-page')?.shadowRoot"
                         "?.querySelector('#appIcon')")
             wait_for(lambda: page.eval(f'!!{dropdown}'), what='the dropdown')
-            self.assertEqual(page.eval(f'{dropdown}.label'), 'App icon')
+            self.assertEqual(page.eval(f"{dropdown}.shadowRoot.querySelector('select')"
+                                       ".getAttribute('aria-label')"), 'App icon')
             get = f'chrome.settingsPrivate.getPref({json.dumps(PREF)}).then(p => p.value)'
             self.assertEqual(page.eval(get), 'orange')
 

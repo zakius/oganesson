@@ -12,7 +12,7 @@
 
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_input/cr_input.js';
-import 'chrome://resources/cr_elements/md_select.css.js';
+import '../rich_select.css.js';
 import '../settings_page/settings_subpage.js';
 import '../settings_shared.css.js';
 import './push_messages.js';
@@ -108,7 +108,10 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
 
   static get template() {
     return html`
-      <style include="cr-shared-style settings-shared md-select">
+      <style include="cr-shared-style settings-shared rich-select">
+        #preset {
+          --md-select-width: 220px;
+        }
         .warning {
           border: 1px solid currentColor;
           border-radius: 4px;
@@ -282,17 +285,21 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
           <div class="flex cr-padded-text" aria-hidden="true">
             [[i18n('browserTrafficPreset')]]
           </div>
-          <select id="preset" class="md-select"
+          <select id="preset" class="md-select rich-select"
               aria-label$="[[i18n('browserTrafficPreset')]]"
-              value="[[state_.preset]]" on-change="onPresetChange_">
-            <option value="direct">[[i18n('browserTrafficPresetDirect')]]</option>
-            <option value="throughServer">
-              [[i18n('browserTrafficPresetThroughServer')]]
-            </option>
-            <option value="shutIn">[[i18n('browserTrafficPresetShutIn')]]</option>
-            <option value="custom" disabled>
-              [[i18n('browserTrafficPresetCustom')]]
-            </option>
+              on-change="onPresetChange_">
+            <button><selectedcontent></selectedcontent></button>
+            <template is="dom-repeat" items="[[presetCards_]]" as="preset">
+              <option value="[[preset]]" disabled="[[isCustom_(preset)]]"
+                  selected="[[isChosen_(preset, state_.preset)]]">
+                <span class="rich-select-text">
+                  <span>[[presetName_(preset)]]</span><span
+                      class="rich-select-separator">: </span><span
+                      class="rich-select-description"
+                      >[[presetDescriptionOf_(preset)]]</span>
+                </span>
+              </option>
+            </template>
           </select>
         </div>
         <div class="cr-row continuation" hidden="[[setup]]">
@@ -525,6 +532,10 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
   // attribute or none.
   private isPreset_(preset: string, state: BrowserTrafficState): string {
     return String(preset === state.preset);
+  }
+
+  private isChosen_(preset: string, chosen: string): boolean {
+    return preset === chosen;
   }
 
   private ariaDisabled_(preset: string): string {

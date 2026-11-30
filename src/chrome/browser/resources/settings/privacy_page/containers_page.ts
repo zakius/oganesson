@@ -15,7 +15,7 @@ import 'chrome://resources/cr_elements/cr_input/cr_input.js';
 import 'chrome://resources/cr_elements/cr_textarea/cr_textarea.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import 'chrome://resources/cr_elements/icons.html.js';
-import 'chrome://resources/cr_elements/md_select.css.js';
+import '../rich_select.css.js';
 import '../settings_page/settings_subpage.js';
 import '../settings_shared.css.js';
 
@@ -84,7 +84,7 @@ export class SettingsContainersPageElement extends
 
   static get template() {
     return html`
-      <style include="cr-shared-style settings-shared md-select">
+      <style include="cr-shared-style settings-shared rich-select">
         .container-icon {
           -webkit-mask-position: center;
           -webkit-mask-repeat: no-repeat;
@@ -123,6 +123,11 @@ export class SettingsContainersPageElement extends
         }
         .choice .container-icon {
           margin: 0;
+        }
+        .rich-select .container-icon {
+          height: 16px;
+          margin: 0;
+          width: 16px;
         }
         .label {
           color: var(--cr-secondary-text-color);
@@ -173,23 +178,29 @@ export class SettingsContainersPageElement extends
 
         <div class="cr-row">
           <div class="flex cr-padded-text">[[i18n('containersNewTabs')]]</div>
-          <select class="md-select" id="newTabs"
+          <select class="md-select rich-select" id="newTabs"
               aria-label="[[i18n('containersNewTabs')]]"
               on-change="onNewTabsChange_">
+            <button><selectedcontent></selectedcontent></button>
             <option value="" selected$="[[isEqual_('', newTabs_)]]">
+              <span class="rich-select-icon rich-select-no-icon"></span>
               [[i18n('trafficControlNone')]]
             </option>
             <template is="dom-repeat" items="[[containers_]]">
               <option value="[[item.id]]"
                   selected$="[[isEqual_(item.id, newTabs_)]]">
+                <span class="container-icon rich-select-icon"
+                    style$="[[iconStyle_(item.icon, item.color)]]"></span>
                 [[item.name]]
               </option>
             </template>
             <option value="temporary"
                 selected$="[[isEqual_('temporary', newTabs_)]]">
+              <span class="rich-select-icon rich-select-no-icon"></span>
               [[i18n('trafficControlTemporary')]]
             </option>
             <option value="ask" selected$="[[isEqual_('ask', newTabs_)]]">
+              <span class="rich-select-icon rich-select-no-icon"></span>
               [[i18n('containersNewTabsAsk')]]
             </option>
           </select>
@@ -297,19 +308,24 @@ export class SettingsContainersPageElement extends
                 first-footer="[[i18n('trafficControlSitesInvalid')]]"
                 autofocus></cr-textarea>
             <span class="label">[[i18n('trafficControlOpenIn')]]</span>
-            <select class="md-select" id="target"
+            <select class="md-select rich-select" id="target"
                 aria-label="[[i18n('trafficControlOpenIn')]]"
                 on-change="onTargetChange_">
+              <button><selectedcontent></selectedcontent></button>
               <option value="" selected$="[[isEqual_('', editingRule_.container)]]">
+                <span class="rich-select-icon rich-select-no-icon"></span>
                 [[i18n('trafficControlNone')]]
               </option>
               <option value="temporary"
                   selected$="[[isEqual_('temporary', editingRule_.container)]]">
+                <span class="rich-select-icon rich-select-no-icon"></span>
                 [[i18n('trafficControlTemporary')]]
               </option>
               <template is="dom-repeat" items="[[containers_]]">
                 <option value="[[item.id]]"
                     selected$="[[isEqual_(item.id, editingRule_.container)]]">
+                  <span class="container-icon rich-select-icon"
+                      style$="[[iconStyle_(item.icon, item.color)]]"></span>
                   [[item.name]]
                 </option>
               </template>

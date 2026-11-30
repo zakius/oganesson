@@ -8,9 +8,10 @@ mono and white files are the glyph alone.
 
 The file names in resources/ match Helium's, so oganesson.py can lay them over
 Helium's and reuse its resource lists. Settings > Appearance > App icon picks one
-of VARIANTS: src/.../app_icons/ has each as a PNG, which Linux shows, and
+of VARIANTS: src/.../app_icons/ has each as a PNG, which Linux shows,
 src/.../win/ has the others as .ico files, which chrome.exe carries
-(docs/app-icon.md). Run it in a container, then commit the output:
+(docs/app-icon.md), and the dropdown's options show each as an SVG from
+src/.../settings/images/. Run it in a container, then commit the output:
 
     podman run --rm -v "$PWD:/w:Z" -w /w docker.io/library/debian:stable-slim sh -c \\
         'apt-get update -qq && apt-get install -y -qq --no-install-recommends \\
@@ -27,6 +28,7 @@ TOOLS = Path(__file__).resolve().parent
 RESOURCES = TOOLS.parent / 'resources'
 OUT = RESOURCES / 'branding'
 THEME = TOOLS.parent / 'src/chrome/app/theme'
+SETTINGS_IMAGES = TOOLS.parent / 'src/chrome/browser/resources/settings/images'
 GLYPH = re.search(r' d="([^"]+)"', (TOOLS / 'og.svg').read_text())[1]
 PLATE = '#C2410C'
 RADIUS = 112  # the plate's corners, on the glyph's 512 grid
@@ -130,6 +132,7 @@ def main():
     (OUT / 'product_logo.svg').write_text(icon(256, mark('#FFF')))
     for name, plate, glyph in VARIANTS:
         render(icon(256, mark(glyph, plate)), THEME / f'oganesson/app_icons/{name}.png')
+        (SETTINGS_IMAGES / f'app_icon_{name}.svg').write_text(icon(20, mark(glyph, plate)))
         if name != VARIANTS[0][0]:  # chrome.exe's own icon is the default
             ico(mark(glyph, plate), THEME / f'chromium/win/oganesson_{name}.ico')
 
