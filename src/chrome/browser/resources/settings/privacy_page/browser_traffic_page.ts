@@ -291,14 +291,10 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
             <button><selectedcontent></selectedcontent></button>
             <template is="dom-repeat" items="[[presetCards_]]" as="preset">
               <option value="[[preset]]" disabled="[[isCustom_(preset)]]"
-                  selected="[[isChosen_(preset, state_.preset)]]">
-                <span class="rich-select-text">
-                  <span>[[presetName_(preset)]]</span><span
-                      class="rich-select-separator">: </span><span
-                      class="rich-select-description"
-                      >[[presetDescriptionOf_(preset)]]</span>
-                </span>
-              </option>
+                  selected="[[isChosen_(preset, state_.preset)]]"
+                  >[[presetName_(preset)]]<span class="rich-select-separator"
+                      no-search>: </span><span class="rich-select-description"
+                      no-search>[[presetDescriptionOf_(preset)]]</span></option>
             </template>
           </select>
         </div>

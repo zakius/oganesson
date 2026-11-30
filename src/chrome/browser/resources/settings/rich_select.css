@@ -14,7 +14,9 @@
  * its name. The open list looks like cr-action-menu. The option's text must
  * read well alone, as screen readers and type-to-select use it: a
  * .rich-select-separator (": ") between the name and the description is in
- * that text but not shown. An empty .rich-select-icon keeps an option's name
+ * that text but not shown. The name is the option's own text, and the
+ * description and separator are no-search, so that Settings search leaves
+ * the option's text whole, as it does a plain option's. An empty .rich-select-icon keeps an option's name
  * in line with the others'.
  *
  * The closed select shows the chosen option's text, and follows changes to
@@ -105,15 +107,17 @@
   width: 16px;
 }
 
-.rich-select-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* The description goes under the name, in the column after the checkmark. */
+.md-select.rich-select option:has(> .rich-select-description) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  row-gap: 2px;
 }
 
 .rich-select-description {
   color: var(--cr-secondary-text-color);
   font-size: 12px;
+  grid-column: 2;
 }
 
 .rich-select-separator {
