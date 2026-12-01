@@ -103,14 +103,9 @@ from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, gecko_id, un
 # Repeek's background reads its announcements from extension-api.repeek.gg,
 # which answered 500 on 2026-11-25: L3 in the score of 2026-11-24, L2 twice
 # that evening, its uncaught FetchError the smoke check's error.
-# Eagle's popup asks the Eagle app on localhost, with a 500 ms timeout, and
-# throws when none answers (showEagleNotOpenedDialog of an undefined object),
-# whether or not the smoke check still waits: L2 in the scores since
-# 2026-11-16, then on 2026-11-25 L3 in one run and L2 in the next, on the
-# same build.
 VARIES = {'firefox-webext@zenmate.com', 'client@anonymox.net',
           '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{74145f27-f039-47ce-a470-a662b129930a}',
-          '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}', '{228a49ed-af0c-452c-bc77-630f99cb0470}'}
+          '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}'}
 LEVELS = ('L0', 'L1', 'L2', 'L3')
 GROUP = 20
 # The manifest keys that Firefox reads (MDN's manifest.json keys that Firefox
@@ -159,9 +154,13 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 # scripting.registerContentScripts() persists across a restart by default, in
 # Firefox too, so registering its ID again at the next start is refused there
 # as well ("is already registered"); 7TV does it at every start, uncaught.
+# Eagle's popup asks the Eagle desktop app on localhost and, when none
+# answers, calls eagle.dialog, which its popup page doesn't load: the popup
+# throws in every browser without the app, a moment after it opens, so the
+# runner saw it only when the popup was still open (zakius/dubna#268).
 FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
-               'Duplicate script ID')
+               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
 # The smoke check's page for content scripts that run on every site, and the
