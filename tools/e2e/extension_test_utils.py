@@ -19,12 +19,13 @@ As in Firefox, the add-on gets the default name, version and manifest version,
 a Gecko ID when it has none, and its background as a script of a random name;
 `JS(source)` is a function's source, which runs as `(source)()`. The add-on is
 loaded and removed while the browser runs (DevTools' Extensions domain, over
-the debugging pipe); `incognito_override='spanning'` lets it into private
-windows, as the user does. As in Firefox, such an add-on is temporary: a
-browser restart (`restart_browser()`, Firefox's promiseRestartManager())
-removes it. One that a test loads with `use_addon_manager='permanent'`
-restarts the browser to load it with --load-extension, as the corpus loads
-add-ons, and so it stays across restarts. `on_message()` is Firefox's `extension.onMessage()`.
+the debugging pipe); `incognito_override='spanning'` loads it with access to
+private windows already granted, as Firefox does. As in Firefox, such an
+add-on is temporary: a browser restart (`restart_browser()`, Firefox's
+promiseRestartManager()) removes it. One that a test loads with
+`use_addon_manager='permanent'` restarts the browser to load it with
+--load-extension, as the corpus loads add-ons, and so it stays across
+restarts. `on_message()` is Firefox's `extension.onMessage()`.
 A test class's `hosts` and `routes` stand for Firefox's test servers, and
 `open_tab()` and `load_url()` for its content pages.
 
@@ -390,19 +391,10 @@ class Extension:
     def startup(self):
         """Loads the add-on, and waits for its background to load."""
         folder = self.folder = self.test.browser.root / 'firefox-tests' / self.token
-        # Firefox starts an add-on with private access already granted, but
-        # here the grant reloads it (allow_in_incognito()). So the first
-        # load gets empty background scripts, and the background runs once,
-        # after the grant: a first run's private window, made while the
-        # add-on couldn't see it, stayed focused for the second one.
-        held = set()
-        if self.incognito_override == 'spanning' and not self.permanent:
-            held = self.background_scripts()
+        spanning = self.incognito_override == 'spanning'
         for name, content in self.files.items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            if name in held:
-                (folder / name).write_text('')
-            elif isinstance(content, bytes):
+            if isinstance(content, bytes):
                 (folder / name).write_bytes(content)
             else:
                 (folder / name).write_text(content)
@@ -411,7 +403,12 @@ class Extension:
             self.test.permanent.append(folder)
             self.test.restart_browser()
         else:
-            self.id = self.test.browser.pipe_call('Extensions.loadUnpacked', path=str(folder))['id']
+            # Granted before the add-on starts, as Firefox does; DevTools can't
+            # open chrome://extensions (allow_in_incognito()) when the browser
+            # forces private windows (incognito.mode_availability at 2).
+            grant = {'enableInIncognito': True} if spanning else {}
+            self.id = self.test.browser.pipe_call('Extensions.loadUnpacked', path=str(folder),
+                                                  **grant)['id']
         # An add-on loaded again with the same ID upgrades the running one:
         # the older wrapper's background is gone, and the add-on is this one's.
         for other in self.test.extensions:
@@ -422,26 +419,14 @@ class Extension:
         self.test.extensions.append(self)
         if 'background' in self.manifest:
             self.test.wait_reports(lambda: self.ready, 'the background to load')
-        if self.incognito_override == 'spanning':
-            for name in held:
-                (folder / name).write_text(self.files[name])
+        if spanning and self.permanent:
             self.allow_in_incognito(folder)
 
-    def background_scripts(self):
-        """The add-on's own background scripts, without the test API."""
-        background = self.manifest.get('background', {})
-        names = set(background.get('scripts', [])) - {TEST_API_FILE}
-        worker = background.get('service_worker')
-        if worker == 'fxtest-worker.js':
-            imported = re.findall(r'"/([^"]+)"', self.files[worker])
-            names |= set(imported) - {TEST_API_FILE}
-        return {name for name in names if isinstance(self.files.get(name), str)}
-
     def allow_in_incognito(self, folder):
-        """incognitoOverride: "spanning": the user lets the add-on run in
-        private windows. That reloads it, and its background scripts, empty
-        until then (startup()), run. Its reports start again under a new
-        token: those of its first load don't count."""
+        """incognitoOverride: "spanning" for an add-on loaded with
+        --load-extension: the user lets it run in private windows. That
+        reloads it, and its background runs again. Its reports start again
+        under a new token: those of its first load don't count."""
         first = self.token
         self.test.read_reports()
         self.test.failures[:] = [f for f in self.test.failures if f[0] != first]
