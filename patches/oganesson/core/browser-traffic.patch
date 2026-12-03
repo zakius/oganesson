@@ -920,6 +920,18 @@
  
    std::unique_ptr<TemplateURLServiceClient> client_;
  
+--- a/components/update_client/configurator.cc
++++ b/components/update_client/configurator.cc
+@@ -10,4 +10,9 @@ std::optional<CupKey> Configurator::GetCupKey(const GURL& url) const {
+   return std::nullopt;
+ }
+ 
++std::vector<GURL> Configurator::UpdateUrlFor(
++    const std::vector<std::string>& ids) const {
++  return UpdateUrl();
++}
++
+ }  // namespace update_client
 --- a/components/update_client/configurator.h
 +++ b/components/update_client/configurator.h
 @@ -20,8 +20,8 @@
@@ -932,16 +944,14 @@
  class PrefService;
  
  namespace base {
-@@ -74,6 +74,13 @@ class Configurator : public base::RefCountedThreadSafe<Configurator> {
+@@ -74,6 +74,11 @@ class Configurator : public base::RefCountedThreadSafe<Configurator> {
    // disabled. Similarly, these URLs have a fall back behavior too.
    virtual std::vector<GURL> PingUrl() const = 0;
  
 +  // oganesson: the URLs for an update check of `ids`, which may depend on the
-+  // components (components/browser_traffic).
++  // components (components/browser_traffic). UpdateUrl() by default.
 +  virtual std::vector<GURL> UpdateUrlFor(
-+      const std::vector<std::string>& ids) const {
-+    return UpdateUrl();
-+  }
++      const std::vector<std::string>& ids) const;
 +
    // The ProdId is used as a prefix in some of the version strings which appear
    // in the protocol requests. Possible values include "chrome", "chromecrx",

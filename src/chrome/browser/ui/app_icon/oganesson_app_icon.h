@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_APP_ICON_OGANESSON_APP_ICON_H_
 #define CHROME_BROWSER_UI_APP_ICON_OGANESSON_APP_ICON_H_
 
+#include <array>
 #include <cstddef>
 #include <string_view>
 
@@ -29,9 +30,9 @@ namespace oganesson_app_icon {
 // The variants, by the name the pref stores. The first is the default: the
 // product logo every build carries. tools/branding_icons.py draws each, and
 // RegisterOganessonLocalStatePrefs registers the first as the default.
-inline constexpr std::string_view kVariants[] = {
-    "orange", "teal",        "crimson",    "black",
-    "white",  "clear_white", "clear_black"};
+inline constexpr auto kVariants = std::to_array<std::string_view>(
+    {"orange", "teal", "crimson", "black", "white", "clear_white",
+     "clear_black"});
 
 // The index in kVariants of `name`, or 0 for a name it doesn't have.
 size_t VariantIndex(std::string_view name);

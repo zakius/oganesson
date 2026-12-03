@@ -341,9 +341,9 @@
        tab->storage_partition_config =
            containers::GetStoragePartitionConfigForContainerSpecifier(
                profile, container);
-+      if (const std::string* container =
++      if (const std::string* container_id =
 +              serialized_tab.GetDict().FindString("container")) {
-+        tab->container = *container;
++        tab->container = *container_id;
 +      }
        results.push_back(tab.value());
      }

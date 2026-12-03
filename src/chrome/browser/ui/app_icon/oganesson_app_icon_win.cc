@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include <array>
 #include <iterator>
 
 #include "base/files/file_enumerator.h"
@@ -33,14 +34,14 @@ namespace {
 // chrome.exe's icons, as chrome_exe.rc names them for a Chromium build: the
 // variants after kVariants[0] follow IDR_X009_OMNIBOX_EVERYWHERE, the 7th.
 // Named icons are numbered in the order of their names.
-constexpr const wchar_t* kResourceNames[] = {
+constexpr auto kResourceNames = std::to_array<const wchar_t*>({
     nullptr,
     L"IDR_X010_OGANESSON_TEAL",
     L"IDR_X011_OGANESSON_CRIMSON",
     L"IDR_X012_OGANESSON_BLACK",
     L"IDR_X013_OGANESSON_WHITE",
     L"IDR_X014_OGANESSON_CLEAR_WHITE",
-    L"IDR_X015_OGANESSON_CLEAR_BLACK"};
+    L"IDR_X015_OGANESSON_CLEAR_BLACK"});
 static_assert(std::size(kResourceNames) == std::size(kVariants));
 constexpr int kFirstVariantIconIndex = 7;
 

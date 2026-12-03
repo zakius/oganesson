@@ -265,7 +265,7 @@
  #include "base/functional/callback_forward.h"
  #include "build/build_config.h"
  #include "components/language/core/browser/accept_languages_service.h"
-@@ -79,6 +81,16 @@ class TranslateClient {
+@@ -79,6 +81,15 @@ class TranslateClient {
  
    // Returns true if Reading Mode is open.
    virtual bool IsReadingModeOpen() const = 0;
@@ -273,12 +273,11 @@
 +  // oganesson: whether translating from |source_lang| to |target_lang| can
 +  // start now. When it returns false, the client runs |translate| later, or
 +  // never (oganesson_translation_providers.h, ConfirmDownload).
++  // Returns true by default (translate_manager.cc).
 +  virtual bool ConfirmTranslation(std::string_view source_lang,
 +                                  std::string_view target_lang,
 +                                  bool asked_by_user,
-+                                  base::OnceClosure translate) {
-+    return true;
-+  }
++                                  base::OnceClosure translate);
  };
  
  }  // namespace translate
@@ -311,6 +310,18 @@
    translate_driver_->PrepareToTranslatePage(page_seq_no_, original_source_lang,
                                              target_lang, triggered_from_menu);
  
+@@ -1394,4 +1414,11 @@ void TranslateManager::RegisterTranslateMetricsLogger(
+   active_translate_metrics_logger_ = translate_metrics_logger;
+ }
+ 
++bool TranslateClient::ConfirmTranslation(std::string_view source_lang,
++                                         std::string_view target_lang,
++                                         bool asked_by_user,
++                                         base::OnceClosure translate) {
++  return true;
++}
++
+ }  // namespace translate
 --- a/components/translate/core/common/translate_features.cc
 +++ b/components/translate/core/common/translate_features.cc
 @@ -40,6 +40,8 @@ bool IsTranslateTriggerEnabled() {

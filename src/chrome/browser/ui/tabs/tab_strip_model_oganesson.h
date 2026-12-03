@@ -29,6 +29,9 @@ class Range;
 // patch to a few lines.
 class OganessonTabRules : public TabStripModelObserver {
  public:
+  OganessonTabRules();
+  ~OganessonTabRules() override;
+
   // An extension's tabs.create({openerTabId}) names the opener of the tab
   // that it adds next. Pass nullptr after the tab is added.
   static void SetNextOpener(TabStripModel& model, tabs::TabInterface* opener) {

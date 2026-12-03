@@ -74,6 +74,10 @@ struct Knobs {
 }  // namespace
 
 // static
+OganessonTabRules::OganessonTabRules() = default;
+
+OganessonTabRules::~OganessonTabRules() = default;
+
 OganessonTabRules& OganessonTabRules::Get(TabStripModel& model) {
   if (!model.oganesson_tab_rules_) {
     model.oganesson_tab_rules_ = std::make_unique<OganessonTabRules>();
