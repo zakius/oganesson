@@ -37,7 +37,7 @@
  namespace content {
  class NavigationHandle;
  class RenderFrameHost;
-@@ -654,6 +658,7 @@ class RenderViewContextMenu
+@@ -655,6 +659,7 @@ class RenderViewContextMenu
    // Whether the "Paste and Match Style" menu item should be enabled.
    const bool is_paste_and_match_style_enabled_;
  
@@ -132,7 +132,7 @@
    raw_ptr<TabStripModel> tab_strip_;
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -12,6 +12,7 @@
+@@ -13,6 +13,7 @@
  #include "base/metrics/user_metrics.h"
  #include "base/metrics/user_metrics_action.h"
  #include "base/time/time.h"
@@ -140,7 +140,7 @@
  #include "chrome/browser/dictation/dictation_keyed_service.h"
  #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
  #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
-@@ -848,6 +849,7 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
+@@ -852,6 +853,7 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
    }
  
    tab_styling()->PaintTab(canvas);
@@ -151,14 +151,14 @@
 --- a/chrome/browser/ui/views/tabs/shared/new_tab_button.cc
 +++ b/chrome/browser/ui/views/tabs/shared/new_tab_button.cc
 @@ -14,6 +14,7 @@
- #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/helium/native_frame_materials.h"
  #include "chrome/browser/ui/views/tabs/shared/new_tab_button_menu_model.h"
 +#include "chrome/browser/containers/platform/containers_menu.h"
  #include "ui/actions/actions.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/compositor/layer.h"
-@@ -132,6 +133,9 @@ void NewTabButton::NotifyClick(const ui::Event& event) {
+@@ -133,6 +134,9 @@ void NewTabButton::NotifyClick(const ui::Event& event) {
      }
    }
  #endif

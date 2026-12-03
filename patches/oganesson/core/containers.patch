@@ -18,9 +18,12 @@
 # - browser_command_controller.cc, accelerator_table.cc, browser_shortcut_metadata.cc: the
 #   commands for a new tab in the current tab's container or in the first nine (Ctrl+Shift+1 to
 #   9), listed on the shortcuts page (brave-core#38435).
+# - host_zoom_map_impl.cc: containers share the default partition's zoom levels, as in Firefox;
+#   Chromium keeps one HostZoomMap per partition. Here and not in dubna's patch, because Helium's
+#   Brave containers change the same function.
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -458,6 +458,17 @@
+@@ -459,6 +459,17 @@
  #define IDC_OGANESSON_SEND_TO_ALL_DEVICES 51047
  #define IDC_OGANESSON_SEND_TO_DEVICE_FIRST 51050
  #define IDC_OGANESSON_SEND_TO_DEVICE_LAST 51069
@@ -44,7 +47,7 @@
  #include "chrome/browser/after_startup_task_utils.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/buildflags.h"
-+#include "chrome/browser/containers/containers_service.h"
++#include "chrome/browser/containers/containers_manager.h"
  #include "chrome/browser/prefs/session_startup_pref.h"
  #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
  #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -52,7 +55,7 @@
        // Restore was unsuccessful. The cookie/storage systems can also delete
        // their data, since no session restore will happen at a later point.
        profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
-+      containers::ContainersService::DeleteStaleSessionData(profile_);
++      containers::ContainersManager::DeleteStaleSessionData(profile_);
        return FinishedTabCreation(false, false, restored_tabs);
      }
  
@@ -60,7 +63,7 @@
      // Session cookies/storage needed for the session restore have now been
      // recreated by RestoreTab so it's safe to start deleting leftover data.
      profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
-+    containers::ContainersService::DeleteStaleSessionData(profile_);
++    containers::ContainersManager::DeleteStaleSessionData(profile_);
  
      return last_normal_browser ? last_normal_browser : last_app_browser;
    }
@@ -112,7 +115,7 @@
    // The order of commands in this switch statement must match the function
    // declaration order in browser.h!
    switch (id) {
-@@ -2239,6 +2243,9 @@ void BrowserCommandController::InitCommandState() {
+@@ -2247,6 +2251,9 @@ void BrowserCommandController::InitCommandState() {
    command_updater_->UpdateCommandEnabled(IDC_FORCE_PASTE, true);
    command_updater_->UpdateCommandEnabled(IDC_SCROLL_TO_TOP, true);
    command_updater_->UpdateCommandEnabled(IDC_SCROLL_TO_BOTTOM, true);
@@ -151,7 +154,7 @@
  #include "build/build_config.h"
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
-@@ -77,6 +78,12 @@ std::optional<BrowserShortcutCommandLabel> GetBrowserShortcutCommandLabel(
+@@ -76,6 +77,12 @@ std::optional<BrowserShortcutCommandLabel> GetBrowserShortcutCommandLabel(
    if (ShouldHideBrowserShortcutCommand(command_id)) {
      return std::nullopt;
    }
@@ -164,7 +167,7 @@
  
    switch (command_id) {
      case IDC_BACK:
-@@ -229,6 +236,8 @@ std::optional<BrowserShortcutCommandLabel> GetBrowserShortcutCommandLabel(
+@@ -224,6 +231,8 @@ std::optional<BrowserShortcutCommandLabel> GetBrowserShortcutCommandLabel(
        return Label(IDS_SHORTCUT_COMMAND_SCROLL_TO_TOP);
      case IDC_SCROLL_TO_BOTTOM:
        return Label(IDS_SHORTCUT_COMMAND_SCROLL_TO_BOTTOM);
@@ -173,7 +176,7 @@
      case IDC_FOCUS_LOCATION:
        return Label(IDS_SHORTCUT_COMMAND_FOCUS_LOCATION);
      case IDC_FOCUS_SEARCH:
-@@ -320,6 +329,7 @@ std::vector<int> GetBrowserShortcutCommandsWithoutDefault(
+@@ -319,6 +328,7 @@ std::vector<int> GetBrowserShortcutCommandsWithoutDefault(
    commands.push_back(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE);
    commands.push_back(IDC_SCROLL_TO_TOP);
    commands.push_back(IDC_SCROLL_TO_BOTTOM);
@@ -183,7 +186,7 @@
                                                        : IDC_COPY_URL);
 --- a/chrome/browser/ui/browser_tabrestore.cc
 +++ b/chrome/browser/ui/browser_tabrestore.cc
-@@ -12,6 +12,7 @@
+@@ -13,6 +13,7 @@
  #include "build/build_config.h"
  #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
  #include "chrome/browser/contextual_tasks/contextual_tasks_tab_restore_data.h"
@@ -191,10 +194,10 @@
  #include "chrome/browser/glic/glic_tab_restore_helper.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/session_restore.h"
-@@ -77,6 +78,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
-       content::CreateMapWithDefaultSessionStorageNamespace(
-           browser->GetProfile(), session_storage_namespace);
-   WebContents::CreateParams create_params(browser->GetProfile());
+@@ -94,6 +95,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+               *storage_partition_config);
+     }
+   }
 +  create_params.site_instance = containers::SiteInstanceToRestore(
 +      browser->GetProfile(), navigations, selected_navigation);
 +  containers::MoveSessionStorageToContainer(create_params.site_instance.get(),
@@ -225,7 +228,7 @@
      return nullptr;
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -22,6 +22,7 @@
+@@ -23,6 +23,7 @@
  #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
  #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
  #include "chrome/browser/browser_about_handler.h"
@@ -233,10 +236,10 @@
  #include "chrome/browser/firefox_about_urls.h"
  #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
  #include "chrome/browser/platform_util.h"
-@@ -647,6 +648,10 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
-       params.opener ? params.opener->GetSiteInstance()
-                     : tab_util::GetSiteInstanceForNewTab(
-                           params.browser->GetProfile(), url);
+@@ -650,6 +651,10 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+                           params.browser->GetProfile(), url,
+                           containers::GetStoragePartitionConfigToInherit(
+                               params));
 +  if (!params.opener) {
 +    containers::InheritContainer(params.source_site_instance.get(), url,
 +                                 initial_site_instance_for_new_contents);
@@ -246,17 +249,17 @@
        params.browser->GetProfile(), initial_site_instance_for_new_contents);
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -47,6 +47,9 @@
+@@ -45,6 +45,9 @@
  #include "chrome/browser/ui/navigator/browser_navigator.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
  #include "chrome/browser/ui/startup/infobar_utils.h"
-+#include "chrome/browser/containers/containers_service.h"
++#include "chrome/browser/containers/containers_manager.h"
 +#include "chrome/browser/containers/containers_tabs.h"
 +#include "chrome/browser/containers/platform/containers_desktop.h"
  #include "chrome/browser/ui/startup/startup_browser_creator.h"
  #include "chrome/browser/ui/startup/startup_infobar_observer.h"
  #include "chrome/browser/ui/startup/startup_tab.h"
-@@ -449,7 +452,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -450,7 +453,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
  
      // Pinned tabs from the startup-tab provider do not pass through the session
      // restore tab loader, so add background ones without loading them.
@@ -266,7 +269,7 @@
        chrome::AddDeferredTab(
            browser, tab.url, /*title=*/std::u16string(),
            browser->tab_strip_model()->IndexOfFirstNonPinnedTab(),
-@@ -487,7 +491,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -489,7 +493,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
      }
  #endif  // BUILDFLAG(ENABLE_RLZ)
  
@@ -276,11 +279,11 @@
      first_tab = false;
    }
    if (!browser->GetTabStripModel()->GetActiveWebContents() &&
-@@ -836,6 +841,7 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
+@@ -838,6 +843,7 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
    // cookie/storage, unless this is a crash recovery.
    if (!is_post_crash_launch) {
      profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
-+    containers::ContainersService::DeleteStaleSessionData(profile_);
++    containers::ContainersManager::DeleteStaleSessionData(profile_);
    }
  
    return browser;
@@ -291,13 +294,13 @@
  #define CHROME_BROWSER_UI_STARTUP_STARTUP_TAB_H_
  
 +#include <string>
+ #include <optional>
  #include <vector>
  
- #include "url/gurl.h"
-@@ -31,6 +32,9 @@ struct StartupTab {
-   // True if this tab was launched from an untrusted external custom protocol
-   // (e.g., google-chrome://) that was stripped on startup.
-   bool is_untrusted_launch = false;
+@@ -40,6 +41,9 @@ struct StartupTab {
+ 
+   // The StoragePartition of the container to open the tab in, if any.
+   std::optional<content::StoragePartitionConfig> storage_partition_config;
 +
 +  // The id of the tab's container, if it is in one (a pinned tab).
 +  std::string container;
@@ -306,15 +309,15 @@
  using StartupTabs = std::vector<StartupTab>;
 --- a/chrome/browser/ui/tabs/pinned_tab_codec.cc
 +++ b/chrome/browser/ui/tabs/pinned_tab_codec.cc
-@@ -12,6 +12,7 @@
- 
- #include "base/values.h"
+@@ -14,6 +14,7 @@
+ #include "brave/browser/containers/container_specifier_utils.h"
+ #include "brave/components/containers/core/browser/container_specifier.h"
  #include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/containers/containers_tabs.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
  #include "chrome/browser/ui/tabs/helium_pins_tab_controller.h"
-@@ -62,7 +63,9 @@ void EncodePinnedTabs(BrowserWindowInterface* browser,
+@@ -64,7 +65,9 @@ void EncodePinnedTabs(BrowserWindowInterface* browser,
          web_contents->GetController().GetLastCommittedEntry();
      if (entry) {
        serialized_tabs.Append(
@@ -322,10 +325,10 @@
 +          std::move(EncodeTab(helium_pins::GetPinnableUrl(web_contents))
 +                        .Set("container",
 +                             containers::ContainerIdOf(web_contents))));
+       containers::SerializeContainerSpecifier(web_contents,
+                                               serialized_tabs.back());
      }
-   }
- }
-@@ -117,7 +120,7 @@ void PinnedTabCodec::WritePinnedTabs(Profile* profile,
+@@ -123,7 +126,7 @@ void PinnedTabCodec::WritePinnedTabs(Profile* profile,
    base::ListValue& values = update.Get();
    values.clear();
    for (const auto& tab : tabs) {
@@ -334,10 +337,10 @@
    }
  }
  
-@@ -136,6 +139,10 @@ StartupTabs PinnedTabCodec::ReadPinnedTabs(Profile* profile) {
-     }
-     std::optional<StartupTab> tab = DecodeTab(serialized_tab.GetDict());
-     if (tab.has_value()) {
+@@ -148,6 +151,10 @@ StartupTabs PinnedTabCodec::ReadPinnedTabs(Profile* profile) {
+       tab->storage_partition_config =
+           containers::GetStoragePartitionConfigForContainerSpecifier(
+               profile, container);
 +      if (const std::string* container =
 +              serialized_tab.GetDict().FindString("container")) {
 +        tab->container = *container;
@@ -364,3 +367,26 @@
    }
  
    // Ensure that the leftmost affected tab is the active one. If this drop was
+--- a/content/browser/host_zoom_map_impl.cc
++++ b/content/browser/host_zoom_map_impl.cc
+@@ -20,6 +20,7 @@
+ #include "content/browser/web_contents/web_contents_impl.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/browser/containers_partition.h"
+ #include "content/public/browser/content_browser_client.h"
+ #include "content/public/browser/host_zoom_map.h"
+ #include "content/public/browser/render_frame_host.h"
+@@ -132,6 +133,12 @@ HostZoomMap* HostZoomMap::GetForStoragePartition(
+         ->GetDefaultStoragePartition()
+         ->GetHostZoomMap();
+   }
++  // Containers keep the default partition's zoom levels, as in Firefox.
++  if (IsContainersPartition(storage_partition->GetConfig())) {
++    storage_partition = static_cast<StoragePartitionImpl*>(storage_partition)
++                            ->browser_context()
++                            ->GetDefaultStoragePartition();
++  }
+   return storage_partition->GetHostZoomMap();
+ }
+ 

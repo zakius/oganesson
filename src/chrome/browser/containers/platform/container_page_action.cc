@@ -11,7 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/containers/container.h"
-#include "chrome/browser/containers/containers_service_factory.h"
+#include "chrome/browser/containers/containers_manager_factory.h"
 #include "chrome/browser/containers/containers_tabs.h"
 #include "chrome/browser/containers/platform/containers_desktop.h"
 #include "chrome/browser/containers/platform/containers_menu.h"
@@ -75,8 +75,8 @@ ContainerPageAction::ContainerPageAction(
       scoped_unowned_user_data_(tab.GetUnownedUserDataHost(), *this) {
   // A tab stays in the container its contents were made in, a discarded tab's
   // new contents too: only the container itself changes.
-  if (ContainersService* service =
-          ContainersServiceFactory::GetForProfile(tab.GetProfile())) {
+  if (ContainersManager* service =
+          ContainersManagerFactory::GetForProfile(tab.GetProfile())) {
     observation_.Observe(service);
   }
   Update();
@@ -112,7 +112,7 @@ void ContainerPageAction::OnContainersChanged() {
 }
 
 void ContainerPageAction::Update() {
-  ContainersService* service = observation_.GetSource();
+  ContainersManager* service = observation_.GetSource();
   std::string id = ContainerIdOf(tab_->GetContents());
   std::optional<Container> container =
       service && !id.empty() ? service->Get(id) : std::nullopt;

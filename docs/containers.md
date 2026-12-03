@@ -52,7 +52,7 @@ Each container is a storage partition: domain `containers`, named by the contain
 
 Sessions and closed tabs save each page's container as the page's extended info (`sessions::ExtendedInfoHandler`, key `containers.id`), which is upstream's own way to add data to saved navigations. The handler is registered as the first tab goes into a container: Chrome creates the first profile before it sets up its navigation driver, so the service is too early. Brave encodes the container into the saved URL and page state instead (`containers+<id>:https://…`), which needs hooks in sessions, content and Blink. A tab that shows a page of the browser itself (`chrome://`) restores in its container too, as the page loads there when the tab goes to it, so Back reaches the container's sites; Brave restores such a tab outside containers.
 
-A tab's sessionStorage lives in its partition. Chromium saves only the default partition's for sessions and closed tabs, and restores it there, so a container tab would lose its own. The shared hooks save the container's instead (`GetTabSessionStorageNamespace()`), and a restored tab recreates it by the same id in its container's partition. Chromium deletes the sessionStorage that no restored tab uses only in the default partition, once the session is restored or can no longer be; `ContainersService::DeleteStaleSessionData()`, called next to it, does the same in each container's partition that has sessionStorage on disk.
+A tab's sessionStorage lives in its partition. Chromium saves only the default partition's for sessions and closed tabs, and restores it there, so a container tab would lose its own. The shared hooks save the container's instead (`GetTabSessionStorageNamespace()`), and a restored tab recreates it by the same id in its container's partition. Chromium deletes the sessionStorage that no restored tab uses only in the default partition, once the session is restored or can no longer be; `ContainersManager::DeleteStaleSessionData()`, called next to it, does the same in each container's partition that has sessionStorage on disk.
 
 Pinned tabs that open at startup without the session (Settings > On startup > Open the New Tab page) are saved by `pinned_tab_codec.cc`, which keeps the container next to the URL. Helium's persistent pins, off by default, ignore containers: when the user turns them on (Settings > Appearance > "Keep pinned tabs across windows and sessions"), Helium's pin service saves the pins without their container and opens its copies of them in other windows outside it ([Helium patch decisions](helium-patch-decisions.md)).
 
@@ -75,10 +75,9 @@ Lines are the lines a patch adds or changes, includes counted. Shared, in `dubna
 
 | File | Lines | Why |
 |---|---|---|
-| `content/browser/web_contents/web_contents_impl.cc` | 16 | A window opened without an opener gets a new default SiteInstance: no upstream hook gives it a partition. A tab's sessionStorage for sessions: the public `NavigationController` gives only the default partition's. |
+| `content/browser/web_contents/web_contents_impl.cc` | 17 | A window opened without an opener gets a new default SiteInstance: no upstream hook gives it a partition. A tab's sessionStorage for sessions: the public `NavigationController` gives only the default partition's. |
 | `chrome/browser/sessions/session_service_base.cc`, `components/sessions/content/content_platform_specific_tab_data.cc` | 6 | Sessions and closed tabs keep a container tab's sessionStorage. |
 | `content/browser/renderer_host/navigation_entry_impl.cc` | 11 | The partition a page committed in, which the session handler saves. The public `NavigationEntry` doesn't tell its SiteInstance. |
-| `content/browser/host_zoom_map_impl.cc` | 8 | Containers share the default partition's zoom levels, as in Firefox: Chromium keeps a `HostZoomMap` per partition. |
 | `components/permissions/permission_util.cc` | 7 | Notifications: Chromium blocks them in a partition that isn't the site's own. |
 | `content/browser/notifications/notification_id_generator.h`, `.cc`, `content/browser/storage_partition_impl.cc` | 17 | A container's persistent notification has the container's partition in its id. |
 | `content/browser/notifications/notification_event_dispatcher_impl.cc` | 7 | A click on that notification, or its close, goes to the container's service worker: Chromium looks for the worker in the site's own partition. |
@@ -92,6 +91,7 @@ Desktop, in `patches/oganesson/core/containers.patch`:
 | File | Lines | Why |
 |---|---|---|
 | `chrome/app/chrome_command_ids.h` | 11 | The submenus' command ids, and the commands'. |
+| `content/browser/host_zoom_map_impl.cc` | 7 | Containers share the default partition's zoom levels, as in Firefox: Chromium keeps a `HostZoomMap` per partition. Each browser has this hunk in its own patch, because Helium's Brave containers change the same function. |
 | `chrome/browser/ui/navigator/browser_navigator.cc` | 5 | A new tab without an opener takes its source page's container. `NavigateParams` has no partition. |
 | `chrome/browser/ui/browser_tabrestore.cc` | 5 | A restored tab's SiteInstance and sessionStorage. |
 | `chrome/browser/ui/browser_tabstrip.cc` | 5 | A new tab opens in the container Settings says. |

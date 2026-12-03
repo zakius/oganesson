@@ -13,8 +13,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/containers/container.h"
-#include "chrome/browser/containers/containers_service.h"
-#include "chrome/browser/containers/containers_service_factory.h"
+#include "chrome/browser/containers/containers_manager.h"
+#include "chrome/browser/containers/containers_manager_factory.h"
 #include "chrome/browser/containers/containers_tabs.h"
 #include "chrome/browser/containers/platform/containers_desktop.h"
 #include "chrome/browser/profiles/profile.h"
@@ -181,7 +181,7 @@ void ContainersMenu::AppendForNewTab(ui::SimpleMenuModel* menu,
                                      BrowserWindowInterface* browser,
                                      std::unique_ptr<ContainersMenu>& slot) {
   // Incognito and guest windows have no containers.
-  if (!ContainersServiceFactory::GetForProfile(browser->GetProfile())) {
+  if (!ContainersManagerFactory::GetForProfile(browser->GetProfile())) {
     return;
   }
   menu->AddSeparator(ui::NORMAL_SEPARATOR);
@@ -264,7 +264,7 @@ std::unique_ptr<ContainersMenu> ContainersMenu::Create(
     Profile* profile,
     const std::string& current,
     OpenCallback open) {
-  ContainersService* service = ContainersServiceFactory::GetForProfile(profile);
+  ContainersManager* service = ContainersManagerFactory::GetForProfile(profile);
   if (!service) {
     return nullptr;
   }
@@ -305,7 +305,7 @@ ContainersMenu::ContainersMenu(Profile* profile, OpenCallback open)
 ContainersMenu::~ContainersMenu() = default;
 
 void ContainersMenu::ExecuteCommand(int command_id, int event_flags) {
-  ContainersService* service = ContainersServiceFactory::GetForProfile(profile_);
+  ContainersManager* service = ContainersManagerFactory::GetForProfile(profile_);
   if (!service) {
     return;
   }

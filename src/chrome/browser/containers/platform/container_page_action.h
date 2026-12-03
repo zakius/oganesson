@@ -9,7 +9,7 @@
 
 #include "base/memory/raw_ref.h"
 #include "base/scoped_observation.h"
-#include "chrome/browser/containers/containers_service.h"
+#include "chrome/browser/containers/containers_manager.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
@@ -40,7 +40,7 @@ class ContainersMenu;
 // actions as icons only). A click opens the menu to reopen the tab in another
 // container. One per tab, owned by its TabFeatures. It also repaints the tab
 // when its container's color changes, for the tab's line.
-class ContainerPageAction : public ContainersService::Observer {
+class ContainerPageAction : public ContainersManager::Observer {
  public:
   DECLARE_USER_DATA(ContainerPageAction);
 
@@ -55,7 +55,7 @@ class ContainerPageAction : public ContainersService::Observer {
   static std::unique_ptr<actions::ActionItem> CreateActionItem(
       BrowserWindowInterface* browser);
 
-  // ContainersService::Observer:
+  // ContainersManager::Observer:
   void OnContainersChanged() override;
 
  private:
@@ -67,7 +67,7 @@ class ContainerPageAction : public ContainersService::Observer {
   const raw_ref<page_actions::PageActionController> controller_;
   // The color of the tab's line, transparent for none.
   SkColor line_color_ = SK_ColorTRANSPARENT;
-  base::ScopedObservation<ContainersService, ContainersService::Observer>
+  base::ScopedObservation<ContainersManager, ContainersManager::Observer>
       observation_{this};
   // The open menu. The runner is destroyed first.
   std::unique_ptr<ContainersMenu> menu_;

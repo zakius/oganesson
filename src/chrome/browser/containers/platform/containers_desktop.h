@@ -39,7 +39,7 @@ struct Container;
 
 // Settings' "Ask every time" for new tabs, a value of the pref
 // containers.new_tab: the New Tab button shows the containers menu
-// (AskForNewTab()). ContainersService::NewTabContainer() knows no container
+// (AskForNewTab()). ContainersManager::NewTabContainer() knows no container
 // by this id, so Ctrl+T opens a tab outside containers.
 inline constexpr char kAskForNewTab[] = "ask";
 

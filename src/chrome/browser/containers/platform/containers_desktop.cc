@@ -13,8 +13,8 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/containers/container.h"
-#include "chrome/browser/containers/containers_service.h"
-#include "chrome/browser/containers/containers_service_factory.h"
+#include "chrome/browser/containers/containers_manager.h"
+#include "chrome/browser/containers/containers_manager_factory.h"
 #include "chrome/browser/containers/containers_tabs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -215,8 +215,8 @@ content::WebContents* OpenInContainer(BrowserWindowInterface* browser,
 }
 
 std::string NewTabContainer(BrowserWindowInterface* browser) {
-  ContainersService* service =
-      ContainersServiceFactory::GetForProfile(browser->GetProfile());
+  ContainersManager* service =
+      ContainersManagerFactory::GetForProfile(browser->GetProfile());
   return service ? service->NewTabContainer() : std::string();
 }
 
@@ -226,7 +226,7 @@ void NewTabInContainer(BrowserWindowInterface* browser, const std::string& id) {
 }
 
 std::vector<int> CommandIds(BrowserWindowInterface* browser) {
-  if (!ContainersServiceFactory::GetForProfile(browser->GetProfile())) {
+  if (!ContainersManagerFactory::GetForProfile(browser->GetProfile())) {
     return {};
   }
   std::vector<int> ids = {IDC_OGANESSON_NEW_TAB_IN_CURRENT_CONTAINER};
@@ -248,8 +248,8 @@ bool ExecuteCommand(BrowserWindowInterface* browser, int id) {
       id > IDC_OGANESSON_NEW_TAB_IN_CONTAINER_LAST) {
     return false;
   }
-  ContainersService* service =
-      ContainersServiceFactory::GetForProfile(browser->GetProfile());
+  ContainersManager* service =
+      ContainersManagerFactory::GetForProfile(browser->GetProfile());
   const size_t index = id - IDC_OGANESSON_NEW_TAB_IN_CONTAINER_FIRST;
   // A number past the user's containers does nothing.
   if (service && index < service->GetContainers().size()) {
@@ -303,9 +303,9 @@ void PaintTabLine(const tabs::TabInterface* const_tab,
     return;
   }
   std::string id = ContainerIdOf(tab->GetContents());
-  ContainersService* service =
+  ContainersManager* service =
       id.empty() || !tab->GetBrowserWindowInterface() ? nullptr
-                 : ContainersServiceFactory::GetForProfile(
+                 : ContainersManagerFactory::GetForProfile(
                        tab->GetBrowserWindowInterface()->GetProfile());
   std::optional<Container> container = service ? service->Get(id) : std::nullopt;
   if (!container) {
