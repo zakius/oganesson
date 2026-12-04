@@ -4659,7 +4659,10 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
     def extension_page_eval(self, js):
         page = self.browser.new_tab(f'chrome-extension://{extension_id(self.folder)}/page.html')
         try:
-            wait_for(lambda: page.eval("document.readyState == 'complete'"), what='the page')
+            # The new tab's blank document is complete too, before the page commits.
+            wait_for(lambda: page.eval("location.protocol == 'chrome-extension:'"
+                                       " && document.readyState == 'complete'"),
+                     what='the page')
             page.eval(js)
         finally:
             self.browser.close_target(page)
