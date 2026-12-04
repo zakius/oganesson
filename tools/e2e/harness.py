@@ -73,6 +73,7 @@ import functools
 import hashlib
 import http.server
 import io
+import inspect
 import json
 import os
 import re
@@ -1200,7 +1201,8 @@ class Relaunched:
 
 class Server:
     """A local HTTP server. `routes` maps a path to (status, headers, body), or
-    to a function of the request's headers that returns them; a header whose
+    to a function of the request's headers (and of its body, if it takes two
+    arguments) that returns them; a header whose
     value is a list is sent once for each value (Set-Cookie). A body that is
     an iterable of bytes, not bytes, is sent in its parts, each as soon as it
     comes (a page that loads slowly). With `tls`, a
@@ -1223,6 +1225,7 @@ class Server:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                self.body = body
                 bodies_ref[urllib.parse.urlparse(self.path).path] = body
                 posts_ref.append(body)
                 self.do_GET()
@@ -1237,7 +1240,9 @@ class Server:
                 headers_ref[requests_ref[-1]] = dict(self.headers)
                 route = routes_ref.get(urllib.parse.urlparse(self.path).path)
                 if callable(route):
-                    route = route(self.headers)
+                    route = route(self.headers) if len(
+                        inspect.signature(route).parameters) == 1 else route(
+                        self.headers, getattr(self, 'body', b''))
                 status, headers, body = route if route else (404, {}, b'not found')
                 self.send_response(status)
                 for key, value in headers.items():

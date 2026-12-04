@@ -6,6 +6,9 @@ while a proxied row has no server: never back to Google, never to Helium.
 --host-resolver-rules sends Google's update host to a local HTTPS server; the
 user's server is plain HTTP on 127.0.0.1, which counts as localhost.
 --component-updater=fast-update makes the first check come within seconds.
+
+Widevine waits for the first page that asks for DRM (the EME API), then
+downloads; Linux loads it at the next start, and that tab offers a restart.
 """
 
 import json
@@ -13,6 +16,8 @@ import subprocess
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from harness import BrowserTest, Server, wait_for
@@ -23,6 +28,15 @@ CRLSET = 'hfnkpimlhhgieaddgfemjhofmfblmnib'
 PKI_METADATA = 'efniojlnjndmcbiieegkicadnoecjjef'
 WIDEVINE = 'oimompecagnajdejgnnjijobebaeigek'
 ROWS = ('certificates', 'drm', 'extensions', 'content_blocker', 'dictionaries')
+
+# A page that asks for Widevine as players do; window.drm settles to 'granted'
+# or the error's name.
+DRM_PAGE = b"""<!doctype html><title>DRM</title><script>
+window.drm = navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+  initDataTypes: ['cenc'],
+  videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"'}],
+}]).then(() => 'granted', error => error.name);
+</script>"""
 
 # Every component is current.
 NO_UPDATE = (")]}'\n" + json.dumps({'response': {'protocol': '4.0', 'apps': [
@@ -152,7 +166,7 @@ class ProxyTest(TrafficTest):
 
     def test_proxied_components_check_the_server_only(self):
         self.restart_with({
-            'server': f'http://127.0.0.1:{self.own.port}/',
+            'server': f'http://127.0.0.1:{self.own.port}/', 'drm_needed': True,
             **{row: {'route': 1} for row in ROWS}})
         wait_for(lambda: self.own.requests.count('/com') >= 2, timeout=120,
                  what="both component rows' checks at the user's server")
@@ -167,6 +181,84 @@ class ProxyTest(TrafficTest):
         _, state = self.traffic_state()
         self.assertTrue(all(row['idle'] for row in state['rows'] if row['hasProxy']))
         self.assertTrue(state['needsServer'])
+
+
+class DrmTest(TrafficTest):
+    """A page on a local server that asks for Widevine."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.site = Server({'/drm.html': (200, {'Content-Type': 'text/html'}, DRM_PAGE)})
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.site.stop()
+
+    def widevine_checked(self):
+        return any(WIDEVINE.encode() in body for body in self.google.posts)
+
+    def ask_for_drm(self):
+        return self.browser.new_tab(f'http://127.0.0.1:{self.site.port}/drm.html')
+
+
+class DrmOnDemandTest(DrmTest):
+
+    def test_widevine_waits_for_a_page(self):
+        wait_for(lambda: any(CRLSET.encode() in body for body in self.google.posts),
+                 timeout=120, what="the certificate components' check")
+        # Widevine's row used to be checked with them, in the same second.
+        time.sleep(10)
+        self.assertFalse(self.widevine_checked())
+        page = self.ask_for_drm()
+        wait_for(self.widevine_checked, timeout=60,
+                 what="Widevine's check once the page asked")
+        # Google's stand-in has no update: the page learns there's no Widevine.
+        self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
+                         'NotSupportedError')
+
+
+class DrmDownloadTest(DrmTest):
+    """Widevine's check goes on to Google's update server, so the browser
+    downloads the real Widevine from Google. Skips without the network."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.forwarded = []
+        cls.google.routes[GOOGLE_PATH] = cls.answer
+
+    @classmethod
+    def answer(cls, headers, body):
+        if WIDEVINE.encode() not in body:
+            return 200, {'Content-Type': 'application/json'}, NO_UPDATE
+        request = urllib.request.Request(
+            f'https://{GOOGLE_HOST}{GOOGLE_PATH}', data=body,
+            headers={k: v for k, v in headers.items()
+                     if k.lower() == 'content-type' or k.lower().startswith('x-goog-')})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                cls.forwarded.append(True)
+                return 200, {'Content-Type': 'application/json'}, response.read()
+        except (urllib.error.URLError, OSError):
+            cls.forwarded.append(False)
+            return 503, {}, b''
+
+    def test_page_gets_widevine_after_a_restart(self):
+        self.ask_for_drm()
+        wait_for(lambda: self.forwarded, timeout=60, what="Widevine's check")
+        if not self.forwarded[0]:
+            self.skipTest("Google's update server is unreachable")
+        wait_for(lambda: list((self.browser.profile / 'WidevineCdm').glob('*/manifest.json')),
+                 timeout=300, what='Widevine downloaded and installed')
+        button = self.browser.wait_view(
+            'MdTextButton', timeout=30, match=lambda v: v['Text'] == 'Restart')
+        self.browser.click_view(button)
+        self.browser.follow_relaunch()
+        page = self.browser.page('/drm.html', timeout=60)
+        self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
+                         'granted')
 
 
 if __name__ == '__main__':
