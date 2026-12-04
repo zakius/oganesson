@@ -18,7 +18,21 @@ The server's handlers are Firefox's: the cookies a load sends are those that
 reach /checkCookies or /navigate last before /ready. Firefox's echocookies
 handler for an add-on's background allows the add-on's origin, which it knows
 before the add-on starts; here it allows the request's own Origin when that is
-an add-on's."""
+an add-on's.
+
+test_02's `nestedfetch` check is a known difference, and fails. The add-on's
+page holds example.org, which holds example.net, which holds example.org,
+whose fetch() sends only the SameSite=None cookie in Firefox: a frame between
+the add-on's page and the request is of another site. Chromium sends all
+three. For a frame under an extension's page, the browser
+(ShouldTreatAsFirstPartyWhenTopLevel) and Blink (the scheme's
+first-party-when-top-level rule, which sets a fetch's site for cookies in the
+renderer) both make the page the site for cookies, without looking at the
+frames between. The network service then sends SameSite cookies when the
+add-on has a host permission for the frame and the request is of the frame's
+site. To follow Firefox for Firefox add-ons only would take hooks in the
+browser, in the content embedder API and in Blink or the network service
+(zakius/dubna#146)."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
