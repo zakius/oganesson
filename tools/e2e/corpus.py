@@ -141,25 +141,31 @@ ERROR_LENGTH = 300
 # Uncaught errors that name no missing API and come and go between runs: a
 # message sent at the start before the page that listens for it is up, a
 # reply whose page went away before it answered, and a tab gone by the time
-# the add-on asks for it (the runner's own tabs).
+# the add-on asks for it (the runner's own tabs), which a Firefox add-on gets
+# in Firefox's text, "Invalid tab ID" (zakius/dubna#278).
 RACES = ('Receiving end does not exist', 'message channel closed before a response',
-         'No tab with id')
+         'No tab with id', 'Invalid tab ID')
 # Uncaught errors that Firefox gives too: no add-on may script the browser's
 # own pages or another add-on's, and Firefox refuses its about: and other
 # moz-extension: pages as well ("Missing host permission for the tab"). An
 # add-on that scripts every open tab at its start meets the runner's start
 # tab and the other add-ons' pages. Chromium gives the same messages for the
 # zoom and debugger calls on such a page, which this can't tell apart: for
-# those the score errs high. A content script registered with
-# scripting.registerContentScripts() persists across a restart by default, in
-# Firefox too, so registering its ID again at the next start is refused there
-# as well ("is already registered"); 7TV does it at every start, uncaught.
+# those the score errs high. A Firefox add-on's tabs.executeScript() and
+# insertCSS() give Firefox's text here too (zakius/dubna#278), also for a web
+# page without the host permission, which Firefox refuses as well; on the
+# add-on's own pages, which Firefox lets it script, they keep Chromium's. A
+# content script registered with scripting.registerContentScripts() persists
+# across a restart by default, in Firefox too, so registering its ID again at
+# the next start is refused there as well ("is already registered"); 7TV does
+# it at every start, uncaught.
 # Eagle's popup asks the Eagle desktop app on localhost and, when none
 # answers, calls eagle.dialog, which its popup page doesn't load: the popup
 # throws in every browser without the app, a moment after it opens, so the
 # runner saw it only when the popup was still open (zakius/dubna#268).
 FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
+               'Missing host permission for the tab',
                'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
