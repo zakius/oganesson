@@ -145,8 +145,14 @@
   <message name="IDS_BROWSER_TRAFFIC_DRM" desc="Settings, Browser traffic: row of the Widevine DRM module. Widevine is a product name.">
     DRM (Widevine)
   </message>
-  <message name="IDS_BROWSER_TRAFFIC_DRM_DESCRIPTION" desc="Settings, Browser traffic: what the DRM row is for. Netflix and Spotify are names of services.">
-    Needed by Netflix, Spotify and similar
+  <message name="IDS_BROWSER_TRAFFIC_DRM_DESCRIPTION" desc="Settings, Browser traffic: what the DRM row is for, and when its Automatic setting downloads it. Netflix and Spotify are names of services.">
+    Needed by Netflix, Spotify and similar. Automatic downloads it once a site asks for it.
+  </message>
+  <message name="IDS_BROWSER_TRAFFIC_DRM_RESTART" desc="Bar at the top of the active tab, on Linux, after the browser first downloaded the Widevine DRM module, which it can load only when it starts. Widevine and oganesson are product names.">
+    Widevine is downloaded. Restart oganesson to play protected content.
+  </message>
+  <message name="IDS_BROWSER_TRAFFIC_DRM_RESTART_BUTTON" desc="Button on the bar that says Widevine is downloaded: restarts the browser, reopening its tabs.">
+    Restart
   </message>
   <message name="IDS_BROWSER_TRAFFIC_EXTENSIONS" desc="Settings, Browser traffic: row of extension downloads.">
     Extensions
