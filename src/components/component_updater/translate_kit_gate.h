@@ -9,7 +9,6 @@
 #include <string_view>
 
 #include "base/containers/flat_set.h"
-#include "base/no_destructor.h"
 #include "components/browser_traffic/browser_traffic.h"
 #include "components/translate/core/common/oganesson_translation.h"
 
@@ -19,8 +18,8 @@
 // only the opt-in engine and the Translator API do while it is on
 // (oganesson_translation.h). They check for updates at Google's update server,
 // on demand and with the automatic checks, only while it is on: once it is off,
-// installed packs stay and nothing asks for their updates. Header-only: the
-// component installer, the update service and the configurator use it.
+// installed packs stay and nothing asks for their updates. The component
+// installer, the update service and the configurator use it.
 namespace component_updater::translate_kit {
 
 // Every TranslateKit installer's name starts with this.
@@ -29,10 +28,7 @@ inline bool IsTranslateKit(std::string_view installer_name) {
 }
 
 // The crx ids of the TranslateKit components registered so far.
-inline base::flat_set<std::string>& RegisteredIds() {
-  static base::NoDestructor<base::flat_set<std::string>> ids;
-  return *ids;
-}
+base::flat_set<std::string>& RegisteredIds();
 
 // Whether component `id` is TranslateKit's and may check for an update now.
 inline bool MayUpdate(const std::string& id) {

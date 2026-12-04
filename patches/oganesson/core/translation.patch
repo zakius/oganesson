@@ -138,6 +138,17 @@
      AddItemWithStringIdAndVectorIcon(this, IDC_SHOW_TRANSLATE,
                                       IDS_SHOW_TRANSLATE,
                                       vector_icons::kGTranslateIcon);
+--- a/components/component_updater/BUILD.gn
++++ b/components/component_updater/BUILD.gn
+@@ -38,6 +38,8 @@ static_library("component_updater") {
+     "timer.h",
+     "timer_update_scheduler.cc",
+     "timer_update_scheduler.h",
++    "translate_kit_gate.cc",
++    "translate_kit_gate.h",
+     "update_scheduler.h",
+   ]
+ 
 --- a/components/component_updater/component_installer.cc
 +++ b/components/component_updater/component_installer.cc
 @@ -30,6 +30,7 @@
@@ -229,6 +240,17 @@
    return user_prefs::UserPrefs::Get(browser_context)
        ->GetBoolean(prefs::kTranslatorAPIAllowed);
  }
+--- a/components/translate/content/browser/BUILD.gn
++++ b/components/translate/content/browser/BUILD.gn
+@@ -14,6 +14,8 @@ static_library("browser") {
+     "content_translate_util.h",
+     "contextual_translate_delegate.cc",
+     "contextual_translate_delegate.h",
++    "frame_session_factory.cc",
++    "frame_session_factory.h",
+     "partial_translate_manager.cc",
+     "partial_translate_manager.h",
+     "text_translator_host.cc",
 --- a/components/translate/content/browser/text_translator_host.cc
 +++ b/components/translate/content/browser/text_translator_host.cc
 @@ -8,6 +8,7 @@

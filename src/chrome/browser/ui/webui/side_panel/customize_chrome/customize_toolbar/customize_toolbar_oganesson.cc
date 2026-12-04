@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "base/containers/span.h"
+#include "base/memory/raw_ptr_exclusion.h"
 #include "base/values.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/oganesson_strings.h"
@@ -29,7 +30,8 @@ struct HideableItem {
   // Its prefs::kToolbarItems token.
   std::string_view token;
   int label;
-  const gfx::VectorIcon& icon;
+  // RAW_PTR_EXCLUSION: always a global icon, as in ToolbarButton::VectorIcons.
+  RAW_PTR_EXCLUSION const gfx::VectorIcon& icon;
   CategoryId category;
 };
 
