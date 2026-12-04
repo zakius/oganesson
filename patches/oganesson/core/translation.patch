@@ -9,19 +9,19 @@
 # "Offer to translate" is on by default, whatever the engine at startup.
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1018,6 +1018,8 @@ source_set("core") {
+@@ -1016,6 +1016,8 @@ source_set("core") {
+     "firefox_about_urls.cc",
+     "firefox_about_urls.h",
      "browser_process_impl.cc",
-     "browser_traffic/browser_traffic_monitor.cc",
-     "browser_traffic/browser_traffic_monitor.h",
 +    "translate/oganesson_translation_providers.cc",
 +    "translate/oganesson_translation_providers.h",
      "chrome_browser_field_trials.cc",
      "chrome_browser_interface_binders.cc",
      "chrome_browser_interface_binders.h",
-@@ -1316,6 +1318,9 @@ source_set("core") {
+@@ -1315,6 +1317,9 @@ source_set("core") {
+     "//components/blocked_content",
      "//components/breadcrumbs/core",
      "//components/breadcrumbs/core:status",
-     "//components/browser_traffic",
 +    "//components/on_device_translation",
 +    "//components/on_device_translation/public/mojom",
 +    "//components/on_device_translation/service:service_launcher",
@@ -32,16 +32,16 @@
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -35,6 +35,7 @@
  #include "chrome/browser/browser_process.h"
- #include "chrome/browser/browser_process_impl.h"
  #include "chrome/browser/browser_traffic/browser_traffic_monitor.h"
+ #include "chrome/browser/browser_process_impl.h"
 +#include "chrome/browser/translate/oganesson_translation_providers.h"
  #include "chrome/browser/ui/app_icon/oganesson_app_icon.h"
  #include "chrome/browser/chrome_browser_main_extra_parts.h"
  #include "chrome/browser/component_updater/registration.h"
 @@ -1313,6 +1314,7 @@ int ChromeBrowserMainParts::PreCreateThreadsImpl() {
+   }
  
    helium::InitializeCrashReportingMode();
-   browser_traffic::SetLocalState(local_state);
 +  oganesson_translation::RegisterProviders();
  
  #if !BUILDFLAG(IS_CHROMEOS)
@@ -171,7 +171,7 @@
  #include "components/prefs/pref_service.h"
  #include "components/update_client/configurator.h"
 @@ -477,13 +478,18 @@ bool CrxUpdateService::CheckForUpdates(
-   // oganesson: one check for each row of browser traffic, as each row has its
+   // dubna: one check for each row of browser traffic, as each row has its
    // own route (ChromeConfigurator::UpdateUrlFor). Rows set to On request and
    // idle ones are left out: their user updates them.
 -  std::map<browser_traffic::Row, std::vector<std::string>> checks;
