@@ -21,6 +21,7 @@ import type {CrInputElement} from 'chrome://resources/cr_elements/cr_input/cr_in
 import {I18nMixin} from 'chrome://resources/cr_elements/i18n_mixin.js';
 import {WebUiListenerMixin} from 'chrome://resources/cr_elements/web_ui_listener_mixin.js';
 import {sendWithPromise} from 'chrome://resources/js/cr.js';
+import type {DomRepeat} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 import {html, PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 
 import {loadTimeData} from '../i18n_setup.js';
@@ -289,9 +290,9 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
               aria-label$="[[i18n('browserTrafficPreset')]]"
               on-change="onPresetChange_">
             <button><selectedcontent></selectedcontent></button>
-            <template is="dom-repeat" items="[[presetCards_]]" as="preset">
+            <template id="presetOptions" is="dom-repeat"
+                items="[[presetCards_]]" as="preset">
               <option value="[[preset]]" disabled="[[isCustom_(preset)]]"
-                  selected="[[isChosen_(preset, state_.preset)]]"
                   >[[presetName_(preset)]]<span class="rich-select-separator"
                       no-search>: </span><span class="rich-select-description"
                       no-search>[[presetDescriptionOf_(preset)]]</span></option>
@@ -481,6 +482,10 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
     };
   }
 
+  static get observers() {
+    return ['showPreset_(state_.preset)'];
+  }
+
   declare setup: boolean;
   declare canContinue: boolean;
   declare private presetCards_: string[];
@@ -530,8 +535,16 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
     return String(preset === state.preset);
   }
 
-  private isChosen_(preset: string, chosen: string): boolean {
-    return preset === chosen;
+  // The dropdown shows the preset through its value. Binding each option's
+  // selected instead unselects the shown option of this customizable select,
+  // which fails a check in Blink (MenuListSelectType::OptionToBeShown).
+  private showPreset_(preset: string) {
+    const options = this.shadowRoot?.querySelector<DomRepeat>('#presetOptions');
+    if (!options) {
+      return;
+    }
+    options.render();
+    this.shadowRoot!.querySelector<HTMLSelectElement>('#preset')!.value = preset;
   }
 
   private ariaDisabled_(preset: string): string {
