@@ -8,7 +8,6 @@
 #include <memory>
 
 #include "base/functional/callback.h"
-#include "base/no_destructor.h"
 #include "components/translate/core/browser/translation_provider.h"
 
 namespace content {
@@ -27,10 +26,7 @@ using FrameSessionFactory =
         TranslationProvider& provider,
         content::RenderFrameHost& frame)>;
 
-inline FrameSessionFactory& GetFrameSessionFactory() {
-  static base::NoDestructor<FrameSessionFactory> factory;
-  return *factory;
-}
+FrameSessionFactory& GetFrameSessionFactory();
 
 }  // namespace translate
 

@@ -790,11 +790,6 @@
     "message": "Dane certyfikatów nie były aktualizowane od ponad doby"
   },
   {
-    "name": "IDS_COMPONENTS_SVC_STATUS_ERROR_HELIUM_SERVICES",
-    "source": "Component updates are idle. See Browser traffic in settings.",
-    "message": "Aktualizacje komponentów są wstrzymane. Zobacz Ruch przeglądarki w ustawieniach."
-  },
-  {
     "name": "IDS_SETUP_STEP_WELCOME",
     "source": "Welcome",
     "message": "Witaj"

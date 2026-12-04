@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/i18n/case_conversion.h"
+#include "base/memory/raw_ptr.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -249,7 +250,7 @@ ACMatches BookmarkMatches(AutocompleteProviderClient& client,
   }
   struct Found {
     int tier;
-    const bookmarks::BookmarkNode* node;
+    raw_ptr<const bookmarks::BookmarkNode> node;
   };
   std::map<GURL, Found> by_url;
   ui::TreeNodeIterator<const bookmarks::BookmarkNode> it(model->root_node());

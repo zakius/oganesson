@@ -49,10 +49,10 @@
  
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1314,6 +1314,7 @@ source_set("core") {
+@@ -1315,6 +1315,7 @@ source_set("core") {
+     "//components/blocked_content",
      "//components/breadcrumbs/core",
      "//components/breadcrumbs/core:status",
-     "//components/browser_traffic",
 +    "//chrome/browser/ui/app_icon",
      "//components/browser_actuator/public",
      "//components/browser_apis/tab_drag/sessions",
@@ -61,8 +61,8 @@
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -35,6 +35,7 @@
  #include "chrome/browser/browser_process.h"
- #include "chrome/browser/browser_process_impl.h"
  #include "chrome/browser/browser_traffic/browser_traffic_monitor.h"
+ #include "chrome/browser/browser_process_impl.h"
 +#include "chrome/browser/ui/app_icon/oganesson_app_icon.h"
  #include "chrome/browser/chrome_browser_main_extra_parts.h"
  #include "chrome/browser/component_updater/registration.h"
@@ -90,7 +90,7 @@
    // After the user profiles, which may own WebContents in this profile.
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -2047,6 +2047,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2048,6 +2048,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
        policy::policy_prefs::kLocalNetworkAccessPermissionsPolicyDefaultEnabled,
        false);
  

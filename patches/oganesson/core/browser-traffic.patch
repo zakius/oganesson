@@ -1,203 +1,13 @@
-# Browser traffic (dubna's components/browser_traffic) decides what the browser downloads by itself
-# and which way it goes: direct to its source, or through the user's helium-services server. Its
-# settings are in Local State. Helium's helpers defer to it: ShouldAccess* and the Get*URL helpers
-# read the rows and the server, and never fall back to Helium's host or to a direct source when a
-# proxied row has no valid server. The profile's helium.services.* prefs stay registered; the
-# monitor (src/chrome/browser/browser_traffic) bumps their schema version on every change, so
-# Helium's observers re-read. Component updates check the CRLSet, the PKI metadata (Chrome Root
-# Store, CT log list) and Widevine, one update check per row, each with its row's route, and send
-# no pings. Extensions, uBO's lists (through its managed storage's autoUpdate) and spellcheck
-# dictionaries update by themselves only while their row is Automatic. Every row but uBO's lists
-# (uBO has its own) has an Update now, whatever its setting. The app menu badge for Helium's schema
-# notice shows when automatic certificate data is more than a day old, and its item updates them
-# and opens the Browser traffic page.
---- a/chrome/app/generated_resources.grd
-+++ b/chrome/app/generated_resources.grd
-@@ -7049,7 +7049,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
-         Update error
-       </message>
-       <message name="IDS_COMPONENTS_SVC_STATUS_ERROR_HELIUM_SERVICES" desc="Service Status">
--        Component updates are disabled. See Helium services in settings.
-+        Component updates are idle. See Browser traffic in settings.
-       </message>
-       <message name="IDS_COMPONENTS_UNKNOWN" desc="Service Status">
-         Unknown
---- a/chrome/browser/BUILD.gn
-+++ b/chrome/browser/BUILD.gn
-@@ -1016,6 +1016,8 @@ source_set("core") {
-     "firefox_about_urls.cc",
-     "firefox_about_urls.h",
-     "browser_process_impl.cc",
-+    "browser_traffic/browser_traffic_monitor.cc",
-+    "browser_traffic/browser_traffic_monitor.h",
-     "chrome_browser_field_trials.cc",
-     "chrome_browser_interface_binders.cc",
-     "chrome_browser_interface_binders.h",
-@@ -1312,6 +1314,7 @@ source_set("core") {
-     "//components/blocked_content",
-     "//components/breadcrumbs/core",
-     "//components/breadcrumbs/core:status",
-+    "//components/browser_traffic",
-     "//components/browser_actuator/public",
-     "//components/browser_apis/tab_drag/sessions",
-     "//components/browser_apis/tab_drag/sessions:impl",
---- a/chrome/browser/chrome_browser_main.cc
-+++ b/chrome/browser/chrome_browser_main.cc
-@@ -34,6 +34,7 @@
- #include "chrome/browser/browser_features.h"
- #include "chrome/browser/browser_process.h"
- #include "chrome/browser/browser_process_impl.h"
-+#include "chrome/browser/browser_traffic/browser_traffic_monitor.h"
- #include "chrome/browser/chrome_browser_main_extra_parts.h"
- #include "chrome/browser/component_updater/registration.h"
- #include "chrome/browser/crash_upload_list/helium_crash_reporting.h"
-@@ -1310,6 +1311,7 @@ int ChromeBrowserMainParts::PreCreateThreadsImpl() {
-   }
- 
-   helium::InitializeCrashReportingMode();
-+  browser_traffic::SetLocalState(local_state);
- 
- #if !BUILDFLAG(IS_CHROMEOS)
-   std::optional<std::string> managed_by =
-@@ -1736,6 +1738,7 @@ void ChromeBrowserMainParts::PostBrowserStart() {
-   }
- 
-   browser_process_->browser_policy_connector()->OnBrowserStarted();
-+  browser_traffic::StartMonitor();
- 
- #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
-   // Allow ProcessSingleton to process messages.
-@@ -2254,6 +2257,8 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
-   synthetic_trial_syncer_.reset();
- 
-   restart_mode_ = browser_shutdown::ShutdownPreThreadsStop();
-+  // Before the component updater and the profiles go.
-+  browser_traffic::StopMonitor();
-   browser_process_->StartTearDown();
- 
-   // After the user profiles, which may own WebContents in this profile.
-@@ -2300,6 +2305,7 @@ void ChromeBrowserMainParts::PostDestroyThreads() {
-   // Since we use |browser_process_|'s local state for this call, it must be
-   // done before |browser_process_| is released.
-   metrics::Shutdown(browser_process_->local_state());
-+  browser_traffic::SetLocalState(nullptr);
- 
-   profile_init_manager_.reset();
- 
---- a/chrome/browser/component_updater/chrome_component_updater_configurator.cc
-+++ b/chrome/browser/component_updater/chrome_component_updater_configurator.cc
-@@ -63,26 +63,6 @@
- namespace component_updater {
- namespace {
- 
--PrefService* GetProfilePrefs() {
--  // Browser process and profile manager are usually
--  // not null, but they may be during tests.
--  if (!g_browser_process) {
--    return nullptr;
--  }
--
--  ProfileManager* pm = g_browser_process->profile_manager();
--  if (!pm) {
--    return nullptr;
--  }
--
--  Profile* profile = pm->GetLastUsedProfileIfLoaded();
--  if (!profile) {
--    return nullptr;
--  }
--
--  return profile->GetPrefs();
--}
--
- class ChromeConfigurator : public update_client::Configurator {
-  public:
-   ChromeConfigurator(const base::CommandLine* cmdline,
-@@ -95,6 +75,8 @@ class ChromeConfigurator : public update_client::Configurator {
-   base::TimeDelta UpdateDelay() const override;
-   std::vector<GURL> UpdateUrl() const override;
-   std::vector<GURL> PingUrl() const override;
-+  std::vector<GURL> UpdateUrlFor(
-+      const std::vector<std::string>& ids) const override;
-   std::string GetProdId() const override;
-   base::Version GetBrowserVersion() const override;
-   std::string GetChannel() const override;
-@@ -186,14 +168,44 @@ base::TimeDelta ChromeConfigurator::UpdateDelay() const {
-   return configurator_impl_.UpdateDelay();
- }
- 
-+// oganesson: by component, UpdateUrlFor().
- std::vector<GURL> ChromeConfigurator::UpdateUrl() const {
-   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
--  return {helium::GetComponentUpdateURL(GetProfilePrefs())};
-+  return {};
- }
- 
-+// oganesson: no pings, on either route.
- std::vector<GURL> ChromeConfigurator::PingUrl() const {
-   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
--  return {helium::GetComponentUpdateURL(GetProfilePrefs())};
-+  return {};
-+}
-+
-+// oganesson: the components' row of browser traffic decides: Google's update
-+// server, the user's server, or nothing while that is unset. Only component
-+// update checks go direct to update.googleapis.com: the split literal keeps
-+// domain substitution from rewriting it, and component_updater_url_constants
-+// stays blocked (trk:). CrxUpdateService checks each row on its own.
-+std::vector<GURL> ChromeConfigurator::UpdateUrlFor(
-+    const std::vector<std::string>& ids) const {
-+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-+  const PrefService* local_state = browser_traffic::GetLocalState();
-+  const std::optional<browser_traffic::Row> row =
-+      ids.empty() ? std::nullopt : browser_traffic::RowForComponent(ids[0]);
-+  if (!local_state || !row ||
-+      std::ranges::any_of(ids, [&](const std::string& id) {
-+        return browser_traffic::RowForComponent(id) != row;
-+      })) {
-+    return {};
-+  }
-+  if (browser_traffic::GetRoute(*local_state, *row) ==
-+      browser_traffic::Route::kDirect) {
-+    return {GURL("https://update.googleapis." "com/service/update2/json")};
-+  }
-+  if (std::optional<GURL> url =
-+          browser_traffic::GetProxyURL(*local_state, *row, "com")) {
-+    return {*url};
-+  }
-+  return {};
- }
- 
- std::string ChromeConfigurator::GetProdId() const {
---- a/chrome/browser/component_updater/crl_set_component_installer.cc
-+++ b/chrome/browser/component_updater/crl_set_component_installer.cc
-@@ -33,6 +33,17 @@ namespace component_updater {
- 
- namespace {
- 
-+// oganesson: Chromium's CRLSet, which the certificates row of browser traffic
-+// fetches from Google or through the user's server, rather than Helium's
-+// opencrlset, which only Helium's server has. kCrlSetPublicKeySHA256 is the
-+// SHA256 hash of the SubjectPublicKeyInfo of the key that's used to sign
-+// generated CRL sets.
-+constexpr uint8_t kCrlSetPublicKeySHA256[32] = {
-+    0x75, 0xda, 0xf8, 0xcb, 0x77, 0x68, 0x40, 0x33, 0x65, 0x4c, 0x97,
-+    0xe5, 0xc5, 0x1b, 0xcd, 0x81, 0x7b, 0x1e, 0xeb, 0x11, 0x2c, 0xe1,
-+    0xa4, 0x33, 0x8c, 0xf5, 0x72, 0x5e, 0xed, 0xb8, 0x43, 0x97,
-+};
-+
- constexpr base::FilePath::CharType kCRLSetFile[] = FILE_PATH_LITERAL("crl-set");
- 
- // Returns the contents of the file at |crl_path|.
-@@ -133,7 +144,7 @@ base::FilePath CRLSetPolicy::GetRelativeInstallDir() const {
- }
- 
- void CRLSetPolicy::GetHash(std::vector<uint8_t>* hash) const {
--  hash->assign_range(helium::kOpenCRLSetPublicKeySHA256);
-+  hash->assign_range(kCrlSetPublicKeySHA256);
- }
- 
- std::string CRLSetPolicy::GetName() const {
+# Browser traffic on desktop, on dubna's browser-traffic.patch, which wires what both browsers
+# share: the monitor, component updates, Chrome Web Store traffic and Helium's server. Here the
+# rest of Helium's helpers defer to it: ShouldAccess* read the rows and the server, and never fall
+# back to Helium's host or to a direct source when a proxied row has no valid server. The
+# profile's helium.services.* prefs stay registered; the monitor bumps their schema version on
+# every change, so Helium's observers re-read. uBO's lists (through its managed storage's
+# autoUpdate), spellcheck dictionaries and !bangs update by themselves only while their row is
+# Automatic. Every row but uBO's lists (uBO has its own) has an Update now, whatever its setting.
+# The app menu badge for Helium's schema notice shows when automatic certificate data is more than
+# a day old, and its item updates them and opens the Browser traffic page.
 --- a/chrome/browser/extensions/extension_service.cc
 +++ b/chrome/browser/extensions/extension_service.cc
 @@ -147,6 +147,24 @@ namespace {
@@ -262,77 +72,6 @@
  
    // The controller for the UI that alerts the user about any blocklisted
    // extensions. Not owned.
---- a/chrome/browser/extensions/updater/extension_updater.cc
-+++ b/chrome/browser/extensions/updater/extension_updater.cc
-@@ -93,6 +93,15 @@ constexpr base::TimeDelta kMaxUpdateFrequency = base::Days(7);
- 
- bool g_skip_scheduled_checks_for_tests = false;
- 
-+// oganesson: browser traffic's Extensions row. On request, only installs and
-+// Update on the extensions page check.
-+bool ChecksAutomatically() {
-+  const PrefService* local_state = browser_traffic::GetLocalState();
-+  return !local_state ||
-+         browser_traffic::FetchesAutomatically(
-+             *local_state, browser_traffic::Row::kExtensions);
-+}
-+
- bool g_force_use_update_service_for_tests = false;
- 
- // When we've computed a days value, we want to make sure we don't send a
-@@ -235,7 +244,9 @@ void ExtensionUpdater::Start() {
-   alive_ = true;
-   // Check soon, and set up the first delayed check.
-   if (!g_skip_scheduled_checks_for_tests) {
--    CheckSoon();
-+    if (ChecksAutomatically()) {
-+      CheckSoon();
-+    }
-     ScheduleNextCheck();
-   }
- 
-@@ -244,7 +255,11 @@ void ExtensionUpdater::Start() {
-   helium::ConfigurePrefChangeRegistrarFor(
-     prefs::kHeliumExtProxyEnabled, pref_change_registrar_,
-     base::BindRepeating(
--        &ExtensionUpdater::CheckSoon,
-+        [](ExtensionUpdater* updater) {
-+          if (ChecksAutomatically()) {
-+            updater->CheckSoon();
-+          }
-+        },
-         base::Unretained(this))
-   );
- }
-@@ -285,7 +300,9 @@ void ExtensionUpdater::NextCheck() {
-   if (!alive_) {
-     return;
-   }
--  CheckNow(CheckParams());
-+  if (ChecksAutomatically()) {
-+    CheckNow(CheckParams());
-+  }
-   ScheduleNextCheck();
- }
- 
---- a/chrome/browser/prefs/browser_prefs.cc
-+++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -65,6 +65,7 @@
- #include "chrome/browser/prefs/chrome_pref_service_factory.h"
- #include "chrome/browser/prefs/incognito_mode_prefs.h"
- #include "chrome/browser/prefs/oganesson_prefs.h"
-+#include "components/browser_traffic/browser_traffic.h"
- #include "chrome/browser/prefs/session_startup_pref.h"
- #include "chrome/browser/preloading/prefetch/prefetch_service/prefetch_origin_decider.h"
- #include "chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_service.h"
-@@ -1734,6 +1735,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
-   registry->RegisterIntegerPref(
-       prefs::kHeliumCrashReportingMode,
-       static_cast<int>(helium::CrashReportingMode::kDisabled));
-+  browser_traffic::RegisterLocalStatePrefs(registry);
-   ChromeContentBrowserClient::RegisterLocalStatePrefs(registry);
- #if BUILDFLAG(CHROME_FOR_TESTING)
-   chrome_for_testing::RegisterPrefs(registry);
 --- a/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 +++ b/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 @@ -435,7 +435,14 @@ void SpellcheckHunspellDictionary::InitializeDictionaryLocationComplete(
@@ -464,165 +203,12 @@
        update_icon);
  
    return true;
---- a/components/component_updater/BUILD.gn
-+++ b/components/component_updater/BUILD.gn
-@@ -53,6 +53,7 @@ static_library("component_updater") {
-   deps = [
-     "//base",
-     "//build:branding_buildflags",
-+    "//components/browser_traffic",
-     "//components/crx_file",
-     "//components/helium_services",
-     "//components/prefs",
---- a/components/component_updater/component_installer.cc
-+++ b/components/component_updater/component_installer.cc
-@@ -110,7 +110,7 @@ void ComponentInstaller::Register(ComponentUpdateService* cus,
- 
-   static constexpr auto kAllowedComponents =
-       base::MakeFixedFlatSet<std::string_view>({
--          "djdljekfdkmgooegnajndfmbnjnalnlj",  // opencrlset
-+          "hfnkpimlhhgieaddgfemjhofmfblmnib",  // CRLSet (oganesson)
-           "efniojlnjndmcbiieegkicadnoecjjef",  // PKI Metadata
-           "giekcmmlnklenlaomppkphknjmnnpneh",  // SSL Error Assistant
-           "oimompecagnajdejgnnjijobebaeigek",  // WidevineCdm
---- a/components/component_updater/component_updater_service.cc
-+++ b/components/component_updater/component_updater_service.cc
-@@ -17,6 +17,7 @@
- #include "base/check.h"
- #include "base/files/file_path.h"
- #include "base/functional/bind.h"
-+#include "base/barrier_closure.h"
- #include "base/functional/callback.h"
- #include "base/functional/callback_helpers.h"
- #include "base/logging.h"
-@@ -28,6 +29,7 @@
- #include "base/task/sequenced_task_runner.h"
- #include "base/time/time.h"
- #include "base/timer/timer.h"
-+#include "components/browser_traffic/browser_traffic.h"
- #include "components/component_updater/component_installer.h"
- #include "components/component_updater/component_updater_service_internal.h"
- #include "components/component_updater/component_updater_utils.h"
-@@ -472,22 +474,44 @@ bool CrxUpdateService::CheckForUpdates(
-     return true;
-   }
- 
--  config_->GetCrxCache()->RemoveIfNot(
--      components_order_,
--      base::BindOnce(
--          &UpdateClient::Update, update_client_, components_order_,
--          base::BindOnce(&CrxUpdateService::GetCrxComponents,
--                         weak_ptr_factory_.GetWeakPtr()),
--          base::DoNothing(), false,
--          base::BindOnce(&CrxUpdateService::OnUpdateComplete,
--                         weak_ptr_factory_.GetWeakPtr(),
--                         base::BindOnce(
--                             [](UpdateScheduler::OnFinishedCallback on_finished,
--                                update_client::Error /*error*/) {
--                               std::move(on_finished).Run();
--                             },
--                             std::move(on_finished)),
--                         base::TimeTicks::Now())));
-+  // oganesson: one check for each row of browser traffic, as each row has its
-+  // own route (ChromeConfigurator::UpdateUrlFor). Rows set to On request and
-+  // idle ones are left out: their user updates them.
-+  std::map<browser_traffic::Row, std::vector<std::string>> checks;
-+  if (const PrefService* local_state = browser_traffic::GetLocalState()) {
-+    for (const std::string& id : components_order_) {
-+      const std::optional<browser_traffic::Row> row =
-+          browser_traffic::RowForComponent(id);
-+      if (row && browser_traffic::FetchesAutomatically(*local_state, *row)) {
-+        checks[*row].push_back(id);
-+      }
-+    }
-+  }
-+  if (checks.empty()) {
-+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-+        FROM_HERE, std::move(on_finished));
-+    return true;
-+  }
-+  base::RepeatingClosure finished =
-+      base::BarrierClosure(checks.size(), std::move(on_finished));
-+  for (const auto& [row, ids] : checks) {
-+    config_->GetCrxCache()->RemoveIfNot(
-+        components_order_,
-+        base::BindOnce(
-+            &UpdateClient::Update, update_client_, ids,
-+            base::BindOnce(&CrxUpdateService::GetCrxComponents,
-+                           weak_ptr_factory_.GetWeakPtr()),
-+            base::DoNothing(), false,
-+            base::BindOnce(&CrxUpdateService::OnUpdateComplete,
-+                           weak_ptr_factory_.GetWeakPtr(),
-+                           base::BindOnce(
-+                               [](base::RepeatingClosure finished,
-+                                  update_client::Error /*error*/) {
-+                                 finished.Run();
-+                               },
-+                               finished),
-+                           base::TimeTicks::Now())));
-+  }
-   return true;
- }
- 
---- a/components/component_updater/component_updater_service.h
-+++ b/components/component_updater/component_updater_service.h
-@@ -24,6 +24,11 @@
- class ComponentsHandler;
- class PluginObserver;
- 
-+namespace browser_traffic {
-+enum class Row;
-+void UpdateComponentsNow(Row row, base::OnceCallback<void(bool)> done);
-+}
-+
- namespace ash {
- class SmartDimComponentIntegrationTest;
- }
-@@ -247,6 +252,9 @@ class OnDemandUpdater {
-   friend class PlatformRuntimeComponentInstallerPolicy;
-   friend void UpdateAIEmbeddingsComponentOnDemand(Priority priority,
-                                                   Callback callback);
-+  // oganesson: browser traffic's Update now.
-+  friend void ::browser_traffic::UpdateComponentsNow(
-+      browser_traffic::Row row, base::OnceCallback<void(bool)> done);
- 
-   // Triggers an update check for a component. |id| is a value
-   // returned by GetCrxComponentID(). If an update for this component is already
---- a/components/helium_services/BUILD.gn
-+++ b/components/helium_services/BUILD.gn
-@@ -14,6 +14,7 @@ component("helium_services") {
- 
-   public_deps = [
-     "//base",
-+    "//components/browser_traffic",
-     "//components/prefs",
-     "//url",
-     "//net",
 --- a/components/helium_services/helium_services_helpers.cc
 +++ b/components/helium_services/helium_services_helpers.cc
-@@ -64,37 +64,55 @@ std::optional<GURL> GetValidUserOverridenURL(const PrefService& prefs) {
-     );
- }
+@@ -77,6 +77,13 @@ GURL GetServicesBaseURL(const PrefService& prefs) {
  
-+// oganesson: Helium's services are browser traffic's server, set in Local
-+// State (components/browser_traffic); the profile's helium.services.* prefs
-+// are derived from it. Without a valid server nothing goes to Helium's host:
-+// the placeholder fails every request.
- GURL GetServicesBaseURL(const PrefService& prefs) {
--    std::optional<GURL> user_url = GetValidUserOverridenURL(prefs);
--    if (user_url) {
--        return *user_url;
--    }
--
--    return GURL(kHeliumDefaultOrigin);
-+    const PrefService* local_state = browser_traffic::GetLocalState();
-+    std::optional<GURL> server =
-+        local_state ? browser_traffic::GetServer(*local_state) : std::nullopt;
-+    return server ? *server : GetDummyURL();
- }
+ namespace {
  
-+namespace {
-+
 +// A row goes through the server, which is valid.
 +bool Proxied(browser_traffic::Row row) {
 +    const PrefService* local_state = browser_traffic::GetLocalState();
@@ -630,16 +216,10 @@
 +           browser_traffic::GetProxyURL(*local_state, row, "").has_value();
 +}
 +
-+bool Direct(browser_traffic::Row row) {
-+    const PrefService* local_state = browser_traffic::GetLocalState();
-+    return local_state && browser_traffic::GetRoute(*local_state, row) ==
-+                              browser_traffic::Route::kDirect;
-+}
-+
-+}  // namespace
-+
- GURL GetDummyURL() {
-     return GURL(kHeliumDummyOrigin);
+ bool Direct(browser_traffic::Row row) {
+     const PrefService* local_state = browser_traffic::GetLocalState();
+     return local_state && browser_traffic::GetRoute(*local_state, row) ==
+@@ -90,23 +97,22 @@ GURL GetDummyURL() {
  }
  
  bool ShouldAccessServices(const PrefService& prefs) {
@@ -670,7 +250,7 @@
  }
  
  bool ShouldAccessUpdateService(const PrefService& prefs) {
-@@ -103,14 +121,17 @@ bool ShouldAccessUpdateService(const PrefService& prefs) {
+@@ -115,14 +121,17 @@ bool ShouldAccessUpdateService(const PrefService& prefs) {
  }
  
  bool ShouldAccessComponentUpdateService(const PrefService& prefs) {
@@ -693,35 +273,7 @@
  }
  
  bool ShouldAccessPushService(const PrefService& prefs) {
-@@ -119,16 +140,23 @@ bool ShouldAccessPushService(const PrefService& prefs) {
- }
- 
- GURL GetExtensionUpdateURL(const PrefService& prefs) {
--    if (!ShouldAccessExtensionService(prefs)) {
--        return GetDummyURL();
-+    if (Direct(browser_traffic::Row::kExtensions)) {
-+        // oganesson: going direct, Chrome Web Store installs and updates go
-+        // to Google's own update server, as in Chromium. The split literal
-+        // keeps domain substitution from rewriting it. Through a server
-+        // that isn't set, they go to the placeholder.
-+        return GURL("https://clients2.google." "com/service/update2/crx");
-     }
- 
-     return GetServicesBaseURL(prefs).Resolve("/ext/");
- }
- 
- GURL GetWebstoreSnippetURL(const PrefService& prefs, std::string_view id) {
--    if (!ShouldAccessExtensionService(prefs)) {
--        return GetDummyURL();
-+    if (Direct(browser_traffic::Row::kExtensions)) {
-+        // oganesson: the store's own item data, as in Chromium.
-+        return GURL("https://chromewebstore.googleapis." "com/")
-+            .Resolve(base::StringPrintf("v2/items/%s:fetchItemSnippet",
-+                                        std::string(id).c_str()));
-     }
- 
-     return GetServicesBaseURL(prefs).Resolve(
-@@ -137,6 +165,12 @@ GURL GetWebstoreSnippetURL(const PrefService& prefs, std::string_view id) {
+@@ -156,6 +165,12 @@ GURL GetWebstoreSnippetURL(const PrefService& prefs, std::string_view id) {
  
  GURL GetSpellcheckURL(const PrefService& prefs) {
      if (!ShouldAccessDictionaryService(prefs)) {
@@ -736,16 +288,7 @@
  
 --- a/components/helium_services/helium_services_helpers.h
 +++ b/components/helium_services/helium_services_helpers.h
-@@ -6,6 +6,8 @@
- #define COMPONENTS_HELIUM_SERVICES_HELIUM_SERVICES_HELPERS_H_
- 
- #include "base/functional/bind.h"
-+// oganesson: the helpers defer to browser traffic.
-+#include "components/browser_traffic/browser_traffic.h"
- #include "components/prefs/pref_change_registrar.h"
- #include "components/prefs/pref_service.h"
- #include "url/gurl.h"
-@@ -20,7 +22,7 @@ const char kHeliumDummyOrigin[] =
+@@ -22,7 +22,7 @@ const char kHeliumDummyOrigin[] =
  
  const char kHeliumDefaultPushServer[] = "wss://push.helium.computer/";
  
@@ -920,54 +463,6 @@
  
    std::unique_ptr<TemplateURLServiceClient> client_;
  
---- a/components/update_client/configurator.cc
-+++ b/components/update_client/configurator.cc
-@@ -10,4 +10,9 @@ std::optional<CupKey> Configurator::GetCupKey(const GURL& url) const {
-   return std::nullopt;
- }
- 
-+std::vector<GURL> Configurator::UpdateUrlFor(
-+    const std::vector<std::string>& ids) const {
-+  return UpdateUrl();
-+}
-+
- }  // namespace update_client
---- a/components/update_client/configurator.h
-+++ b/components/update_client/configurator.h
-@@ -20,8 +20,8 @@
- #include "base/memory/ref_counted.h"
- #include "base/time/time.h"
- #include "build/branding_buildflags.h"
-+#include "url/gurl.h"
- 
--class GURL;
- class PrefService;
- 
- namespace base {
-@@ -74,6 +74,11 @@ class Configurator : public base::RefCountedThreadSafe<Configurator> {
-   // disabled. Similarly, these URLs have a fall back behavior too.
-   virtual std::vector<GURL> PingUrl() const = 0;
- 
-+  // oganesson: the URLs for an update check of `ids`, which may depend on the
-+  // components (components/browser_traffic). UpdateUrl() by default.
-+  virtual std::vector<GURL> UpdateUrlFor(
-+      const std::vector<std::string>& ids) const;
-+
-   // The ProdId is used as a prefix in some of the version strings which appear
-   // in the protocol requests. Possible values include "chrome", "chromecrx",
-   // "chromiumcrx", and "unknown".
---- a/components/update_client/update_checker.cc
-+++ b/components/update_client/update_checker.cc
-@@ -110,7 +110,8 @@ void UpdateCheckerImpl::CheckForUpdates(
- 
-   auto check_for_updates_invoker = base::BindOnce(
-       &UpdateCheckerImpl::CheckForUpdatesHelper, weak_factory_.GetWeakPtr(),
--      context, config_->UpdateUrl(), additional_attributes);
-+      context, config_->UpdateUrlFor(context->components_to_check_for_updates),
-+      additional_attributes);
- 
-   context->config->GetCrxCache()->ListHashesByAppId(base::BindOnce(
-       [](base::OnceCallback<void(const std::multimap<std::string, std::string>&,
 --- a/extensions/browser/api/storage/storage_frontend.cc
 +++ b/extensions/browser/api/storage/storage_frontend.cc
 @@ -283,9 +283,22 @@ void StorageFrontend::OnReadFinished(
