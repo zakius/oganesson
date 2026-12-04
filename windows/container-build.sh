@@ -104,14 +104,19 @@ update_key() {
 # build.py writes them when the updater has its key, the updater's; the PGO
 # profile pinned for the milestone (pinned_pgo_profile). Ours (flags.gn) after
 # them. And the
-# cross build's: target_os, and V8's instance types from Torque (its metagen
+# cross build's: target_os, no Debian sysroot for the Linux host tools (the
+# tree has none; helium-windows builds on Windows and leaves it at the
+# default), warnings not as errors (without a sysroot those tools compile
+# against the build container's own headers, such as an expat that deprecates
+# what skia calls), and V8's instance types from Torque (its metagen
 # alternative runs libclang in clang-cl mode, which on Linux reads its absolute
 # input path as an option). Written when they change; the build then reruns gn
 # itself.
 write_windows_args() {
     mkdir -p "$_out_dir"
     { cat "${_main_repo}/flags.gn"; echo; cat "${_root_dir}/flags.windows.gn"
-      printf '%s\n' 'target_os="win"' 'v8_use_metagen_instance_types=false' \
+      printf '%s\n' 'target_os="win"' 'use_sysroot=false' 'treat_warnings_as_errors=false' \
+          'v8_use_metagen_instance_types=false' \
           'is_official_build=true' 'mojom_message_id_salt_path="//chrome/MOJOM_SALT"' \
           'enable_winsparkle=true' "winsparkle_ed_key=\"$(update_key)\""
       pinned_pgo_profile win64
