@@ -5,6 +5,8 @@ Firefox's `ExtensionTestUtils.normalizeManifest()` is loading the add-on: a
 manifest error is the browser's refusal to load it, with the error's text.
 """
 
+import ast
+
 from extension_test_utils import FirefoxTest
 
 
@@ -23,7 +25,10 @@ class ManifestCommandsTest(FirefoxTest):
             extension.startup()
             error = None
         except RuntimeError as refused:
-            error = str(refused)
+            # The browser's error message. The RuntimeError quotes the whole
+            # DevTools error, which escapes the message's quotes
+            # ("separated by \'+\'").
+            error = ast.literal_eval(str(refused).split(': ', 1)[1])['message']
         if is_valid:
             self.check(not error, f'{shortcut}: There should be no manifest errors. - Actual: {error}')
         else:

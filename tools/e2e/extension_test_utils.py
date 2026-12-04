@@ -693,15 +693,18 @@ class FirefoxTest(BrowserTest):
         over Firefox's base manifest loads, and goes again. As in Firefox, the
         result's `error` is the manifest's error, here the browser's refusal
         to load it (None when it loads), and `errors` its warnings, here the
-        add-on's install warnings, which chrome://extensions shows. A refusal
-        is one of the `errors` too: the add-on that didn't load can't show
-        that it has no warnings."""
+        add-on's install warnings, which chrome://extensions shows, without
+        the "Reading manifest: " that Firefox's ExtensionData puts before a
+        manifest warning: Firefox's schema gives the warning without it. A
+        refusal is one of the `errors` too: the add-on that didn't load can't
+        show that it has no warnings."""
         extension = self.load_extension(manifest={**BASE_MANIFEST, **manifest})
         try:
             extension.startup()
         except RuntimeError as refused:
             return {'error': str(refused), 'errors': [str(refused)]}
-        warnings = self.browser.install_warnings(extension.id)
+        warnings = [warning.removeprefix('Reading manifest: ')
+                    for warning in self.browser.install_warnings(extension.id)]
         extension.unload()
         return {'error': None, 'errors': warnings}
 
