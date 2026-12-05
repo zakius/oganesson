@@ -47,13 +47,13 @@
     Use defaults
   </message>
   <message name="IDS_SETUP_USE_DEFAULTS_DESCRIPTION" desc="Setup, first step: what Use defaults does. Direct is the name of a browser traffic preset.">
-    Browser traffic Direct: everything stays current, straight from each source. Privacy options as they come.
+    Browser traffic Direct: everything stays current, straight from each source. Privacy and hardening options as they come.
   </message>
-  <message name="IDS_SETUP_PARANOID" desc="Setup, first step: button that finishes setup at once with every privacy option on, and its name in the list of choices.">
+  <message name="IDS_SETUP_PARANOID" desc="Setup, first step: button that finishes setup at once with every privacy and hardening option on, and its name in the list of choices.">
     Paranoid mode
   </message>
   <message name="IDS_SETUP_PARANOID_DESCRIPTION" desc="Setup, first step: what Paranoid mode does. Shut in is the name of a browser traffic preset.">
-    Browser traffic Shut in: nothing downloads unless you ask. Every privacy option on.
+    Browser traffic Shut in: nothing downloads unless you ask. Every privacy and hardening option on.
   </message>
   <message name="IDS_SETUP_CHOOSE_EACH" desc="Setup, first step: what Next does, below Use defaults and Paranoid mode.">
     Or choose each one: Next.

@@ -10,6 +10,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_traffic/browser_traffic_monitor.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/hardening/hardening.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/oganesson_pref_names.h"
 #include "chrome/common/pref_names.h"
@@ -35,9 +36,9 @@ void SetupHandler::RegisterMessages() {
 
 // args: "keep" (every page's Keep these choices and finish, and Done), which
 // keeps every choice as it is; "defaults" (Use defaults), which puts browser
-// traffic and the privacy opt-ins back to the browser's defaults; or
-// "paranoid" (Paranoid mode), which picks Shut in and turns every opt-in on.
-// The hardening opt-ins, when they come, are opt-ins here too.
+// traffic, the privacy opt-ins and the hardening opt-ins back to the browser's
+// defaults; or "paranoid" (Paranoid mode), which picks Shut in and turns every
+// opt-in on.
 void SetupHandler::HandleFinishSetup(const base::ListValue& args) {
   const std::string& how = args[0].GetString();
   PrefService& local_state = *g_browser_process->local_state();
@@ -58,6 +59,7 @@ void SetupHandler::HandleFinishSetup(const base::ListValue& args) {
     }
     content_settings.SetDefaultContentSetting(ContentSettingsType::HELIUM_NOISE,
                                               CONTENT_SETTING_DEFAULT);
+    hardening::SetAll(false, profile_);
   } else if (how == "paranoid") {
     browser_traffic::ApplyPreset(local_state, browser_traffic::Preset::kShutIn,
                                  browser_traffic::ShownRows());
@@ -70,6 +72,7 @@ void SetupHandler::HandleFinishSetup(const base::ListValue& args) {
     prefs.SetBoolean(prefs::kOutsideLinksInIncognito, true);
     content_settings.SetDefaultContentSetting(ContentSettingsType::HELIUM_NOISE,
                                               CONTENT_SETTING_ALLOW);
+    hardening::SetAll(true, profile_);
   }
   browser_traffic::FinishSetup(local_state);
 }

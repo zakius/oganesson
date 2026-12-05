@@ -28,6 +28,7 @@ STEP = ("document.querySelector('settings-ui')?.shadowRoot?"
         ".querySelector('settings-setup-page')")
 TRAFFIC = f"{STEP}.shadowRoot.querySelector('#traffic')"
 OPT_INS = f"{STEP}.shadowRoot.querySelector('settings-privacy-opt-ins')"
+HARDENING = f"{STEP}.shadowRoot.querySelector('settings-hardening')"
 GET_PREF = "chrome.settingsPrivate.getPref('{}').then(p => p.value)"
 LOCAL = {'127.0.0.1', 'localhost'}
 PAGE = (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')
@@ -126,7 +127,7 @@ class StepsTest(SetupPageTest):
         page = self.setup_page()
         self.assertEqual(self.steps(page), [
             'welcome', 'import', 'sync', 'traffic', 'google', 'search', 'tabs', 'passwords',
-            'privacy', 'default', 'done'])
+            'privacy', 'hardening', 'default', 'done'])
         # Welcome: Use defaults, Paranoid mode, or Next.
         self.assertTrue(self.hidden(page, 'skip'))
         self.assertTrue(self.hidden(page, 'keep'))
@@ -235,7 +236,8 @@ class StepsTest(SetupPageTest):
         path.write_text(json.dumps(state))
         self.browser.start()
         page = self.setup_page('chrome://settings/setup?existing')
-        self.assertEqual(self.steps(page), ['welcome', 'traffic', 'privacy', 'done'])
+        self.assertEqual(self.steps(page),
+                         ['welcome', 'traffic', 'privacy', 'hardening', 'done'])
         self.click(page, 'next')
         self.wait_step(page, 'traffic')
         self.click(page, 'next')
@@ -247,6 +249,11 @@ class StepsTest(SetupPageTest):
             "'settings-toggle-button, cr-toggle')].map(t => t.checked)"),
             what='the privacy opt-ins')
         self.assertEqual(toggles, [True, True, False, False])
+        self.click(page, 'next')
+        self.wait_step(page, 'hardening')
+        # dubna's hardening opt-ins, all off (test_hardening has what they do).
+        wait_for(lambda: page.eval(f"{HARDENING}?.items_?.length"), what='the hardening items')
+        self.assertEqual(page.eval(f"{HARDENING}.items_.map(item => item.on)"), [False] * 5)
         self.click(page, 'next')
         self.wait_step(page, 'done')
         self.wait_finished(page)
@@ -281,12 +288,16 @@ class ParanoidTest(SetupPageTest):
                             ('oganesson.outside_links_in_incognito', True),
                             ('helium.noise.enabled', True)):
             wait_for(lambda: page.eval(GET_PREF.format(pref)) == value, what=pref)
-        # The Privacy page has the same switches.
+        wait_for(lambda: not self.hidden(page, 'restart'), what='Restart now on Done')
+        # The Privacy page has the same switches, and every hardening one on.
         settings = self.browser.new_tab('chrome://settings/privacy')
         opt_ins = f"({FIND})('settings-privacy-opt-ins')?.shadowRoot"
         wait_for(lambda: settings.eval(
             f"{opt_ins} && [...{opt_ins}.querySelectorAll('settings-toggle-button, cr-toggle')]"
             ".every(t => t.checked)"), what='every opt-in on in Settings')
+        hardening = f"({FIND})('settings-hardening')"
+        wait_for(lambda: settings.eval(f"{hardening}?.items_?.length"), what='the hardening items')
+        self.assertEqual(settings.eval(f"{hardening}.items_.map(item => item.on)"), [True] * 5)
         self.browser.close_target(settings)
 
     def test_2_outside_links_open_in_incognito(self):
@@ -300,6 +311,20 @@ class ParanoidTest(SetupPageTest):
         contexts = {info['targetId']: info['browserContextId'] for info in
                     self.browser.browser_call('Target.getTargets')['targetInfos']}
         self.assertNotEqual(contexts[tab.id], contexts[regular['id']])
+
+    def test_3_use_defaults_turns_hardening_off(self):
+        # Setup again after Paranoid mode, which turned every hardening one on.
+        self.browser.new_tab('chrome://settings/setup?existing')
+        page = self.setup_page('chrome://settings/setup?existing')
+        self.click(page, 'useDefaults')
+        self.wait_step(page, 'done')
+        # All off: the settings in use, so none waits for a restart.
+        settings = self.browser.new_tab('chrome://settings/privacy')
+        hardening = f"({FIND})('settings-hardening')"
+        wait_for(lambda: settings.eval(f"{hardening}?.items_?.length"), what='the hardening items')
+        self.assertEqual(settings.eval(f"{hardening}.items_.map(item => [item.on, item.restart])"),
+                         [[False, False]] * 5)
+        self.browser.close_target(settings)
 
 
 if __name__ == '__main__':
