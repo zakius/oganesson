@@ -607,6 +607,12 @@ class Browser:
         if prefs:
             (self.profile / 'Default').mkdir(parents=True)
             (self.profile / 'Default/Preferences').write_text(json.dumps(prefs))
+        if not first_run:
+            # Setup finished, as on a browser past its first run: until then
+            # every browser traffic row is held (test_setup).
+            local_state = dict(local_state or {})
+            local_state['browser_traffic'] = {
+                'setup_finished': True, **local_state.get('browser_traffic', {})}
         if local_state:
             self.profile.mkdir(parents=True, exist_ok=True)
             (self.profile / 'Local State').write_text(json.dumps(local_state))

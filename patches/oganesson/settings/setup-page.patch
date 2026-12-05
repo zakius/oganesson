@@ -1,8 +1,9 @@
 # oganesson's setup (src/.../setup_page/setup_page.ts) at chrome://settings/setup, a full page over
-# Settings. Startup opens it until this OS user has chosen browser traffic: with every step on a
-# first run, and with only Welcome, Browser traffic and Done (?existing) for a profile that had the
-# browser before. --no-first-run skips it, as it skips Helium's onboarding. Settings > About runs it
-# again. Helium's chrome://setup opens it too (firefox_about_urls.cc).
+# Settings. Until this OS user finishes it, dubna's browser_traffic holds every row, and startup
+# opens it: with every step on a first run, and with only Welcome, Browser traffic, Privacy and Done
+# (?existing) for a profile that had the browser before. --no-first-run skips it, as it skips
+# Helium's onboarding, and the browser stays held. Settings > About runs it again. Helium's
+# chrome://setup opens it too (firefox_about_urls.cc).
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
 @@ -86,6 +86,8 @@ export function getHtml(this: SettingsAboutPageElement) {
@@ -133,9 +134,9 @@
    if (!is_incognito_or_guest && !no_first_run) {
 -    if (!profile_->GetPrefs()->GetBoolean(prefs::kHeliumDidOnboarding)) {
 -      UrlsToTabs({GURL(chrome::kHeliumSetupURL)}, &tabs);
-+    // oganesson: its own setup, in Settings, until this OS user chose browser
-+    // traffic: every step on a first run, and later only the new choice.
-+    if (!browser_traffic::HasChosen(*g_browser_process->local_state())) {
++    // oganesson: its own setup, in Settings, until this OS user finished it:
++    // every step on a first run, and later only the new choices.
++    if (!browser_traffic::SetupFinished(*g_browser_process->local_state())) {
 +      UrlsToTabs({GURL(first_run::IsChromeFirstRun()
 +                           ? "chrome://settings/setup"
 +                           : "chrome://settings/setup?existing")},

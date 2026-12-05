@@ -10,6 +10,7 @@
 #include "chrome/browser/extensions/api/settings_private/prefs_util.h"
 #include "chrome/common/extensions/api/settings_private.h"
 #include "chrome/common/oganesson_pref_names.h"
+#include "chrome/common/pref_names.h"
 #include "components/history/core/common/pref_names.h"
 #include "components/omnibox/browser/suggestion_sources.h"
 #include "components/sessions/core/closed_tabs_in_memory.h"
@@ -47,6 +48,9 @@ inline void AddOganessonPrefsToAllowlist(PrefsUtil::TypedPrefMap& allowlist) {
   allowlist[::containers::kNewTabContainer] = PrefType::kString;
   allowlist[::prefs::kGoogleLensEnabled] = PrefType::kBoolean;
   allowlist[::prefs::kGoogleCastEnabled] = PrefType::kBoolean;
+  // Setup's privacy opt-ins that Chromium's settings don't list.
+  allowlist[::prefs::kOutsideLinksInIncognito] = PrefType::kBoolean;
+  allowlist[::prefs::kWebRTCIPHandlingPolicy] = PrefType::kString;
   // Local State.
   allowlist[oganesson_translation::kEnabledPref] = PrefType::kBoolean;
   allowlist[oganesson_translation::kEnginePref] = PrefType::kString;

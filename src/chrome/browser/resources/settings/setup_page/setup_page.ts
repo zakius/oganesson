@@ -4,17 +4,22 @@
 
 // oganesson's setup, chrome://settings/setup, in place of Helium's
 // chrome://setup: a full page over Settings (settings_ui.html), one step at a
-// time. A first run shows every step. Afterwards, until browser traffic is
-// chosen once for this OS user, startup opens it with ?existing: only Welcome,
-// Browser traffic and Done. Every step but those two can be skipped, which
-// keeps its default. Settings > About runs it again in full. Each step uses
-// the handlers Settings already has.
+// time. Until setup is finished (dubna's browser_traffic::SetupFinished),
+// every browser traffic row is held: the browser contacts only the sites the
+// user opens. Startup opens it until then: every step on a first run, and with
+// ?existing, for a profile that had the browser before, only Welcome, Browser
+// traffic, Privacy and Done, each with that profile's choices. It finishes in
+// one of three ways (SetupHandler): Use defaults or Paranoid mode on Welcome,
+// or Keep these choices and finish on every later step, as Next to Done does.
+// Most steps can be skipped, which keeps the choice shown. Settings > About
+// runs it again in full. Each step uses the handlers Settings already has.
 
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import 'chrome://resources/cr_elements/md_select.css.js';
 import '../privacy_page/browser_traffic_page.js';
+import '../privacy_page/privacy_opt_ins.js';
 import '../settings_shared.css.js';
 
 import {PrefService} from '/shared/settings/prefs2/pref_service.js';
@@ -29,6 +34,7 @@ import {DefaultBrowserBrowserProxyImpl} from '../default_browser_page/default_br
 import {loadTimeData} from '../i18n_setup.js';
 import type {BrowserProfile} from '../people_page/import_data_browser_proxy.js';
 import {ImportDataBrowserProxyImpl, ImportDataStatus} from '../people_page/import_data_browser_proxy.js';
+import {COOKIES_BLOCKED, COOKIES_PREF, DO_NOT_TRACK_PREF, OUTSIDE_LINKS_PREF, WEBRTC_PREF, WEBRTC_SHOWN} from '../privacy_page/privacy_opt_ins.js';
 import {Router} from '../router.js';
 import type {SearchEngine} from '../search_page/search_engines_browser_proxy.js';
 import {ChoiceMadeLocation, SearchEnginesBrowserProxyImpl} from '../search_page/search_engines_browser_proxy.js';
@@ -184,7 +190,8 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
           color: var(--cr-secondary-text-color);
           width: 40%;
         }
-        settings-browser-traffic {
+        settings-browser-traffic, settings-privacy-opt-ins {
+          display: block;
           margin-inline: calc(-1 * var(--cr-section-padding));
         }
       </style>
@@ -207,6 +214,33 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                 <div class="lead">[[i18n('setupNewChoiceLead')]]</div>
                 <div class="note">[[i18n('setupNewChoiceNote')]]</div>
               </template>
+              <div class="list">
+                <div class="row">
+                  <div class="flex">
+                    <div>[[i18n('setupUseDefaults')]]</div>
+                    <div class="secondary">
+                      [[i18n('setupUseDefaultsDescription')]]
+                    </div>
+                  </div>
+                  <cr-button id="useDefaults" on-click="onUseDefaults_">
+                    [[i18n('setupUseDefaults')]]
+                  </cr-button>
+                </div>
+                <div class="row">
+                  <div class="flex">
+                    <div>[[i18n('setupParanoid')]]</div>
+                    <div class="secondary">
+                      [[i18n('setupParanoidDescription')]]
+                    </div>
+                  </div>
+                  <cr-button id="paranoid" on-click="onParanoid_">
+                    [[i18n('setupParanoid')]]
+                  </cr-button>
+                </div>
+                <div class="row">
+                  <div class="flex secondary">[[i18n('setupChooseEach')]]</div>
+                </div>
+              </div>
             </template>
 
             <template is="dom-if" if="[[is_(step_, 'import')]]" restamp>
@@ -399,6 +433,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
 
             <template is="dom-if" if="[[is_(step_, 'privacy')]]" restamp>
               <h2>[[i18n('setupStepPrivacy')]]</h2>
+              <settings-privacy-opt-ins></settings-privacy-opt-ins>
               <div class="list">
                 <div class="row">
                   <div class="flex">
@@ -449,7 +484,8 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
           </div>
           <div class="foot">
             <div>
-              <cr-button id="back" hidden="[[!stepIndex_]]" on-click="onBack_">
+              <cr-button id="back" hidden="[[!canGoBack_(stepIndex_, step_)]]"
+                  on-click="onBack_">
                 [[i18n('setupBack')]]
               </cr-button>
             </div>
@@ -461,6 +497,12 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
               <span class="secondary" hidden="[[!blocked_(step_, trafficReady_)]]">
                 [[i18n('browserTrafficTestToContinue')]]
               </span>
+              <cr-button id="keep" class="tonal-button"
+                  hidden="[[!canKeep_(step_)]]"
+                  disabled="[[blocked_(step_, trafficReady_)]]"
+                  on-click="onKeep_">
+                [[i18n('setupKeepAndFinish')]]
+              </cr-button>
               <cr-button id="next" class="action-button"
                   disabled="[[blocked_(step_, trafficReady_)]]"
                   on-click="onNext_">
@@ -581,7 +623,9 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
       {id: 'search', label: this.i18n('setupStepSearch')},
       {id: 'tabs', label: this.i18n('setupStepTabs')},
       {id: 'passwords', label: this.i18n('setupStepPasswords')},
-      {id: 'privacy', label: this.i18n('setupStepPrivacy')},
+      {id: 'privacy', label: this.i18n('setupStepPrivacy'), always: true},
+      // The hardening opt-ins, when they come, get a step of their own here,
+      // always shown, and Paranoid mode turns them on.
       {id: 'default', label: this.i18n('setupStepDefaultBrowser')},
       {id: 'done', label: this.i18n('setupStepDone'), always: true},
     ];
@@ -595,6 +639,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
       ...Object.values(TAB_PRESETS).flatMap(knobs => Object.keys(knobs)),
       'credentials_enable_service', 'helium.noise.enabled', LENS_PREF,
       TRANSLATE_PREF, TRANSLATE_ENGINE_PREF, CAST_PREF, PUSH_PREF,
+      COOKIES_PREF, WEBRTC_PREF, DO_NOT_TRACK_PREF, OUTSIDE_LINKS_PREF,
     ]);
     for (const key of keys) {
       this.addPrefObserver(key, () => this.prefsChanged_());
@@ -629,6 +674,10 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     this.translateEngine_ = this.getPref_<string>(TRANSLATE_ENGINE_PREF).value;
     this.cast_ = !!this.getPref_(CAST_PREF).value;
     this.push_ = !!this.getPref_(PUSH_PREF).value;
+    // Use defaults and Paranoid mode change prefs as Done shows.
+    if (this.step_ === 'done') {
+      this.summarize_();
+    }
   }
 
   private loadEngines_() {
@@ -654,6 +703,15 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     return !['welcome', 'traffic', 'done'].includes(step);
   }
 
+  private canKeep_(step: string): boolean {
+    return !['welcome', 'done'].includes(step);
+  }
+
+  // Not from Done: setup is finished there.
+  private canGoBack_(index: number, step: string): boolean {
+    return index > 0 && step !== 'done';
+  }
+
   private blocked_(step: string, trafficReady: boolean): boolean {
     return step === 'traffic' && !trafficReady;
   }
@@ -662,7 +720,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     if (index === steps.length - 1) {
       return this.i18n('setupStartBrowsing');
     }
-    return this.i18n(index === 0 ? 'setupGetStarted' : 'setupNext');
+    return this.i18n('setupNext');
   }
 
   // ARIA wants "true" or "false"; Polymer writes a boolean as an empty
@@ -693,6 +751,16 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
 
   // Next applies the step's choice, then goes on.
   private onNext_() {
+    if (this.step_ === 'done') {
+      window.location.href = 'chrome://newtab/';
+      return;
+    }
+    this.apply_();
+    this.go_();
+  }
+
+  // The choices that wait for Next; the others apply at once.
+  private apply_() {
     switch (this.step_) {
       case 'import':
         this.import_();
@@ -702,29 +770,44 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
           chrome.send('firefoxSyncSignIn');
         }
         break;
-      case 'traffic':
-        chrome.send('chooseBrowserTraffic');
-        break;
       case 'default':
         if (this.makeDefault_) {
           DefaultBrowserBrowserProxyImpl.getInstance().setAsDefaultBrowser(
               false);
         }
         break;
-      case 'done':
-        window.location.href = 'chrome://newtab/';
-        return;
     }
-    this.go_();
   }
 
   private go_() {
+    if (this.stepIndex_ === this.steps_.length - 2) {
+      this.finish_('keep');
+      return;
+    }
     this.stepIndex_++;
     if (this.step_ === 'search') {
       this.updateBangsNote_();
-    } else if (this.step_ === 'done') {
-      this.summarize_();
     }
+  }
+
+  private onUseDefaults_() {
+    this.finish_('defaults');
+  }
+
+  private onParanoid_() {
+    this.finish_('paranoid');
+  }
+
+  private onKeep_() {
+    this.apply_();
+    this.finish_('keep');
+  }
+
+  // SetupHandler finishes setup; Done sums it up.
+  private finish_(how: string) {
+    chrome.send('finishSetup', [how]);
+    this.stepIndex_ = this.steps_.length - 1;
+    this.summarize_();
   }
 
   // One browser after another: the handler runs one import at a time.
@@ -891,15 +974,26 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                                        this.i18n('tabBehaviorCustom')],
           [this.i18n('setupStepPasswords'),
            this.i18n(this.savePasswords_ ? 'setupSavedInBrowser' :
-                                           'setupNotSaved')],
-          [this.i18n('setupCrashReports'),
-           this.i18n(Number(this.crashMode_) === CRASH_REPORTS_ASK ?
-                         'setupAskEachTime' :
-                         'setupOff')],
-          [this.i18n('setupNoise'),
-           this.i18n(this.noise_ ? 'setupOn' : 'setupOff')],
-          [this.i18n('setupStepDefaultBrowser'),
-           this.i18n(this.makeDefault_ ? 'setupYes' : 'setupNotNow')]);
+                                           'setupNotSaved')]);
+    }
+    const onOff = (on: boolean) => this.i18n(on ? 'setupOn' : 'setupOff');
+    lines.push(
+        [this.i18n('privacyOptInCookies'),
+         onOff(this.getPref_(COOKIES_PREF).value === COOKIES_BLOCKED)],
+        [this.i18n('privacyOptInWebrtc'),
+         onOff(!WEBRTC_SHOWN.includes(this.getPref_<string>(WEBRTC_PREF).value))],
+        [this.i18n('privacyOptInDoNotTrack'),
+         onOff(!!this.getPref_(DO_NOT_TRACK_PREF).value)],
+        [this.i18n('privacyOptInOutsideLinks'),
+         onOff(!!this.getPref_(OUTSIDE_LINKS_PREF).value)],
+        [this.i18n('setupCrashReports'),
+         this.i18n(Number(this.crashMode_) === CRASH_REPORTS_ASK ?
+                       'setupAskEachTime' :
+                       'setupOff')],
+        [this.i18n('setupNoise'), onOff(this.noise_)]);
+    if (!this.existing_) {
+      lines.push([this.i18n('setupStepDefaultBrowser'),
+                  this.i18n(this.makeDefault_ ? 'setupYes' : 'setupNotNow')]);
     }
     this.summary_ = lines;
   }

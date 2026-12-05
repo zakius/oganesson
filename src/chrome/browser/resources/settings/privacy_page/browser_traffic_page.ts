@@ -8,7 +8,9 @@
 // match none. Talks to BrowserTrafficHandler, which applies dubna's rules
 // (components/browser_traffic). settings-browser-traffic is the page's body,
 // which setup's Browser traffic step shows too, with `setup`: presets as cards,
-// and the server only when a row needs it.
+// the server only when a row needs it, and Update now only for uBO's lists
+// under Shut in. Until setup is finished every row is held, which the page
+// says.
 
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_input/cr_input.js';
@@ -51,6 +53,10 @@ interface BrowserTrafficState {
   certificatesUpdated: number;
   // 'row', 'managed' (a Windows all-users install) or 'packageManager'.
   browserUpdates: string;
+  // Until it is, nothing downloads by itself.
+  setupFinished: boolean;
+  // Whether uBO runs: it can be turned off, not removed.
+  contentBlockerOn: boolean;
 }
 
 // helium::CrashReportingMode: -1 off, 0 ask each time, 1 automatic. Setup
@@ -265,6 +271,15 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
         </template>
         </div>
 
+        <template is="dom-if" if="[[showHeld_(setup, state_)]]" restamp>
+          <div id="held" class="warning yellow">
+            <b>[[i18n('browserTrafficHeldTitle')]]</b>
+            [[i18n('browserTrafficHeld')]]
+            <button class="link-button" on-click="onFinishSetup_">
+              [[i18n('browserTrafficFinishSetup')]]</button>
+          </div>
+        </template>
+
         <template is="dom-if" if="[[serverDown_(state_)]]" restamp>
           <div id="serverDown" class="warning yellow">
             <b>[[serverDownTitle_(state_)]]</b> [[serverDown_(state_)]]
@@ -312,13 +327,6 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
           </div>
         </template>
 
-        <template is="dom-if" if="[[showBlockerWarning_(setup, state_)]]" restamp>
-          <div id="blockerWarning" class="warning yellow">
-            <b>[[i18n('browserTrafficBlockerWarningTitle')]]</b>
-            [[i18n('browserTrafficBlockerWarning')]]
-          </div>
-        </template>
-
         <div class="cr-row" hidden="[[setup]]">
           <div class="flex"></div>
           <cr-button id="updateAll" on-click="onUpdateAll_">
@@ -342,16 +350,16 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
                   <span class="bad" hidden="[[!row.idle]]">
                     · [[idleText_(row)]]
                   </span>
-                  <span hidden="[[!showUpdateNow_(row, setup)]]">
+                  <span hidden="[[!showUpdateNow_(row, setup, state_)]]">
                     ·
                     <span class$="[[updateClass_(row, updates_)]]">
-                      [[updateText_(row, updates_)]]
+                      [[updateText_(row, updates_, state_)]]
                     </span>
                     <span hidden="[[!isUpdate_(row, updates_, 'failed')]]">
                       ·
                     </span>
                     <button class="link-button update-now"
-                        hidden="[[!canUpdate_(row, updates_)]]"
+                        hidden="[[!canUpdate_(row, updates_, state_)]]"
                         on-click="onUpdateNow_">
                       [[i18n('browserTrafficUpdateNow')]]</button>
                   </span>
@@ -630,10 +638,16 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
     return state.server ? this.i18n('browserTrafficNoDirectSource') : '';
   }
 
-  // Every row, Automatic or On request, but not in setup, and not while it
-  // has nowhere to download from. uBO's lists have uBO's own Update now.
-  private showUpdateNow_(row: BrowserTrafficRow, setup: boolean): boolean {
-    return !setup && !row.idle && row.name !== 'content_blocker';
+  // Every row, Automatic or On request, but not while it has nowhere to
+  // download from. In setup, only uBO's lists under Shut in, where nothing
+  // else would update them.
+  private showUpdateNow_(row: BrowserTrafficRow, setup: boolean,
+                         state: BrowserTrafficState): boolean {
+    if (row.idle) {
+      return false;
+    }
+    return !setup ||
+        (row.name === 'content_blocker' && state.preset === 'shutIn');
   }
 
   private isUpdate_(row: BrowserTrafficRow, updates: Record<string, string>,
@@ -641,15 +655,26 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
     return updates[row.name] === update;
   }
 
-  // Not while it checks, nor once it got the data.
-  private canUpdate_(row: BrowserTrafficRow,
-                     updates: Record<string, string>): boolean {
-    return !this.isUpdate_(row, updates, 'checking') &&
-        !this.isUpdate_(row, updates, 'done');
+  // Not while it checks, nor once it got the data or uBO took the request,
+  // nor while uBO is off.
+  private canUpdate_(row: BrowserTrafficRow, updates: Record<string, string>,
+                     state: BrowserTrafficState): boolean {
+    if (this.isBlockerOff_(row, state)) {
+      return false;
+    }
+    return !['checking', 'done', 'requested'].includes(updates[row.name]);
   }
 
-  private updateText_(row: BrowserTrafficRow,
-                      updates: Record<string, string>): string {
+  private isBlockerOff_(row: BrowserTrafficRow, state: BrowserTrafficState):
+      boolean {
+    return row.name === 'content_blocker' && !state.contentBlockerOn;
+  }
+
+  private updateText_(row: BrowserTrafficRow, updates: Record<string, string>,
+                      state: BrowserTrafficState): string {
+    if (this.isBlockerOff_(row, state)) {
+      return this.i18n('browserTrafficBlockerOff');
+    }
     const update = updates[row.name];
     return update ? this.i18n(`browserTrafficUpdate_${update}`) : '';
   }
@@ -684,13 +709,13 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
         '';
   }
 
-  // In setup, while uBO's lists come through the server: uBO has no other
-  // source for them (browser-traffic.patch, assets.js), so a server that
-  // can't be reached when uBO first starts with it leaves it with none.
-  private showBlockerWarning_(setup: boolean, state: BrowserTrafficState):
-      boolean {
-    return setup &&
-        !!state.rows.find(row => row.name === 'content_blocker')?.proxy;
+  // In Settings: setup has its own words for it.
+  private showHeld_(setup: boolean, state: BrowserTrafficState): boolean {
+    return !setup && state.setupFinished === false;
+  }
+
+  private onFinishSetup_() {
+    Router.getInstance().navigateTo(routes.SETUP);
   }
 
   // The server stopped answering: its last failure is newer than its last
@@ -813,19 +838,23 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
   }
 
   // Shows 'checking' on the row until the handler resolves whether it got
-  // the data.
+  // the data; for uBO's lists, whether uBO took the request.
   private async updateNow_(name: string) {
     this.updates_ = {...this.updates_, [name]: 'checking'};
     const done =
         await sendWithPromise<boolean>('updateBrowserTrafficNow', name);
-    this.updates_ = {...this.updates_, [name]: done ? 'done' : 'failed'};
+    const result = !done ? 'failed' :
+        name === 'content_blocker' ? 'requested' : 'done';
+    this.updates_ = {...this.updates_, [name]: result};
   }
 
   // Browser updates are left out: their check is on About.
   private onUpdateAll_() {
     for (const row of this.state_.rows) {
-      if (this.showUpdateNow_(row, false) && row.name !== 'browser_updates' &&
-          !this.isUpdate_(row, this.updates_, 'checking')) {
+      if (this.showUpdateNow_(row, false, this.state_) &&
+          row.name !== 'browser_updates' &&
+          !this.isUpdate_(row, this.updates_, 'checking') &&
+          !this.isBlockerOff_(row, this.state_)) {
         this.updateNow_(row.name);
       }
     }

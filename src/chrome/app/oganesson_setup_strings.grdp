@@ -25,8 +25,8 @@
   <message name="IDS_SETUP_STEP_PASSWORDS" desc="Setup: name of the step about saving passwords.">
     Passwords
   </message>
-  <message name="IDS_SETUP_STEP_PRIVACY" desc="Setup: name of the step with crash reports and fingerprint noise.">
-    Privacy extras
+  <message name="IDS_SETUP_STEP_PRIVACY" desc="Setup: name of the step with the privacy options, crash reports and fingerprint noise.">
+    Privacy
   </message>
   <message name="IDS_SETUP_STEP_DEFAULT_BROWSER" desc="Setup: name of the step that makes the browser the default one.">
     Default browser
@@ -43,8 +43,23 @@
   <message name="IDS_SETUP_NEXT" desc="Setup: button that goes to the next step.">
     Next
   </message>
-  <message name="IDS_SETUP_GET_STARTED" desc="Setup: button on the first step.">
-    Get started
+  <message name="IDS_SETUP_USE_DEFAULTS" desc="Setup, first step: button that finishes setup at once with the defaults, and its name in the list of choices.">
+    Use defaults
+  </message>
+  <message name="IDS_SETUP_USE_DEFAULTS_DESCRIPTION" desc="Setup, first step: what Use defaults does. Direct is the name of a browser traffic preset.">
+    Browser traffic Direct: everything stays current, straight from each source. Privacy options as they come.
+  </message>
+  <message name="IDS_SETUP_PARANOID" desc="Setup, first step: button that finishes setup at once with every privacy option on, and its name in the list of choices.">
+    Paranoid mode
+  </message>
+  <message name="IDS_SETUP_PARANOID_DESCRIPTION" desc="Setup, first step: what Paranoid mode does. Shut in is the name of a browser traffic preset.">
+    Browser traffic Shut in: nothing downloads unless you ask. Every privacy option on.
+  </message>
+  <message name="IDS_SETUP_CHOOSE_EACH" desc="Setup, first step: what Next does, below Use defaults and Paranoid mode.">
+    Or choose each one: Next.
+  </message>
+  <message name="IDS_SETUP_KEEP_AND_FINISH" desc="Setup: button on every step after the first that finishes setup with the choices as they are.">
+    Keep these choices and finish
   </message>
   <message name="IDS_SETUP_START_BROWSING" desc="Setup: button on the last step, which closes setup.">
     Start browsing
@@ -53,19 +68,19 @@
     Welcome to oganesson
   </message>
   <message name="IDS_SETUP_WELCOME_LEAD" desc="Setup, first step, first run: text under the heading.">
-    A few choices and you're browsing. Every one of them can be changed later in Settings. Skipping a step keeps the default shown.
+    A few choices and you're browsing. Until you finish, oganesson contacts only the sites you open: no updates, no filter lists, no certificate data. Every choice can be changed later in Settings.
   </message>
   <message name="IDS_SETUP_WELCOME_NOTE" desc="Setup, first step, first run: note about the project. The placeholder is Helium, the browser oganesson is built on.">
     oganesson is a personal project built on <ph name="HELIUM">$1<ex>Helium</ex></ph>. It changes without notice and development may stop at any moment.
   </message>
   <message name="IDS_SETUP_NEW_CHOICE_TITLE" desc="Setup, first step, for a user who already used the browser: heading.">
-    One new choice
+    New choices
   </message>
   <message name="IDS_SETUP_NEW_CHOICE_LEAD" desc="Setup, first step, for a user who already used the browser: text under the heading.">
-    This version lets you decide how oganesson downloads its own data: certificate revocations, extensions, filter lists. It takes a minute.
+    This version lets you decide how oganesson downloads its own data (certificate revocations, extensions, filter lists), and which privacy options to turn on. It takes a minute. Your current settings are already picked.
   </message>
-  <message name="IDS_SETUP_NEW_CHOICE_NOTE" desc="Setup, first step, for a user who already used the browser: why the default applies meanwhile. eMudhra is a certificate authority whose keys were stolen.">
-    Until you finish, certificate data updates from Google (the Direct preset), because a compromised certificate authority was blocked on Oct 17 and oganesson hadn't been receiving such blocks.
+  <message name="IDS_SETUP_NEW_CHOICE_NOTE" desc="Setup, first step, for a user who already used the browser: what the browser does until setup is finished.">
+    Until you finish, oganesson downloads nothing by itself: no updates, no filter lists, no certificate data.
   </message>
   <message name="IDS_SETUP_IMPORT_TITLE" desc="Setup, Import step: heading.">
     Bring your data
@@ -163,10 +178,10 @@
   <message name="IDS_SETUP_PASSWORDS_DONT_SAVE_DESCRIPTION" desc="Setup, Passwords step: what Don't save means.">
     Never offer to save, for example because you use or will install a password manager extension.
   </message>
-  <message name="IDS_SETUP_CRASH_REPORTS" desc="Setup, Privacy extras step: name of the crash reports setting.">
+  <message name="IDS_SETUP_CRASH_REPORTS" desc="Setup, Privacy step: name of the crash reports setting.">
     Crash reports
   </message>
-  <message name="IDS_SETUP_CRASH_REPORTS_DESCRIPTION" desc="Setup, Privacy extras step: where crash reports go. The placeholder is Helium, the browser oganesson is built on.">
+  <message name="IDS_SETUP_CRASH_REPORTS_DESCRIPTION" desc="Setup, Privacy step: where crash reports go. The placeholder is Helium, the browser oganesson is built on.">
     Sent to <ph name="HELIUM">$1<ex>Helium</ex></ph>'s crash server, only if you allow it.
   </message>
   <message name="IDS_SETUP_OFF" desc="Setup: a setting's Off choice or state.">
@@ -175,13 +190,13 @@
   <message name="IDS_SETUP_ON" desc="Setup, summary: a setting's On state.">
     On
   </message>
-  <message name="IDS_SETUP_ASK_EACH_TIME" desc="Setup, Privacy extras step: crash reports choice.">
+  <message name="IDS_SETUP_ASK_EACH_TIME" desc="Setup, Privacy step: crash reports choice.">
     Ask each time
   </message>
-  <message name="IDS_SETUP_NOISE" desc="Setup, Privacy extras step: name of the fingerprint noise setting.">
+  <message name="IDS_SETUP_NOISE" desc="Setup, Privacy step: name of the fingerprint noise setting.">
     Fingerprint noise
   </message>
-  <message name="IDS_SETUP_NOISE_DESCRIPTION" desc="Setup, Privacy extras step: what fingerprint noise does.">
+  <message name="IDS_SETUP_NOISE_DESCRIPTION" desc="Setup, Privacy step: what fingerprint noise does.">
     Adds noise to canvas, audio and similar so sites find you harder to recognise. Some sites break.
   </message>
   <message name="IDS_SETUP_DEFAULT_TITLE" desc="Setup, Default browser step: heading.">
@@ -228,5 +243,29 @@
   </message>
   <message name="IDS_SETUP_RUN_AGAIN" desc="Settings, About: link that opens setup again.">
     Run setup again
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_COOKIES" desc="Setup, Privacy step, and Settings, Privacy and security: switch that blocks third-party cookies.">
+    Block third-party cookies
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_COOKIES_DESCRIPTION" desc="Setup and Settings: what blocking third-party cookies does.">
+    Sites can't use cookies to follow you across other sites.
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_WEBRTC" desc="Setup, Privacy step, and Settings, Privacy and security: switch that hides the computer's local IP address from WebRTC. WebRTC is a technical name; keep it.">
+    Hide your local IP address from WebRTC
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION" desc="Setup and Settings: what hiding the local IP address from WebRTC does.">
+    Video calls and other WebRTC pages see only your public address.
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_DO_NOT_TRACK" desc="Setup, Privacy step, and Settings, Privacy and security: switch that sends Do Not Track with every request. Do Not Track is a name.">
+    Send a "Do Not Track" request
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_DO_NOT_TRACK_DESCRIPTION" desc="Setup and Settings: what Do Not Track does.">
+    Sites decide what to do with it, and most ignore it.
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS" desc="Setup, Privacy step, and Settings, Privacy and security: switch that opens links from other apps in incognito.">
+    Open links from other apps in incognito
+  </message>
+  <message name="IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS_DESCRIPTION" desc="Setup and Settings: what opening links from other apps in incognito does.">
+    A link that another app opens here gets an incognito window.
   </message>
 </grit-part>

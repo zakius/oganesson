@@ -19,6 +19,7 @@
 #include "chrome/browser/spellchecker/spellcheck_factory.h"
 #include "chrome/browser/spellchecker/spellcheck_hunspell_dictionary.h"
 #include "chrome/browser/spellchecker/spellcheck_service.h"
+#include "chrome/browser/ublock/ublock_service.h"
 #include "chrome/grit/oganesson_strings.h"
 #include "components/browser_traffic/browser_traffic.h"
 #include "components/prefs/pref_service.h"
@@ -171,9 +172,11 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
        IDS_BROWSER_TRAFFIC_REVOCATION_WARNING_TITLE},
       {"browserTrafficRevocationWarning",
        IDS_BROWSER_TRAFFIC_REVOCATION_WARNING},
-      {"browserTrafficBlockerWarningTitle",
-       IDS_BROWSER_TRAFFIC_BLOCKER_WARNING_TITLE},
-      {"browserTrafficBlockerWarning", IDS_BROWSER_TRAFFIC_BLOCKER_WARNING},
+      {"browserTrafficUpdate_requested", IDS_BROWSER_TRAFFIC_UPDATE_REQUESTED},
+      {"browserTrafficBlockerOff", IDS_BROWSER_TRAFFIC_BLOCKER_OFF},
+      {"browserTrafficHeldTitle", IDS_BROWSER_TRAFFIC_HELD_TITLE},
+      {"browserTrafficHeld", IDS_BROWSER_TRAFFIC_HELD},
+      {"browserTrafficFinishSetup", IDS_BROWSER_TRAFFIC_FINISH_SETUP},
   };
   html_source->AddLocalizedStrings(kStrings);
 }
@@ -206,10 +209,6 @@ void BrowserTrafficHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       "updateBrowserTrafficNow",
       base::BindRepeating(&BrowserTrafficHandler::HandleUpdateNow,
-                          base::Unretained(this)));
-  web_ui()->RegisterMessageCallback(
-      "chooseBrowserTraffic",
-      base::BindRepeating(&BrowserTrafficHandler::HandleChoose,
                           base::Unretained(this)));
 }
 
@@ -264,7 +263,9 @@ base::DictValue BrowserTrafficHandler::State() const {
       .Set("certificatesUpdated",
            JsTime(browser_traffic::GetCertificatesUpdated(local_state)))
       .Set("browserUpdates",
-           BrowserUpdatesName(browser_traffic::GetBrowserUpdates()));
+           BrowserUpdatesName(browser_traffic::GetBrowserUpdates()))
+      .Set("setupFinished", browser_traffic::SetupFinished(local_state))
+      .Set("contentBlockerOn", ublock::IsOn(profile_));
 }
 
 void BrowserTrafficHandler::HandleGetState(const base::ListValue& args) {
@@ -289,7 +290,6 @@ void BrowserTrafficHandler::HandleSetRow(const base::ListValue& args) {
                             args[2].GetBool()
                                 ? browser_traffic::Route::kProxy
                                 : browser_traffic::Route::kDirect);
-  browser_traffic::SetChosen(local_state);
 }
 
 void BrowserTrafficHandler::HandleApplyPreset(const base::ListValue& args) {
@@ -301,7 +301,6 @@ void BrowserTrafficHandler::HandleApplyPreset(const base::ListValue& args) {
     if (name == PresetName(preset)) {
       browser_traffic::ApplyPreset(LocalState(), preset,
                                    browser_traffic::ShownRows());
-      browser_traffic::SetChosen(LocalState());
     }
   }
 }
@@ -314,7 +313,6 @@ void BrowserTrafficHandler::HandleSetServer(const base::ListValue& args) {
   if (server || url.empty()) {
     browser_traffic::SetServer(LocalState(),
                                server ? server->spec() : std::string());
-    browser_traffic::SetChosen(LocalState());
   }
   ResolveJavascriptCallback(args[0], base::Value(server || url.empty()));
 }
@@ -349,8 +347,9 @@ void BrowserTrafficHandler::HandleSetHealthCheck(const base::ListValue& args) {
 }
 
 // Update now, on any row and whatever its Download setting; resolves whether
-// it got the data. uBO's lists have none: uBO has its own. Browser updates
-// have none here: the page opens About, which checks.
+// it got the data. For uBO's lists, whether uBO took the request: it updates
+// them in the background. Browser updates have none here: the page opens
+// About, which checks.
 void BrowserTrafficHandler::HandleUpdateNow(const base::ListValue& args) {
   AllowJavascript();
   base::OnceCallback<void(bool)> done =
@@ -387,6 +386,13 @@ void BrowserTrafficHandler::HandleUpdateNow(const base::ListValue& args) {
       }
       break;
     case browser_traffic::Row::kContentBlocker:
+      if (ublock::IsOn(profile_)) {
+        ublock::RequestListsUpdate(profile_);
+        std::move(done).Run(true);
+      } else {
+        std::move(done).Run(false);
+      }
+      break;
     case browser_traffic::Row::kBrowserUpdates:
       std::move(done).Run(false);
       break;
@@ -436,11 +442,6 @@ void BrowserTrafficHandler::CheckDictionaries() {
                                           [](const auto& dictionary) {
                                             return dictionary->IsReady();
                                           }));
-}
-
-// Setup's Browser traffic step: the rows as they are are the user's choice.
-void BrowserTrafficHandler::HandleChoose(const base::ListValue& args) {
-  browser_traffic::SetChosen(LocalState());
 }
 
 }  // namespace settings

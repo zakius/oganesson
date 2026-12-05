@@ -14,7 +14,6 @@ oganesson/ui/vertical-tab-strip-clicks.patch
 ../dubna/patches/firefox-sync.patch
 oganesson/settings/firefox-sync-settings.patch
 oganesson/core/no-helium-services.patch
-oganesson/core/ublock-assets-update.patch
 oganesson/core/chrome-scheme.patch
 oganesson/core/x86-64-levels.patch
 oganesson/core/smaller-build.patch
@@ -54,6 +53,7 @@ oganesson/core/update-prompt.patch
 oganesson/core/policy-path.patch
 ../dubna/patches/browser-traffic.patch
 oganesson/core/browser-traffic.patch
+../dubna/patches/ublock-lists.patch
 oganesson/settings/browser-traffic-settings.patch
 oganesson/settings/setup-page.patch
 oganesson/settings/about-relaunch.patch
@@ -72,6 +72,7 @@ oganesson/core/plain-shortcut-commands.patch
 oganesson/ui/containers-menus.patch
 oganesson/ui/containers-page-action.patch
 oganesson/settings/containers-settings.patch
+oganesson/settings/privacy-opt-ins.patch
 oganesson/core/firefox-sidebar-action.patch
 oganesson/ui/firefox-page-action-button.patch
 oganesson/core/app-icon.patch

@@ -1,0 +1,48 @@
+# Setup's privacy opt-ins (src/.../privacy_page/privacy_opt_ins.ts) on the Privacy page too, where
+# Helium shows none of them: block third-party cookies, hide the local IP address from WebRTC, send
+# Do Not Track, and open links from other apps in incognito. That last one is a pref of oganesson's:
+# with it on, a command line with URLs, which is how another app opens a link here, launches
+# incognito, as --incognito does.
+--- a/chrome/browser/prefs/incognito_mode_prefs.cc
++++ b/chrome/browser/prefs/incognito_mode_prefs.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/common/chrome_switches.h"
++#include "chrome/common/oganesson_pref_names.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+@@ -199,6 +200,12 @@
+   // the parental controls check (which can be quite slow) can be avoided
+   // most of the time.
+   bool forced_by_switch = command_line.HasSwitch(switches::kIncognito);
++  // oganesson: setup's privacy opt-in for links from other apps, which come as
++  // the command line's URLs.
++  if (!for_subsequent_browsers && !command_line.GetArgs().empty() &&
++      profile->GetPrefs()->GetBoolean(prefs::kOutsideLinksInIncognito)) {
++    forced_by_switch = true;
++  }
+   if (for_subsequent_browsers) {
+     forced_by_switch =
+         forced_by_switch &&
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
+@@ -26,6 +26,7 @@
+       </cr-link-row>
+     ` : ''}
+     <settings-history-saving></settings-history-saving>
++    <settings-privacy-opt-ins></settings-privacy-opt-ins>
+     ${false ? html`
+     <cr-link-row id="thirdPartyCookiesLinkRow"
+         start-icon="privacy:cookie"
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
+@@ -14,6 +14,7 @@
+ import '../privacy_icons.html.js';
+ import '../settings_page/settings_section.js';
+ import './history_saving.js';
++import './privacy_opt_ins.js';
+ import './privacy_guide/privacy_guide_dialog.js';
+ 
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
