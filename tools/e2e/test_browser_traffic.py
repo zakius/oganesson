@@ -124,6 +124,7 @@ class DirectTest(TrafficTest):
         # Helium's flag sets a URL that nothing reads here (#170); its update
         # server flag beside it stays.
         page = self.browser.new_tab('chrome://flags')
+        wait_for(lambda: page.eval("!!customElements.get('flags-app')"), what='the flags page')
         names = page.eval(
             "import('chrome://resources/js/cr.js').then(cr => "
             "cr.sendWithPromise('requestExperimentalFeatures')).then(d => "
