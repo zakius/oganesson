@@ -93,7 +93,8 @@ class HeldTest(SetupPageTest):
         # The first start: certificate checks come within seconds with
         # fast-update, extension and filter list updates soon after.
         page = self.setup_page()
-        self.assertIs(page.eval(f"{TRAFFIC}.state_.setupFinished"), False)
+        wait_for(lambda: page.eval(f"{TRAFFIC}?.state_?.setupFinished") is False,
+                 what='the browser traffic state')
         self.browser.new_tab(self.site.url('/page.html'))
         time.sleep(60)
         self.browser.quit()
@@ -156,7 +157,8 @@ class StepsTest(SetupPageTest):
         page.eval("chrome.send('applyBrowserTrafficPreset', ['direct'])")
         wait_for(lambda: not page.eval(f"{STEP}.shadowRoot.querySelector('#next').disabled"),
                  what='Next enabled for Direct')
-        self.assertIs(page.eval(f"{update}.offsetParent"), None)
+        wait_for(lambda: page.eval(f"{update}.offsetParent === null"),
+                 what="no Update now on uBO's row under Direct")
         self.click(page, 'next')
         self.wait_step(page, 'google')
         # Every Google opt-in starts off; turning one on here turns it on in

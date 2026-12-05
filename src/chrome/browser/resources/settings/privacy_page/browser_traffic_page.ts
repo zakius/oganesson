@@ -457,7 +457,8 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
         value: '',
       },
 
-      // Update now's result by row: 'checking', 'done' or 'failed'.
+      // Update now's result by row: 'checking', 'done', 'requested' (uBO's
+      // lists, which it updates by itself) or 'failed'.
       updates_: {
         type: Object,
         value: () => ({}),
