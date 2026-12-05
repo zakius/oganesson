@@ -148,9 +148,11 @@ class StepsTest(SetupPageTest):
         wait_for(lambda: page.eval(f"{STEP}.shadowRoot.querySelector('#next').disabled"),
                  what='Next disabled without a server')
         self.assertTrue(page.eval(f"{STEP}.shadowRoot.querySelector('#keep').disabled"))
-        # Shut in: uBO's lists have an Update now of their own.
+        # Shut in: uBO's lists have an Update now of their own. Shut in keeps
+        # the routes, and with no server a row through it is idle: from Direct.
         update = (f"{TRAFFIC}.shadowRoot.querySelector('#row_content_blocker')"
                   ".querySelector('.update-now')")
+        page.eval("chrome.send('applyBrowserTrafficPreset', ['direct'])")
         page.eval("chrome.send('applyBrowserTrafficPreset', ['shutIn'])")
         wait_for(lambda: page.eval(f"{update}.offsetParent !== null"),
                  what="Update now on uBO's row under Shut in")
