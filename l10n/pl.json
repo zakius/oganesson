@@ -1571,8 +1571,8 @@
   },
   {
     "name": "IDS_SETUP_USE_DEFAULTS_DESCRIPTION",
-    "source": "Browser traffic Direct: everything stays current, straight from each source. Privacy options as they come.",
-    "message": "Ruch przeglądarki Bezpośrednio: wszystko pozostaje aktualne, prosto z każdego źródła. Opcje prywatności domyślne."
+    "source": "Browser traffic Direct: everything stays current, straight from each source. Privacy and hardening options as they come.",
+    "message": "Ruch przeglądarki Bezpośrednio: wszystko pozostaje aktualne, prosto z każdego źródła. Opcje prywatności i utwardzania domyślne."
   },
   {
     "name": "IDS_SETUP_PARANOID",
@@ -1581,8 +1581,8 @@
   },
   {
     "name": "IDS_SETUP_PARANOID_DESCRIPTION",
-    "source": "Browser traffic Shut in: nothing downloads unless you ask. Every privacy option on.",
-    "message": "Ruch przeglądarki Zamknięty: nic się nie pobiera, dopóki nie poprosisz. Wszystkie opcje prywatności włączone."
+    "source": "Browser traffic Shut in: nothing downloads unless you ask. Every privacy and hardening option on.",
+    "message": "Ruch przeglądarki Zamknięty: nic się nie pobiera, dopóki nie poprosisz. Wszystkie opcje prywatności i utwardzania włączone."
   },
   {
     "name": "IDS_SETUP_CHOOSE_EACH",
