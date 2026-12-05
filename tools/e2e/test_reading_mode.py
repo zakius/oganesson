@@ -21,7 +21,8 @@ PANEL_TEXT = '''(() => {
   const text = node => [...(node.shadowRoot ? node.shadowRoot.childNodes : []),
                          ...node.childNodes]
       .map(n => n.nodeType === Node.TEXT_NODE ? n.textContent : text(n)).join(' ');
-  return text(document.body);
+  // Empty until the panel's page has a body: it may still be loading.
+  return document.body ? text(document.body) : '';
 })()'''
 
 
