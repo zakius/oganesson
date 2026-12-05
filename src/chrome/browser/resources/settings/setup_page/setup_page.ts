@@ -8,7 +8,7 @@
 // every browser traffic row is held: the browser contacts only the sites the
 // user opens. Startup opens it until then: every step on a first run, and with
 // ?existing, for a profile that had the browser before, only Welcome, Browser
-// traffic, Privacy and Done, each with that profile's choices. It finishes in
+// traffic, Privacy, Hardening and Done, each with that profile's choices. It finishes in
 // one of three ways (SetupHandler): Use defaults or Paranoid mode on Welcome,
 // or Keep these choices and finish on every later step, as Next to Done does.
 // Most steps can be skipped, which keeps the choice shown. Settings > About
@@ -19,9 +19,11 @@ import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import 'chrome://resources/cr_elements/md_select.css.js';
 import '../privacy_page/browser_traffic_page.js';
+import '../privacy_page/hardening.js';
 import '../privacy_page/privacy_opt_ins.js';
 import '../settings_shared.css.js';
 
+import {LifetimeBrowserProxyImpl} from '/shared/settings/lifetime_browser_proxy.js';
 import {PrefService} from '/shared/settings/prefs2/pref_service.js';
 import {PrefServiceObserverMixin} from '/shared/settings/prefs2/pref_service_observer_mixin.js';
 import {I18nMixin} from 'chrome://resources/cr_elements/i18n_mixin.js';
@@ -34,6 +36,7 @@ import {DefaultBrowserBrowserProxyImpl} from '../default_browser_page/default_br
 import {loadTimeData} from '../i18n_setup.js';
 import type {BrowserProfile} from '../people_page/import_data_browser_proxy.js';
 import {ImportDataBrowserProxyImpl, ImportDataStatus} from '../people_page/import_data_browser_proxy.js';
+import {getHardening} from '../privacy_page/hardening.js';
 import {COOKIES_BLOCKED, COOKIES_PREF, DO_NOT_TRACK_PREF, OUTSIDE_LINKS_PREF, WEBRTC_PREF, WEBRTC_SHOWN} from '../privacy_page/privacy_opt_ins.js';
 import {Router} from '../router.js';
 import type {SearchEngine} from '../search_page/search_engines_browser_proxy.js';
@@ -190,9 +193,12 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
           color: var(--cr-secondary-text-color);
           width: 40%;
         }
-        settings-browser-traffic, settings-privacy-opt-ins {
+        settings-browser-traffic, settings-privacy-opt-ins, settings-hardening {
           display: block;
           margin-inline: calc(-1 * var(--cr-section-padding));
+        }
+        #restart {
+          margin-top: 12px;
         }
       </style>
       <div id="window">
@@ -454,6 +460,11 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
               </div>
             </template>
 
+            <template is="dom-if" if="[[is_(step_, 'hardening')]]" restamp>
+              <h2>[[i18n('hardeningTitle')]]</h2>
+              <settings-hardening setup></settings-hardening>
+            </template>
+
             <template is="dom-if" if="[[is_(step_, 'default')]]" restamp>
               <h2>[[i18n('setupDefaultTitle')]]</h2>
               <div class="lead">
@@ -480,6 +491,12 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                   <tr><td>[[line.0]]</td><td>[[line.1]]</td></tr>
                 </template>
               </table>
+              <div id="restart" class="row" hidden="[[!restartPending_]]">
+                <div class="flex secondary">
+                  [[i18n('hardeningRestartPending')]]
+                </div>
+                <cr-button on-click="onRestart_">[[i18n('hardeningRestart')]]</cr-button>
+              </div>
             </template>
           </div>
           <div class="foot">
@@ -549,6 +566,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
         value: false,
       },
       summary_: Array,
+      restartPending_: Boolean,
       bangsNote_: String,
       welcomeNote_: {
         type: String,
@@ -600,6 +618,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
   declare private push_: boolean;
   declare private makeDefault_: boolean;
   declare private summary_: Array<[string, string]>;
+  declare private restartPending_: boolean;
   declare private bangsNote_: string;
   declare private welcomeNote_: string;
   declare private extensionsNote_: string;
@@ -624,8 +643,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
       {id: 'tabs', label: this.i18n('setupStepTabs')},
       {id: 'passwords', label: this.i18n('setupStepPasswords')},
       {id: 'privacy', label: this.i18n('setupStepPrivacy'), always: true},
-      // The hardening opt-ins, when they come, get a step of their own here,
-      // always shown, and Paranoid mode turns them on.
+      {id: 'hardening', label: this.i18n('hardeningTitle'), always: true},
       {id: 'default', label: this.i18n('setupStepDefaultBrowser')},
       {id: 'done', label: this.i18n('setupStepDone'), always: true},
     ];
@@ -810,6 +828,11 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     this.summarize_();
   }
 
+  // The hardening opt-ins that apply after a relaunch.
+  private onRestart_() {
+    LifetimeBrowserProxyImpl.getInstance().relaunch();
+  }
+
   // One browser after another: the handler runs one import at a time.
   private async import_() {
     const types: {[type: string]: boolean} = {};
@@ -991,6 +1014,11 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                        'setupAskEachTime' :
                        'setupOff')],
         [this.i18n('setupNoise'), onOff(this.noise_)]);
+    const hardening = await getHardening();
+    for (const item of hardening) {
+      lines.push([item.title, onOff(item.on)]);
+    }
+    this.restartPending_ = hardening.some(item => item.restart);
     if (!this.existing_) {
       lines.push([this.i18n('setupStepDefaultBrowser'),
                   this.i18n(this.makeDefault_ ? 'setupYes' : 'setupNotNow')]);
