@@ -11,6 +11,7 @@
 #include "chrome/browser/media/router/cast_opt_in.h"
 #include "chrome/browser/ui/webui/settings/autoplay_settings.h"
 #include "chrome/browser/ui/webui/settings/browser_traffic_handler.h"
+#include "chrome/browser/ui/webui/settings/hardening_handler.h"
 #include "chrome/browser/ui/webui/settings/history_saving_settings.h"
 #include "chrome/browser/ui/webui/settings/mouse_gestures_settings.h"
 #include "chrome/browser/ui/webui/settings/omnibox_suggestions_settings.h"
@@ -196,6 +197,9 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"privacyOptInWebrtcDescription", IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION},
   };
   html_source->AddLocalizedStrings(kPrivacyOptInStrings);
+  // Setup's hardening opt-ins, which the Privacy page shows too.
+  web_ui->AddMessageHandler(std::make_unique<HardeningHandler>(profile));
+  HardeningHandler::AddStrings(html_source);
   web_ui->AddMessageHandler(std::make_unique<SetupHandler>(profile));
 #if BUILDFLAG(IS_LINUX)
   web_ui->AddMessageHandler(std::make_unique<FirefoxSyncHandler>(profile));

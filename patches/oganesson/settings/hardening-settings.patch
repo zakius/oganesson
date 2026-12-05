@@ -1,0 +1,22 @@
+# Setup's hardening opt-ins (src/.../privacy_page/hardening.ts, dubna's chrome/browser/hardening) at
+# the end of the Privacy page too, below its own heading, with Relaunch while a change waits for one.
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
+@@ -57,6 +57,7 @@
+         sub-label="$i18n{containersDescription}"
+         @click="${this.onContainersPageClick_}"
+         role-description="$i18n{subpageArrowRoleDescription}"></cr-link-row>
++    <settings-hardening></settings-hardening>
+     <cr-toast id="deleteBrowsingDataToast" duration="5000">
+       <div>${this.dbdDeletionConfirmationToastLabel_}</div>
+     </cr-toast>
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
+@@ -13,6 +13,7 @@
+ import '../icons.html.js';
+ import '../privacy_icons.html.js';
+ import '../settings_page/settings_section.js';
++import './hardening.js';
+ import './history_saving.js';
+ import './privacy_opt_ins.js';
+ import './privacy_guide/privacy_guide_dialog.js';
