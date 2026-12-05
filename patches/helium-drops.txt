@@ -32,3 +32,4 @@ helium/ui/helium-noise-page-info.patch	Do not want
 helium/ui/remove-autofill-link-to-password-manager.patch	Do not want: the password manager stays
 ungoogled-chromium/fix-building-without-mdns-and-service-discovery.patch	Casting builds mDNS and service discovery back (flags.gn, oganesson/core/cast-opt-in), and this patch empties the Media Router's mDNS discovery
 helium/core/containers/flag.patch	Its chrome://flags switch would turn on Brave's containers over the partitions of ours (docs/containers.md); the brave/containers/* patches stay, since helium/core/pins/persistent-pins-pref builds on pinned-tabs
+helium/core/webrtc-default-handling-policy.patch	Do not want: hiding the local address from WebRTC by default breaks WebRTC within a network (zakius/tennessine#71); hiding is a privacy opt-in

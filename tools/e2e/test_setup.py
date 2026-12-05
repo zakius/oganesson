@@ -242,13 +242,13 @@ class StepsTest(SetupPageTest):
         self.wait_step(page, 'traffic')
         self.click(page, 'next')
         self.wait_step(page, 'privacy')
-        # Helium's defaults: third-party cookies blocked, the local address
-        # hidden from WebRTC.
+        # The defaults: third-party cookies blocked, Helium's default; the
+        # local address shown to WebRTC, Chromium's.
         toggles = wait_for(lambda: page.eval(
             f"{OPT_INS}?.shadowRoot && [...{OPT_INS}.shadowRoot.querySelectorAll("
             "'settings-toggle-button, cr-toggle')].map(t => t.checked)"),
             what='the privacy opt-ins')
-        self.assertEqual(toggles, [True, True, False, False])
+        self.assertEqual(toggles, [True, False, False, False])
         self.click(page, 'next')
         self.wait_step(page, 'hardening')
         # dubna's hardening opt-ins, all off (test_hardening has what they do).

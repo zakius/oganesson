@@ -5,8 +5,9 @@
 // Setup's privacy opt-ins, which the Privacy page shows too
 // (privacy-opt-ins.patch), as tennessine's setup and Settings do. Use defaults
 // puts them back to their defaults, and Paranoid mode turns them all on
-// (SetupHandler). Third-party cookies are blocked, and WebRTC hides the local
-// IP address, from the start: Helium's defaults.
+// (SetupHandler). Third-party cookies are blocked from the start, Helium's
+// default. WebRTC shows the local IP address as a .local name, as in Chromium:
+// hiding it breaks WebRTC within a network.
 
 import '../controls/settings_toggle_button.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';

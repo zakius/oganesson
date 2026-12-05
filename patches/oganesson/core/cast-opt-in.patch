@@ -1,8 +1,10 @@
 # Casting is an opt-in (oganesson.google.cast_enabled, off; Settings > System): the Media Router,
 # its Cast menu item and its device discovery exist only while it is on. The build has mDNS and
-# service discovery for it; nothing else uses them: WebRTC's mDNS host names and DevTools' Cast
-# device discovery stay off as before, and DIAL makes one search when discovery starts, which
-# ungoogled-chromium's disable-dial-repeating-discovery removed with the repeating one.
+# service discovery for it. WebRTC's mDNS host names use mDNS too, as in Chromium: a page that
+# makes a connection names this machine's local address with a .local name, which the browser
+# answers on the local network. DevTools' Cast device discovery stays off as before, and DIAL
+# makes one search when discovery starts, which ungoogled-chromium's
+# disable-dial-repeating-discovery removed with the repeating one.
 --- a/chrome/browser/media/router/media_router_feature.cc
 +++ b/chrome/browser/media/router/media_router_feature.cc
 @@ -17,6 +17,7 @@
@@ -56,16 +58,3 @@
  #endif
  
    device_providers.push_back(new AdbDeviceProvider());
---- a/third_party/blink/common/features.cc
-+++ b/third_party/blink/common/features.cc
-@@ -2457,7 +2457,9 @@
- // Causes WebRTC to replace host ICE candidate IP addresses with generated
- // names ending in ".local" and resolve them using mDNS.
- // http://crbug.com/878465
--BASE_FEATURE(kWebRtcHideLocalIpsWithMdns, base::FEATURE_ENABLED_BY_DEFAULT);
-+// oganesson: off, as in a build without mDNS: it would send on the local
-+// network, which only casting may, once the user turns it on.
-+BASE_FEATURE(kWebRtcHideLocalIpsWithMdns, base::FEATURE_DISABLED_BY_DEFAULT);
- 
- // Causes WebRTC to not set the color space of video frames on the receive side
- // in case it's unspecified. Otherwise we will guess that the color space is
