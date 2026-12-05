@@ -152,3 +152,15 @@ class CorpusTest(unittest.TestCase):
                 ([{'matches': ['https://*/*'], 'css': ['a.css']}], None)):
             with self.subTest(url):
                 self.assertEqual(corpus.content_url({'content_scripts': scripts}), url)
+
+    def test_rerun_goes_no_higher_than_the_score(self):
+        # zakius/oganesson#168: a rerun's level above the score is an outlier.
+        before = {'level': 'L2', 'error': 'no popup'}
+        for first, again, result in (
+                (('L1', 'a'), ('L3', None), ('L2', 'no popup')),
+                (('L1', 'a'), ('L2', 'b'), ('L2', 'b')),
+                (('L0', 'a'), ('L1', 'b'), ('L1', 'b')),
+                (('L1', 'a'), ('L0', 'b'), ('L1', 'a')),
+                ((None, 'a'), (None, 'b'), (None, 'a'))):
+            with self.subTest(first=first, again=again):
+                self.assertEqual(corpus.after_rerun(first, again, before), result)

@@ -53,7 +53,8 @@ each add-on's level and the first error that kept it from the next one. With
 add-on that changed level next to the score it found in the dubna tree before
 the run (with --only, every add-on it ran), and exits 1 when one went down a
 level. An add-on that went down is run once more first, and the better level
-counts: some levels vary between runs. A drop of an add-on in VARIES, whose
+counts, up to its level in the score: some levels vary between runs, and a
+level above the score that one run measured would stop the next. A drop of an add-on in VARIES, whose
 level depends on its own servers, is printed but doesn't count.
 
 The add-ons install in groups of GROUP to a browser start, so one bad add-on
@@ -739,6 +740,19 @@ def went_down(before, now):
     return at_least(before, 'L0') and not at_least(now, before)
 
 
+def after_rerun(first, again, before):
+    """The result of an add-on that went down from `before`, its score entry,
+    in the `first` run and was run `again`: the better of the two, but no
+    higher than the score. The rerun only decides whether the drop counts."""
+    if at_least(again[0], before['level']):
+        if again[0] == before['level']:
+            return again
+        return before['level'], before['error']
+    if LEVELS.index(again[0] or 'L0') > LEVELS.index(first[0] or 'L0'):
+        return again
+    return first
+
+
 def run_all(corpus, xpis, work, jobs, report):
     """run_safely() for each group of the corpus, `jobs` groups at once:
     {id: (level, error)}. With `report`, prints the counts after each group,
@@ -814,8 +828,7 @@ def main():
             again = run_all([corpus[n] for n in dropped], [xpis[n] for n in dropped],
                             Path(work) / 'again', args.jobs, False)
             for item_id, result in again.items():
-                if LEVELS.index(result[0] or 'L0') > LEVELS.index(results[item_id][0] or 'L0'):
-                    results[item_id] = result
+                results[item_id] = after_rerun(results[item_id], result, old[item_id])
     addons = {item['id']: {'level': results[item['id']][0], 'error': results[item['id']][1]}
               for item in corpus}
     down = False
