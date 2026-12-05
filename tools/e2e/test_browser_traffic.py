@@ -120,6 +120,17 @@ class DirectTest(TrafficTest):
         wait_for(lambda: self.traffic_state()[1]['certificatesUpdated'] > time.time() * 1000 - 120000,
                  what='the certificate data recorded as current')
 
+    def test_no_component_server_flag(self):
+        # Helium's flag sets a URL that nothing reads here (#170); its update
+        # server flag beside it stays.
+        page = self.browser.new_tab('chrome://flags')
+        names = page.eval(
+            "import('chrome://resources/js/cr.js').then(cr => "
+            "cr.sendWithPromise('requestExperimentalFeatures')).then(d => "
+            "[...d.supportedFeatures, ...d.unsupportedFeatures].map(f => f.internal_name))")
+        self.assertIn('custom-update-server-url', names)
+        self.assertNotIn('custom-component-server-url', names)
+
     def test_update_now_while_automatic(self):
         wait_for(lambda: any(CRLSET.encode() in body for body in self.google.posts),
                  timeout=120, what="the certificate components' first check")

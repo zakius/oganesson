@@ -7,6 +7,8 @@
 # themselves only while their row is Automatic. uBO's lists are dubna's ublock-lists.patch, so
 # Helium's own uBO hooks go: its managed storage block, and the reload on its services prefs.
 # Every row has an Update now, whatever its setting.
+# Helium's Component update server URL flag leaves chrome://flags: its URL has no reader here, as
+# component checks go to Google's server or the user's (zakius/oganesson#170).
 # The app menu badge for Helium's schema notice shows when automatic certificate data is more than
 # a day old, and its item updates them and opens the Browser traffic page. On Linux, which loads
 # Widevine only at startup, the active tab offers a restart after Widevine's first install (an
@@ -27,6 +29,19 @@
  }
  
  void ExtensionService::ToggleUBlockExtension() {
+--- a/chrome/browser/helium_flag_entries.h
++++ b/chrome/browser/helium_flag_entries.h
+@@ -23,10 +23,6 @@
+      "Overrides the default URL for fetching updates. Should be used only for "
+      "testing. Helium flag.",
+      kOsDesktop, STRING_VALUE_TYPE(helium::kUpdateServerUrlCommandLine, "")},
+-    {helium::kComponentServerUrlCommandLine, "Component update server URL",
+-     "Overrides the default URL for fetching component updates, such as "
+-     "opencrlset. Should be used only for testing. Helium flag.",
+-     kOsDesktop, STRING_VALUE_TYPE(helium::kComponentServerUrlCommandLine, "")},
+     {helium::kMiddleClickAutoscrollCommandLine, "Middle Click Autoscroll",
+      "Enables autoscroll on middle click. Helium flag, Chromium feature.",
+      kOsDesktop,
 --- a/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 +++ b/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 @@ -435,7 +435,14 @@ void SpellcheckHunspellDictionary::InitializeDictionaryLocationComplete(
