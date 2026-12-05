@@ -1,4 +1,4 @@
-"""The Autoplay site setting (docs/autoplay.md).
+"""The Autoplay site setting (dubna's docs/autoplay.md).
 
 Pages on a local server play a short WAV file (written here with the
 stdlib wave module) in a <video>. A page that autoplays has the autoplay
