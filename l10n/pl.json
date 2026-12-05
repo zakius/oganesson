@@ -661,8 +661,18 @@
   },
   {
     "name": "IDS_BROWSER_TRAFFIC_DRM_DESCRIPTION",
-    "source": "Needed by Netflix, Spotify and similar",
-    "message": "Potrzebne dla Netflixa, Spotify i podobnych"
+    "source": "Needed by Netflix, Spotify and similar. Automatic downloads it once a site asks for it.",
+    "message": "Potrzebne dla Netflixa, Spotify i podobnych. Automatycznie: pobierane, gdy strona po raz pierwszy o nie poprosi."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_DRM_RESTART",
+    "source": "Widevine is downloaded. Restart oganesson to play protected content.",
+    "message": "Widevine jest pobrany. Uruchom ponownie oganesson, aby odtwarzać chronione treści."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_DRM_RESTART_BUTTON",
+    "source": "Restart",
+    "message": "Uruchom ponownie"
   },
   {
     "name": "IDS_BROWSER_TRAFFIC_EXTENSIONS",
