@@ -2,7 +2,7 @@
 # Helium shows none of them: block third-party cookies, hide the local IP address from WebRTC, send
 # Do Not Track, and open links from other apps in incognito. That last one is a pref of oganesson's:
 # with it on, a command line with URLs, which is how another app opens a link here, launches
-# incognito, as --incognito does.
+# incognito, as --incognito does; an installed app's launch (--app-id) with files doesn't.
 --- a/chrome/browser/prefs/incognito_mode_prefs.cc
 +++ b/chrome/browser/prefs/incognito_mode_prefs.cc
 @@ -14,6 +14,7 @@
@@ -13,13 +13,14 @@
  #include "chrome/common/pref_names.h"
  #include "components/policy/core/common/policy_pref_names.h"
  #include "components/pref_registry/pref_registry_syncable.h"
-@@ -199,6 +200,12 @@
+@@ -199,6 +200,13 @@
    // the parental controls check (which can be quite slow) can be avoided
    // most of the time.
    bool forced_by_switch = command_line.HasSwitch(switches::kIncognito);
 +  // oganesson: setup's privacy opt-in for links from other apps, which come as
-+  // the command line's URLs.
++  // the command line's URLs; an installed app's files don't.
 +  if (!for_subsequent_browsers && !command_line.GetArgs().empty() &&
++      !command_line.HasSwitch(switches::kAppId) &&
 +      profile->GetPrefs()->GetBoolean(prefs::kOutsideLinksInIncognito)) {
 +    forced_by_switch = true;
 +  }
