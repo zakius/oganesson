@@ -205,6 +205,12 @@
   <message name="IDS_BROWSER_TRAFFIC_UPDATE_FAILED" desc="Settings, Browser traffic: shown after a row's description when its Update now couldn't get the data.">
     Couldn't update
   </message>
+  <message name="IDS_BROWSER_TRAFFIC_UPDATE_REQUESTED" desc="Settings and setup, Browser traffic: shown after the filter lists row's description once its Update now asked uBlock Origin to update them. uBlock Origin is a product name.">
+    uBlock Origin is updating them
+  </message>
+  <message name="IDS_BROWSER_TRAFFIC_BLOCKER_OFF" desc="Settings and setup, Browser traffic: shown after the filter lists row's description, in place of Update now, while uBlock Origin is turned off. uBlock Origin is a product name; Extensions is the name of the browser's extensions page.">
+    uBlock Origin is turned off. Turn it on in Extensions to update them.
+  </message>
   <message name="IDS_BROWSER_TRAFFIC_UPDATED" desc="Settings, Browser traffic: when the certificate data was last found current. The placeholder is a relative time, as '3 hours ago'.">
     Updated <ph name="WHEN">$1<ex>3 hours ago</ex></ph>
   </message>
@@ -214,11 +220,14 @@
   <message name="IDS_BROWSER_TRAFFIC_REVOCATION_WARNING" desc="Settings, Browser traffic: rest of the warning shown when certificate data doesn't update automatically. eMudhra is a certificate authority whose keys were stolen; the placeholder is the name of Google's browser, Chrome.">
     When a certificate authority is compromised, <ph name="CHROME">$1<ex>Chrome</ex></ph> blocks it within hours (100 minutes for eMudhra on Oct 17, 2026). With this setting, oganesson learns of it only with its next release, days or weeks later. Until then, a stolen certificate for any site is trusted.
   </message>
-  <message name="IDS_BROWSER_TRAFFIC_BLOCKER_WARNING_TITLE" desc="Setup, Browser traffic: bold start of the warning shown while uBlock Origin's filter lists come through the user's server.">
-    Ads aren't blocked until your server answers.
+  <message name="IDS_BROWSER_TRAFFIC_HELD_TITLE" desc="Settings, Browser traffic: bold start of the notice shown until the user finishes setup.">
+    Setup isn't finished.
   </message>
-  <message name="IDS_BROWSER_TRAFFIC_BLOCKER_WARNING" desc="Setup, Browser traffic: rest of the warning shown while uBlock Origin's filter lists come through the user's server. uBlock Origin is a product name.">
-    uBlock Origin gets its filter lists only through your server. If the server can't be reached when uBlock Origin first starts with it, nothing is blocked until a later start reaches it. After that, uBlock Origin keeps the lists it has.
+  <message name="IDS_BROWSER_TRAFFIC_HELD" desc="Settings, Browser traffic: rest of the notice shown until the user finishes setup.">
+    Until it is, nothing here downloads by itself, whatever each row says. Update now still works.
+  </message>
+  <message name="IDS_BROWSER_TRAFFIC_FINISH_SETUP" desc="Settings, Browser traffic: link in the notice shown until the user finishes setup, which opens setup.">
+    Finish setup
   </message>
   <message name="IDS_BROWSER_TRAFFIC_STALE_MENU_ITEM" desc="App menu: item shown when the certificate data the browser updates automatically is more than a day old. Updates the certificate data and opens Settings, Browser traffic.">
     Certificate data is out of date

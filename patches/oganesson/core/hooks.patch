@@ -53,7 +53,7 @@
    # -----------------web_component_files start ---------------------------------
    web_component_files = [
      "appearance_page/appearance_behavior_page.ts",
-@@ -561,6 +571,24 @@
+@@ -561,6 +571,25 @@
      ]
    }
  
@@ -64,6 +64,7 @@
 +    "privacy_page/browser_traffic_page.ts",
 +    "privacy_page/containers_page.ts",
 +    "privacy_page/history_saving.ts",
++    "privacy_page/privacy_opt_ins.ts",
 +    "privacy_page/push_messages.ts",
 +    "search_page/omnibox_suggestions.html.ts",
 +    "search_page/omnibox_suggestions.ts",
@@ -78,7 +79,7 @@
    # -----------------ts_files end -------------------------------
  
    icons_html_files = [ "privacy_page/security/fingerprint_icons.html" ]
-@@ -733,6 +761,8 @@
+@@ -733,6 +762,8 @@
      "system_page/system_page.css",
    ]
  
@@ -89,7 +90,7 @@
      "//components/autofill/core/browser/data_model/autofill_ai:mojo_bindings_ts__generator",
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -162,6 +162,24 @@ source_set("impl") {
+@@ -162,6 +162,26 @@ source_set("impl") {
      "brave_importer_observer.cc",
      "browser_lifetime_handler.cc",
      "browser_shortcuts_handler.cc",
@@ -107,6 +108,8 @@
 +    "oganesson_settings.h",
 +    "omnibox_suggestions_settings.cc",
 +    "omnibox_suggestions_settings.h",
++    "setup_handler.cc",
++    "setup_handler.h",
 +    "shortcut_capture_suspender.cc",
 +    "shortcut_capture_suspender.h",
 +    "shortcuts_page_handler.cc",

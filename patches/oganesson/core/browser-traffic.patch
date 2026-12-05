@@ -3,77 +3,30 @@
 # rest of Helium's helpers defer to it: ShouldAccess* read the rows and the server, and never fall
 # back to Helium's host or to a direct source when a proxied row has no valid server. The
 # profile's helium.services.* prefs stay registered; the monitor bumps their schema version on
-# every change, so Helium's observers re-read. uBO's lists (through its managed storage's
-# autoUpdate), spellcheck dictionaries and !bangs update by themselves only while their row is
-# Automatic. Every row but uBO's lists (uBO has its own) has an Update now, whatever its setting.
+# every change, so Helium's observers re-read. Spellcheck dictionaries and !bangs update by
+# themselves only while their row is Automatic. uBO's lists are dubna's ublock-lists.patch, so
+# Helium's own uBO hooks go: its managed storage block, and the reload on its services prefs.
+# Every row has an Update now, whatever its setting.
 # The app menu badge for Helium's schema notice shows when automatic certificate data is more than
 # a day old, and its item updates them and opens the Browser traffic page. On Linux, which loads
 # Widevine only at startup, the active tab offers a restart after Widevine's first install (an
 # infobar of our own, src/chrome/browser/browser_traffic/platform).
 --- a/chrome/browser/extensions/extension_service.cc
 +++ b/chrome/browser/extensions/extension_service.cc
-@@ -147,6 +147,24 @@ namespace {
- // Wait this long after an extensions becomes idle before updating it.
- constexpr base::TimeDelta kUpdateIdleDelay = base::Seconds(5);
+@@ -294,11 +294,8 @@
+       prefs::kExtensionsUIDeveloperMode,
+       base::BindRepeating(&ExtensionService::OnDeveloperModePrefChanged,
+                           base::Unretained(this)));
+-  helium::ConfigurePrefChangeRegistrarFor(
+-    prefs::kHeliumUBlockAssetsEnabled,
+-    pref_change_registrar_,
+-    base::BindRepeating(&ExtensionService::ToggleUBlockExtension,
+-                        base::Unretained(this)));
++  // oganesson: dubna's UBlockService (chrome/browser/ublock) reloads uBO when
++  // what it reads of browser traffic changes.
+ }
  
-+// oganesson: what uBO's managed storage holds of browser traffic
-+// (storage_frontend.cc): uBO reads it when it starts, so a change reloads it.
-+std::string UBlockManagedState(const PrefService& prefs) {
-+  const PrefService* local_state = browser_traffic::GetLocalState();
-+  if (!local_state) {
-+    return std::string();
-+  }
-+  const browser_traffic::Row row = browser_traffic::Row::kContentBlocker;
-+  return base::StrCat(
-+      {browser_traffic::GetRoute(*local_state, row) ==
-+               browser_traffic::Route::kProxy
-+           ? helium::GetUBlockAssetsURL(prefs).spec()
-+           : "direct",
-+       browser_traffic::FetchesAutomatically(*local_state, row)
-+           ? " automatic"
-+           : " on request"});
-+}
-+
- // IDs of component extensions that have been obsoleted and need to be
- // uninstalled.
- // Note: We preserve at least one entry here for continued testing coverage.
-@@ -215,7 +233,7 @@ ExtensionService::ExtensionService(
-       ready_(ready),
-       updater_(ExtensionUpdater::Get(profile)),
-       component_loader_(ComponentLoader::Get(profile_)),
--      can_access_ublock_assets_(helium::ShouldAccessUBlockAssets(*profile_->GetPrefs())),
-+      ublock_managed_state_(UBlockManagedState(*profile_->GetPrefs())),
-       error_controller_(error_controller),
-       external_install_manager_(ExternalInstallManager::Get(profile)),
-       extension_registrar_delegate_(
-@@ -306,12 +324,12 @@ void ExtensionService::ToggleUBlockExtension() {
-     return;
-   }
- 
--  bool has_permission_now = helium::ShouldAccessUBlockAssets(*profile_->GetPrefs());
--  if (can_access_ublock_assets_ == has_permission_now) {
-+  std::string state = UBlockManagedState(*profile_->GetPrefs());
-+  if (ublock_managed_state_ == state) {
-     return;
-   }
- 
--  can_access_ublock_assets_ = has_permission_now;
-+  ublock_managed_state_ = std::move(state);
- 
-   content::GetUIThreadTaskRunner({})->PostTask(
-       FROM_HERE, base::BindOnce(&ExtensionRegistrar::ReloadExtension,
---- a/chrome/browser/extensions/extension_service.h
-+++ b/chrome/browser/extensions/extension_service.h
-@@ -362,7 +362,8 @@ class ExtensionService : public ExtensionServiceInterface,
-   // Used in test to ensure the service's shutdown method has been called.
-   bool is_shut_down_executed_ = false;
- 
--  bool can_access_ublock_assets_;
-+  // oganesson: UBlockManagedState() in extension_service.cc.
-+  std::string ublock_managed_state_;
- 
-   // The controller for the UI that alerts the user about any blocklisted
-   // extensions. Not owned.
+ void ExtensionService::ToggleUBlockExtension() {
 --- a/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 +++ b/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 @@ -435,7 +435,14 @@ void SpellcheckHunspellDictionary::InitializeDictionaryLocationComplete(
@@ -478,62 +431,28 @@
  
 --- a/extensions/browser/api/storage/storage_frontend.cc
 +++ b/extensions/browser/api/storage/storage_frontend.cc
-@@ -283,9 +283,22 @@ void StorageFrontend::OnReadFinished(
+@@ -280,24 +280,6 @@
  
-     Profile* profile_ = Profile::FromBrowserContext(browser_context_);
- 
-+    // oganesson: uBO starts from the copy of its managed storage it kept at
-+    // its last start (vAPI.adminStorage), so a changed browser traffic row
-+    // would reach it a start late. Without the copy it reads the managed
-+    // storage itself.
-     if (Manifest::IsUBlockComponent(extension_id)
+   if (success) {
+     get_result.data = result.PassSettings();
+-
+-    Profile* profile_ = Profile::FromBrowserContext(browser_context_);
+-
+-    if (Manifest::IsUBlockComponent(extension_id)
 -        && storage_area == StorageAreaNamespace::kManaged
 -        && helium::ShouldAccessUBlockAssets(*profile_->GetPrefs())) {
-+        && storage_area == StorageAreaNamespace::kLocal) {
-+      get_result.data->Remove("cachedManagedStorage");
-+    }
-+
-+    // oganesson: browser traffic's content-blocker row. Through the server
-+    // the catalog of lists comes from it, and through one that isn't set
-+    // from the placeholder, which fails. uBO updates lists by itself only
-+    // while the row is Automatic and not idle; its Update now still works.
-+    const PrefService* local_state = browser_traffic::GetLocalState();
-+    if (Manifest::IsUBlockComponent(extension_id)
-+        && storage_area == StorageAreaNamespace::kManaged && local_state) {
- 
-       if (!get_result.data->FindDict("adminSettings")) {
-         get_result.data->Set("adminSettings", base::DictValue());
-@@ -293,10 +306,17 @@ void StorageFrontend::OnReadFinished(
- 
-       base::DictValue* adminSettings = get_result.data->FindDict("adminSettings");
- 
+-
+-      if (!get_result.data->FindDict("adminSettings")) {
+-        get_result.data->Set("adminSettings", base::DictValue());
+-      }
+-
+-      base::DictValue* adminSettings = get_result.data->FindDict("adminSettings");
+-
 -      if (!adminSettings->Find("assetsBootstrapLocation")) {
-+      if (browser_traffic::GetRoute(*local_state,
-+                                    browser_traffic::Row::kContentBlocker) ==
-+              browser_traffic::Route::kProxy &&
-+          !adminSettings->Find("assetsBootstrapLocation")) {
-         adminSettings->Set("assetsBootstrapLocation",
-           base::Value(helium::GetUBlockAssetsURL(*profile_->GetPrefs()).spec()));
-       }
-+      adminSettings->EnsureDict("userSettings")
-+          ->Set("autoUpdate",
-+                browser_traffic::FetchesAutomatically(
-+                    *local_state, browser_traffic::Row::kContentBlocker));
-     }
+-        adminSettings->Set("assetsBootstrapLocation",
+-          base::Value(helium::GetUBlockAssetsURL(*profile_->GetPrefs()).spec()));
+-      }
+-    }
    }
  
---- a/third_party/ublock/js/assets.js
-+++ b/third_party/ublock/js/assets.js
-@@ -543,7 +543,11 @@ function getAssetSourceRegistry() {
-             // Unkeyed registry of older versions, from any location
-             cacheStorage.remove('assetSourceRegistry');
-             return assets.fetchText(location).then(details => {
--                if ( details.content !== '' ) { return details; }
-+                // oganesson: the catalog of a server set by browser traffic
-+                // or policy has no fallback; the bundled one goes direct.
-+                if ( details.content !== '' || µb.assetsBootstrapLocation ) {
-+                    return details;
-+                }
-                 assetSourceRegistryKey =
-                     assetSourceRegistryKeyFor(µb.assetsJsonPath);
-                 return assets.fetchText(µb.assetsJsonPath);
+   std::move(callback).Run(std::move(get_result));

@@ -196,7 +196,7 @@
            browser_traffic::RowForComponent(id);
        if (row && browser_traffic::FetchesAutomatically(*local_state, *row)) {
          checks[*row].push_back(id);
-+      } else if (!row && translate_kit::MayUpdate(id)) {
++      } else if (!row && translate_kit::MayUpdateAutomatically(id)) {
 +        checks[std::nullopt].push_back(id);
        }
      }

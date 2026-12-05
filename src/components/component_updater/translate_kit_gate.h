@@ -18,8 +18,10 @@
 // only the opt-in engine and the Translator API do while it is on
 // (oganesson_translation.h). They check for updates at Google's update server,
 // on demand and with the automatic checks, only while it is on: once it is off,
-// installed packs stay and nothing asks for their updates. The component
-// installer, the update service and the configurator use it.
+// installed packs stay and nothing asks for their updates. The automatic checks
+// also wait until setup is finished (browser_traffic.h); a download the user
+// agreed to doesn't. The component installer, the update service and the
+// configurator use it.
 namespace component_updater::translate_kit {
 
 // Every TranslateKit installer's name starts with this.
@@ -35,6 +37,13 @@ inline bool MayUpdate(const std::string& id) {
   return RegisteredIds().contains(id) &&
          oganesson_translation::GetEngine(browser_traffic::GetLocalState()) ==
              oganesson_translation::Engine::kOnDevice;
+}
+
+// Whether the automatic checks may include component `id`.
+inline bool MayUpdateAutomatically(const std::string& id) {
+  const PrefService* local_state = browser_traffic::GetLocalState();
+  return MayUpdate(id) && local_state &&
+         browser_traffic::SetupFinished(*local_state);
 }
 
 }  // namespace component_updater::translate_kit

@@ -47,7 +47,6 @@ class BrowserTrafficHandler : public SettingsPageUIHandler {
   void HandleTestServer(const base::ListValue& args);
   void HandleSetHealthCheck(const base::ListValue& args);
   void HandleUpdateNow(const base::ListValue& args);
-  void HandleChoose(const base::ListValue& args);
   void OnServerTested(base::Value callback_id, bool answered);
   void OnUpdated(base::Value callback_id, bool done);
   void UpdateDictionaries(base::OnceCallback<void(bool)> done);

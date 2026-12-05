@@ -775,16 +775,6 @@
     "message": "Gdy urząd certyfikacji zostaje przejęty, <ph name=\"CHROME\">$1<ex>Chrome</ex></ph> blokuje go w ciągu kilku godzin (100 minut w przypadku eMudhra 17 października 2026). Przy tym ustawieniu oganesson dowie się o tym dopiero z następnym wydaniem, po dniach lub tygodniach. Do tego czasu skradziony certyfikat dowolnej witryny jest zaufany."
   },
   {
-    "name": "IDS_BROWSER_TRAFFIC_BLOCKER_WARNING_TITLE",
-    "source": "Ads aren't blocked until your server answers.",
-    "message": "Reklamy nie są blokowane, dopóki twój serwer nie odpowie."
-  },
-  {
-    "name": "IDS_BROWSER_TRAFFIC_BLOCKER_WARNING",
-    "source": "uBlock Origin gets its filter lists only through your server. If the server can't be reached when uBlock Origin first starts with it, nothing is blocked until a later start reaches it. After that, uBlock Origin keeps the lists it has.",
-    "message": "uBlock Origin pobiera listy filtrów tylko przez twój serwer. Jeśli serwer jest nieosiągalny, gdy uBlock Origin pierwszy raz startuje z tym serwerem, nic nie jest blokowane, dopóki któreś kolejne uruchomienie się z nim nie połączy. Potem uBlock Origin zachowuje pobrane listy."
-  },
-  {
     "name": "IDS_BROWSER_TRAFFIC_STALE_MENU_ITEM",
     "source": "Certificate data is out of date",
     "message": "Dane certyfikatów są nieaktualne"
@@ -831,8 +821,8 @@
   },
   {
     "name": "IDS_SETUP_STEP_PRIVACY",
-    "source": "Privacy extras",
-    "message": "Dodatki prywatności"
+    "source": "Privacy",
+    "message": "Prywatność"
   },
   {
     "name": "IDS_SETUP_STEP_GOOGLE",
@@ -870,11 +860,6 @@
     "message": "Dalej"
   },
   {
-    "name": "IDS_SETUP_GET_STARTED",
-    "source": "Get started",
-    "message": "Zaczynamy"
-  },
-  {
     "name": "IDS_SETUP_START_BROWSING",
     "source": "Start browsing",
     "message": "Zacznij przeglądać"
@@ -886,8 +871,8 @@
   },
   {
     "name": "IDS_SETUP_WELCOME_LEAD",
-    "source": "A few choices and you're browsing. Every one of them can be changed later in Settings. Skipping a step keeps the default shown.",
-    "message": "Kilka wyborów i możesz przeglądać. Każdy z nich zmienisz później w Ustawieniach. Pominięcie kroku zostawia pokazane ustawienie domyślne."
+    "source": "A few choices and you're browsing. Until you finish, oganesson contacts only the sites you open: no updates, no filter lists, no certificate data. Every choice can be changed later in Settings.",
+    "message": "Kilka wyborów i możesz przeglądać. Do czasu zakończenia oganesson łączy się tylko z witrynami, które otwierasz: bez aktualizacji, list filtrów i danych certyfikatów. Każdy wybór możesz później zmienić w Ustawieniach."
   },
   {
     "name": "IDS_SETUP_WELCOME_NOTE",
@@ -896,18 +881,18 @@
   },
   {
     "name": "IDS_SETUP_NEW_CHOICE_TITLE",
-    "source": "One new choice",
-    "message": "Jeden nowy wybór"
+    "source": "New choices",
+    "message": "Nowe wybory"
   },
   {
     "name": "IDS_SETUP_NEW_CHOICE_LEAD",
-    "source": "This version lets you decide how oganesson downloads its own data: certificate revocations, extensions, filter lists. It takes a minute.",
-    "message": "Ta wersja pozwala zdecydować, jak oganesson pobiera własne dane: unieważnienia certyfikatów, rozszerzenia, listy filtrów. To zajmie minutę."
+    "source": "This version lets you decide how oganesson downloads its own data (certificate revocations, extensions, filter lists), and which privacy options to turn on. It takes a minute. Your current settings are already picked.",
+    "message": "Ta wersja pozwala zdecydować, jak oganesson pobiera własne dane (unieważnienia certyfikatów, rozszerzenia, listy filtrów) i które opcje prywatności włączyć. To zajmie minutę. Twoje obecne ustawienia są już wybrane."
   },
   {
     "name": "IDS_SETUP_NEW_CHOICE_NOTE",
-    "source": "Until you finish, certificate data updates from Google (the Direct preset), because a compromised certificate authority was blocked on Oct 17 and oganesson hadn't been receiving such blocks.",
-    "message": "Do czasu zakończenia dane certyfikatów aktualizują się z Google (ustawienie Bezpośrednio), ponieważ 17 października zablokowano przejęty urząd certyfikacji, a oganesson nie otrzymywał takich blokad."
+    "source": "Until you finish, oganesson downloads nothing by itself: no updates, no filter lists, no certificate data.",
+    "message": "Do czasu zakończenia oganesson niczego sam nie pobiera: bez aktualizacji, list filtrów i danych certyfikatów."
   },
   {
     "name": "IDS_SETUP_IMPORT_TITLE",
@@ -1553,5 +1538,100 @@
     "name": "IDS_BROWSER_TRAFFIC_PUSH_SERVER_INVALID",
     "source": "Use wss, or ws only on localhost.",
     "message": "Użyj wss albo ws tylko na localhost."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_UPDATE_REQUESTED",
+    "source": "uBlock Origin is updating them",
+    "message": "uBlock Origin je aktualizuje"
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_BLOCKER_OFF",
+    "source": "uBlock Origin is turned off. Turn it on in Extensions to update them.",
+    "message": "uBlock Origin jest wyłączony. Włącz go w Rozszerzeniach, aby je zaktualizować."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_HELD_TITLE",
+    "source": "Setup isn't finished.",
+    "message": "Konfiguracja nie jest zakończona."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_HELD",
+    "source": "Until it is, nothing here downloads by itself, whatever each row says. Update now still works.",
+    "message": "Do tego czasu nic tutaj nie pobiera się samo, niezależnie od ustawień wierszy. „Aktualizuj teraz” nadal działa."
+  },
+  {
+    "name": "IDS_BROWSER_TRAFFIC_FINISH_SETUP",
+    "source": "Finish setup",
+    "message": "Dokończ konfigurację"
+  },
+  {
+    "name": "IDS_SETUP_USE_DEFAULTS",
+    "source": "Use defaults",
+    "message": "Użyj domyślnych"
+  },
+  {
+    "name": "IDS_SETUP_USE_DEFAULTS_DESCRIPTION",
+    "source": "Browser traffic Direct: everything stays current, straight from each source. Privacy options as they come.",
+    "message": "Ruch przeglądarki Bezpośrednio: wszystko pozostaje aktualne, prosto z każdego źródła. Opcje prywatności domyślne."
+  },
+  {
+    "name": "IDS_SETUP_PARANOID",
+    "source": "Paranoid mode",
+    "message": "Tryb paranoiczny"
+  },
+  {
+    "name": "IDS_SETUP_PARANOID_DESCRIPTION",
+    "source": "Browser traffic Shut in: nothing downloads unless you ask. Every privacy option on.",
+    "message": "Ruch przeglądarki Zamknięty: nic się nie pobiera, dopóki nie poprosisz. Wszystkie opcje prywatności włączone."
+  },
+  {
+    "name": "IDS_SETUP_CHOOSE_EACH",
+    "source": "Or choose each one: Next.",
+    "message": "Albo wybierz każdą z osobna: Dalej."
+  },
+  {
+    "name": "IDS_SETUP_KEEP_AND_FINISH",
+    "source": "Keep these choices and finish",
+    "message": "Zachowaj te wybory i zakończ"
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_COOKIES",
+    "source": "Block third-party cookies",
+    "message": "Blokuj pliki cookie innych firm"
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_COOKIES_DESCRIPTION",
+    "source": "Sites can't use cookies to follow you across other sites.",
+    "message": "Witryny nie mogą śledzić Cię między witrynami za pomocą plików cookie."
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_WEBRTC",
+    "source": "Hide your local IP address from WebRTC",
+    "message": "Ukrywaj swój lokalny adres IP przed WebRTC"
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION",
+    "source": "Video calls and other WebRTC pages see only your public address.",
+    "message": "Rozmowy wideo i inne strony WebRTC widzą tylko Twój adres publiczny."
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_DO_NOT_TRACK",
+    "source": "Send a \"Do Not Track\" request",
+    "message": "Wysyłaj żądanie „Do Not Track”"
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_DO_NOT_TRACK_DESCRIPTION",
+    "source": "Sites decide what to do with it, and most ignore it.",
+    "message": "Witryny same decydują, co z nim zrobić, a większość je ignoruje."
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS",
+    "source": "Open links from other apps in incognito",
+    "message": "Otwieraj linki z innych aplikacji w trybie incognito"
+  },
+  {
+    "name": "IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS_DESCRIPTION",
+    "source": "A link that another app opens here gets an incognito window.",
+    "message": "Link, który otwiera tu inna aplikacja, trafia do okna incognito."
   }
 ]

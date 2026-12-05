@@ -40,6 +40,7 @@ inline void RegisterOganessonProfilePrefs(
   registry->RegisterStringPref(prefs::kFirefoxSyncPushEndpoint, std::string());
   registry->RegisterBooleanPref(prefs::kGoogleLensEnabled, false);
   registry->RegisterBooleanPref(prefs::kGoogleCastEnabled, false);
+  registry->RegisterBooleanPref(prefs::kOutsideLinksInIncognito, false);
 }
 
 // The local state prefs of every oganesson feature, for RegisterLocalState in

@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/webui/settings/history_saving_settings.h"
 #include "chrome/browser/ui/webui/settings/mouse_gestures_settings.h"
 #include "chrome/browser/ui/webui/settings/omnibox_suggestions_settings.h"
+#include "chrome/browser/ui/webui/settings/setup_handler.h"
 #include "chrome/browser/ui/webui/settings/shortcuts_page_handler.h"
 #include "chrome/grit/oganesson_strings.h"
 #include "content/public/browser/web_ui.h"
@@ -100,6 +101,7 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"setupBack", IDS_SETUP_BACK},
       {"setupBangsOff", IDS_SETUP_BANGS_OFF},
       {"setupBangsOn", IDS_SETUP_BANGS_ON},
+      {"setupChooseEach", IDS_SETUP_CHOOSE_EACH},
       {"setupCrashReports", IDS_SETUP_CRASH_REPORTS},
       {"setupCrashReportsDescription", IDS_SETUP_CRASH_REPORTS_DESCRIPTION},
       {"setupDefaultLead", IDS_SETUP_DEFAULT_LEAD},
@@ -108,7 +110,6 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"setupDefaultWindows", IDS_SETUP_DEFAULT_WINDOWS},
       {"setupDoneLead", IDS_SETUP_DONE_LEAD},
       {"setupDoneTitle", IDS_SETUP_DONE_TITLE},
-      {"setupGetStarted", IDS_SETUP_GET_STARTED},
       {"setupGoogleLead", IDS_SETUP_GOOGLE_LEAD},
       {"setupImportBookmarks", IDS_SETUP_IMPORT_BOOKMARKS},
       {"setupImportExtensions", IDS_SETUP_IMPORT_EXTENSIONS},
@@ -120,6 +121,7 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"setupImportPasswordsNote", IDS_SETUP_IMPORT_PASSWORDS_NOTE},
       {"setupImportTitle", IDS_SETUP_IMPORT_TITLE},
       {"setupImportWhat", IDS_SETUP_IMPORT_WHAT},
+      {"setupKeepAndFinish", IDS_SETUP_KEEP_AND_FINISH},
       {"setupMakeDefault", IDS_SETUP_MAKE_DEFAULT},
       {"setupNewChoiceLead", IDS_SETUP_NEW_CHOICE_LEAD},
       {"setupNewChoiceNote", IDS_SETUP_NEW_CHOICE_NOTE},
@@ -133,6 +135,8 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"setupNothing", IDS_SETUP_NOTHING},
       {"setupOff", IDS_SETUP_OFF},
       {"setupOn", IDS_SETUP_ON},
+      {"setupParanoid", IDS_SETUP_PARANOID},
+      {"setupParanoidDescription", IDS_SETUP_PARANOID_DESCRIPTION},
       {"setupPasswordsDontSave", IDS_SETUP_PASSWORDS_DONT_SAVE},
       {"setupPasswordsDontSaveDescription",
        IDS_SETUP_PASSWORDS_DONT_SAVE_DESCRIPTION},
@@ -169,12 +173,30 @@ void AddOganessonSettings(content::WebUI* web_ui,
       {"setupTrafficLead", IDS_SETUP_TRAFFIC_LEAD},
       {"setupTrafficServer", IDS_SETUP_TRAFFIC_SERVER},
       {"setupTrafficTitle", IDS_SETUP_TRAFFIC_TITLE},
+      {"setupUseDefaults", IDS_SETUP_USE_DEFAULTS},
+      {"setupUseDefaultsDescription", IDS_SETUP_USE_DEFAULTS_DESCRIPTION},
       {"setupWelcomeLead", IDS_SETUP_WELCOME_LEAD},
       {"setupWelcomeNote", IDS_SETUP_WELCOME_NOTE},
       {"setupWelcomeTitle", IDS_SETUP_WELCOME_TITLE},
       {"setupYes", IDS_SETUP_YES},
   };
   html_source->AddLocalizedStrings(kSetupStrings);
+  // Setup's privacy opt-ins, which the Privacy page shows too.
+  static constexpr webui::LocalizedString kPrivacyOptInStrings[] = {
+      {"privacyOptInCookies", IDS_PRIVACY_OPT_IN_COOKIES},
+      {"privacyOptInCookiesDescription",
+       IDS_PRIVACY_OPT_IN_COOKIES_DESCRIPTION},
+      {"privacyOptInDoNotTrack", IDS_PRIVACY_OPT_IN_DO_NOT_TRACK},
+      {"privacyOptInDoNotTrackDescription",
+       IDS_PRIVACY_OPT_IN_DO_NOT_TRACK_DESCRIPTION},
+      {"privacyOptInOutsideLinks", IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS},
+      {"privacyOptInOutsideLinksDescription",
+       IDS_PRIVACY_OPT_IN_OUTSIDE_LINKS_DESCRIPTION},
+      {"privacyOptInWebrtc", IDS_PRIVACY_OPT_IN_WEBRTC},
+      {"privacyOptInWebrtcDescription", IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION},
+  };
+  html_source->AddLocalizedStrings(kPrivacyOptInStrings);
+  web_ui->AddMessageHandler(std::make_unique<SetupHandler>(profile));
 #if BUILDFLAG(IS_LINUX)
   web_ui->AddMessageHandler(std::make_unique<FirefoxSyncHandler>(profile));
   FirefoxSyncHandler::AddStrings(html_source);

@@ -73,11 +73,12 @@ class TrafficTest(BrowserTest):
         cls.own.stop()
 
     def restart_with(self, traffic):
-        """Restarts the browser with Local State's browser_traffic prefs set."""
+        """Restarts the browser with Local State's browser_traffic prefs set,
+        setup finished."""
         self.browser.quit()
         path = self.browser.profile / 'Local State'
         state = json.loads(path.read_text())
-        state['browser_traffic'] = traffic
+        state['browser_traffic'] = {'setup_finished': True, **traffic}
         path.write_text(json.dumps(state))
         self.google.requests.clear()
         self.own.requests.clear()

@@ -72,6 +72,12 @@ inline constexpr char kGoogleLensEnabled[] = "oganesson.google.lens_enabled";
 // start (chrome/browser/media/router/cast_opt_in.h).
 inline constexpr char kGoogleCastEnabled[] = "oganesson.google.cast_enabled";
 
+// A privacy opt-in of setup's, off by default: a link another app opens here,
+// a URL on the command line, opens in an incognito window
+// (privacy-opt-ins.patch).
+inline constexpr char kOutsideLinksInIncognito[] =
+    "oganesson.outside_links_in_incognito";
+
 }  // namespace prefs
 
 #endif  // CHROME_COMMON_OGANESSON_PREF_NAMES_H_
