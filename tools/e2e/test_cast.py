@@ -2,8 +2,9 @@
 
 Off, as in a fresh profile: the app menu has no Cast, no browser process opens
 the mDNS port, and the browser sends no mDNS or SSDP packet to the local
-network, though a page asks for cast devices, a page makes WebRTC candidates,
-and chrome://inspect looks for devices. The switch on Settings > System applies at
+network, though a page asks for cast devices and chrome://inspect looks for
+devices. (A page's WebRTC connection would: its .local host names, as in
+Chromium, are answered with mDNS.) The switch on Settings > System applies at
 the next start, with Relaunch until then. On, the menu has Cast, and the
 page's question starts discovery: an mDNS query for Cast devices and a DIAL
 M-SEARCH. Turned off again, the next start is silent again.
@@ -40,19 +41,6 @@ DIAL = b'urn:dial-multiscreen-org:service:dial:1'
 # How long a browser that isn't casting gets to send anything.
 QUIET = 10
 MDNS_PORT = MDNS[1]
-# A WebRTC offer's candidates. With WebRTC's mDNS host names, the first
-# connection makes the browser's mDNS responder, which opens the mDNS port.
-# True when the candidates are named with .local.
-WEBRTC = """(async () => {
-  const pc = new RTCPeerConnection();
-  pc.createDataChannel('x');
-  const gathered = new Promise(done => pc.onicegatheringstatechange =
-      () => pc.iceGatheringState === 'complete' && done());
-  await pc.setLocalDescription(await pc.createOffer());
-  await Promise.race([gathered, new Promise(done => setTimeout(done, 5000))]);
-  pc.close();
-  return pc.localDescription.sdp.includes('.local');
-})()"""
 # The default Media Receiver app, so a cast: presentation URL.
 AVAILABILITY = """new PresentationRequest('cast:CC1AD845').getAvailability()
     .then(a => 'available: ' + a.value, e => e.name)"""
@@ -234,7 +222,6 @@ class CastTest(BrowserTest):
         # "Cast, save, and share" while casting is on.
         self.assertIn('Save and share', self.menu_titles())
         self.on_page(AVAILABILITY)
-        self.assertIs(self.on_page(WEBRTC), False, '.local WebRTC candidates')
         inspect = self.browser.new_tab('chrome://inspect/#devices')
         time.sleep(QUIET)
         self.browser.close_target(inspect)

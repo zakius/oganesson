@@ -10,6 +10,7 @@ enterprise_telomere_reporting=false
 enable_background_mode=false
 
 # Casting, an opt-in (patches/oganesson/core/cast-opt-in.patch): the Media Router finds Cast
-# devices with mDNS and service discovery, which Helium's flags.gn turns off. Off, it sends nothing.
+# devices with mDNS and service discovery, which Helium's flags.gn turns off. Off, it sends nothing;
+# WebRTC's .local host names use mDNS too, as in Chromium.
 enable_mdns=true
 enable_service_discovery=true

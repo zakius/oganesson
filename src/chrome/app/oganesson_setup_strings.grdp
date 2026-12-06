@@ -254,7 +254,7 @@
     Hide your local IP address from WebRTC
   </message>
   <message name="IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION" desc="Setup and Settings: what hiding the local IP address from WebRTC does.">
-    Video calls and other WebRTC pages see only your public address.
+    Video calls and other WebRTC pages see only your public address. A call within your local network may then fail to connect.
   </message>
   <message name="IDS_PRIVACY_OPT_IN_DO_NOT_TRACK" desc="Setup, Privacy step, and Settings, Privacy and security: switch that sends Do Not Track with every request. Do Not Track is a name.">
     Send a "Do Not Track" request

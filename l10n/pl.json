@@ -1611,8 +1611,8 @@
   },
   {
     "name": "IDS_PRIVACY_OPT_IN_WEBRTC_DESCRIPTION",
-    "source": "Video calls and other WebRTC pages see only your public address.",
-    "message": "Rozmowy wideo i inne strony WebRTC widzą tylko Twój adres publiczny."
+    "source": "Video calls and other WebRTC pages see only your public address. A call within your local network may then fail to connect.",
+    "message": "Rozmowy wideo i inne strony WebRTC widzą tylko Twój adres publiczny. Połączenie w Twojej sieci lokalnej może się wtedy nie udać."
   },
   {
     "name": "IDS_PRIVACY_OPT_IN_DO_NOT_TRACK",
