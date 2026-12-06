@@ -113,8 +113,6 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
       {"browserTrafficPresetDirectDescription",
        IDS_BROWSER_TRAFFIC_PRESET_DIRECT_DESCRIPTION},
       {"browserTrafficPresetThroughServer", IDS_BROWSER_TRAFFIC_PRESET_SERVER},
-      {"browserTrafficPresetThroughServerDescription",
-       IDS_BROWSER_TRAFFIC_PRESET_SERVER_DESCRIPTION},
       {"browserTrafficPresetShutIn", IDS_BROWSER_TRAFFIC_PRESET_SHUT_IN},
       {"browserTrafficPresetShutInDescription",
        IDS_BROWSER_TRAFFIC_PRESET_SHUT_IN_DESCRIPTION},
@@ -179,6 +177,13 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
       {"browserTrafficFinishSetup", IDS_BROWSER_TRAFFIC_FINISH_SETUP},
   };
   html_source->AddLocalizedStrings(kStrings);
+  // Browser updates, a row on a Windows per-user install, go only direct.
+  html_source->AddLocalizedString(
+      "browserTrafficPresetThroughServerDescription",
+      browser_traffic::GetBrowserUpdates() ==
+              browser_traffic::BrowserUpdates::kRow
+          ? IDS_BROWSER_TRAFFIC_PRESET_SERVER_DESCRIPTION_UPDATES_DIRECT
+          : IDS_BROWSER_TRAFFIC_PRESET_SERVER_DESCRIPTION);
 }
 
 void BrowserTrafficHandler::RegisterMessages() {

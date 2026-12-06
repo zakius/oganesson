@@ -2,10 +2,14 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# What dubna's browser traffic monitor asks of the desktop browser on Linux:
-# a restart after Widevine's first install. dubna's monitor depends on this.
+# What dubna's browser traffic monitor asks of the desktop browser: before
+# Widevine's download, while the DRM row is On request, the page's tab offers
+# it; on Linux, a restart after its first install. dubna's monitor depends on
+# this.
 source_set("platform") {
   sources = [
+    "drm_prompt.cc",
+    "drm_prompt.h",
     "drm_restart_notice.cc",
     "drm_restart_notice.h",
   ]
@@ -14,11 +18,13 @@ source_set("platform") {
     "//chrome/app:oganesson_strings",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//components/infobars/content",
     "//components/infobars/core",
     "//components/tabs:public",
     "//components/vector_icons",
+    "//content/public/browser",
     "//ui/base",
   ]
 }
