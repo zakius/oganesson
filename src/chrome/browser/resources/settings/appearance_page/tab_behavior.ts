@@ -7,7 +7,7 @@
 // Custom when they match neither. The prefs are the only state: the preset
 // shown is derived from them.
 
-import 'chrome://resources/cr_elements/md_select.css.js';
+import '/shared/settings/md_select.css.js';
 import '../controls/settings_dropdown_menu.js';
 import '../controls/settings_toggle_button.js';
 import '../settings_shared.css.js';
