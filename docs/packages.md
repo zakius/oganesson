@@ -29,7 +29,7 @@ Back up `~/.local/share/oganesson-repo`. The key exists only there; with a new k
 2. `linux/pack.sh`
 3. `linux/publish-repo.sh`
 
-`pack.sh` makes the .deb with `dpkg-deb` in a Debian image and the .rpm with `rpmbuild` in a Fedora image (`linux/package/deb.Dockerfile`, `rpm.Dockerfile`), and the tarball next to them, all three from the same stripped files and at the same time. It signs the .rpm with the repository's key (`rpmsign`, in the Fedora image), so the GitHub release and the repository get the signed file; without the key it stops. `publish-repo.sh` checks that each kept version's GitHub release has its .deb and .rpm with the same SHA-256, and stops if one doesn't: `release.yml` posts the release first. It makes the repository metadata from the local files (`linux/package/repo-build.sh`, in the same images), signs it, and sends only the metadata to `REPO_TARGET`, where it starts the compose project that serves it (`linux/package/repo-compose.yaml`).
+`pack.sh` makes the .deb with `dpkg-deb` in a Debian image and the .rpm with `rpmbuild` in a Fedora image (`linux/package/deb.Dockerfile`, `rpm.Dockerfile`), and the tarball next to them, all three from the same stripped files and at the same time. It signs the .rpm with the repository's key (`rpmsign`, in the Fedora image), so the GitHub release and the repository get the signed file; without the key it stops. `publish-repo.sh` checks that each kept version's GitHub release has its .deb and .rpm with the same SHA-256, and stops if one doesn't: `release.yml` posts the release first. It makes the repository metadata from the local files (`linux/package/repo-build.sh`, in the same images), with the AppStream catalog that Discover and GNOME Software list oganesson from, signs it, and sends only the metadata to `REPO_TARGET`, where it starts the compose project that serves it (`linux/package/repo-compose.yaml`).
 
 The server's nginx sends each .deb and .rpm download to the same file in its build's GitHub release (`linux/package/repo-nginx.conf`); dnf and apt follow the redirect and check the file against their metadata's checksum. That holds for a build no longer in the repository too: a machine downloads by the file names in the metadata it already has, as Discover and GNOME Software install the updates they found hours or days earlier, and that used to fail with a 404 once the server deleted the build.
 
@@ -39,9 +39,11 @@ Debian, Ubuntu, PikaOS:
 
 ```sh
 curl -fsSL https://<domain>/oganesson.asc | sudo gpg --dearmor -o /usr/share/keyrings/oganesson.gpg
-echo 'deb [signed-by=/usr/share/keyrings/oganesson.gpg] https://<domain>/deb ./' | sudo tee /etc/apt/sources.list.d/oganesson.list
+echo 'deb [signed-by=/usr/share/keyrings/oganesson.gpg] https://<domain>/deb stable main' | sudo tee /etc/apt/sources.list.d/oganesson.list
 sudo apt update && sudo apt install oganesson
 ```
+
+A machine set up with the older line, which ends in `/deb ./`, still gets updates, but Discover and GNOME Software don't list oganesson from it. The `echo` line above replaces it.
 
 Fedora:
 

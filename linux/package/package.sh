@@ -71,6 +71,12 @@ if want tarball; then
     xz -T0 --x86 --lzma2=preset=9e < "$stage/$tarball.tar" > "$packages/$tarball.tar.xz"
 fi
 
+# The metainfo with this release, which Discover and GNOME Software show.
+metainfo="$stage/oganesson.metainfo.xml"
+release="<release version=\"${version}-${PKG_RELEASE:-1}\" date=\"$(date -u +%F)\"/>"
+sed "s|^</component>|  <releases>$release</releases>\n</component>|" \
+    "$linux/package/oganesson.metainfo.xml" > "$metainfo"
+
 if want deb; then
     # dpkg-shlibdeps finds the package's own files under debian/<package>,
     # whose DEBIAN folder marks the root.
@@ -85,8 +91,7 @@ if want deb; then
     install -m 644 "$base/oganesson.desktop" "$root/usr/share/applications/"
     install -m 644 "$base/product_logo_256.png" \
         "$root/usr/share/icons/hicolor/256x256/apps/oganesson.png"
-    install -m 644 "$linux/package/oganesson.metainfo.xml" \
-        "$root/usr/share/metainfo/io.github.zakius.oganesson.metainfo.xml"
+    install -m 644 "$metainfo" "$root/usr/share/metainfo/io.github.zakius.oganesson.metainfo.xml"
 
     # The libraries the binaries link, except the Qt shims, which the
     # browser loads only when Qt is installed. The ones the package
@@ -155,7 +160,7 @@ if want rpm; then
     top="$stage/rpm"
     mkdir -p "$top"/{BUILD,SOURCES,SPECS,RPMS}
     ln -sf "$stage/$tarball.tar" "$top/SOURCES/"
-    cp "$linux/package/oganesson.metainfo.xml" "$top/SOURCES/"
+    cp "$metainfo" "$top/SOURCES/"
     # xz -9, multithreaded: about 10 MB smaller than Fedora's own zstd -19, for a
     # few seconds more unpacking at install. The spec has no %changelog to take
     # file times from.
