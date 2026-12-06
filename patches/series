@@ -1,5 +1,5 @@
-# Our patches, applied after Helium's series (helium/patches/series without patches/helium-drops.txt)
-# and helium-linux's. Paths from patches/; dubna's shared patches through ../dubna/.
+# Our patches, applied after Helium's series (helium/patches/series without patches/helium-drops.txt,
+# with the platforms' patches). Paths from patches/; dubna's shared patches through ../dubna/.
 ungoogled-chromium/keep-expired-flags.patch
 ../dubna/patches/own-strings.patch
 oganesson/core/hooks.patch

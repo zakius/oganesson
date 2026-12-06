@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Builds oganesson: Helium's tree with the patch series in patches/, linux/
-patches and late/, and our new files in dubna/src/ (shared with tennessine) and
+"""Builds oganesson: Helium's tree with its series, then the series in patches/,
+late/ and linux/late/, and our new files in dubna/src/ (shared with tennessine) and
 src/.
 
 build:    prepares the Chromium tree in work/ (once per patch set) and builds it
