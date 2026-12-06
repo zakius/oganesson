@@ -8,6 +8,8 @@
 # - browser_tabrestore.cc: a restored tab, after a restart or reopened, starts in the container
 #   its session saved, with its sessionStorage.
 # - browser_tabstrip.cc: a new tab opens in the container Settings says (brave-core#40693).
+# - helium_flag_entries.h: no chrome://flags switch for Brave's containers, which Helium built in
+#   (docs/helium-patch-decisions.md): they would run over the partitions of ours.
 # - startup_tab.h, pinned_tab_codec.cc, startup_browser_creator_impl.cc: pinned tabs, which open
 #   at startup without the session when Settings says to open the new tab page, keep their
 #   container too: one in a container opens now, not deferred without it.
@@ -41,6 +43,19 @@
  
  // ChromeOS clipboard history
  #define IDC_CONTENT_PASTE_FROM_CLIPBOARD 51037
+--- a/chrome/browser/helium_flag_entries.h
++++ b/chrome/browser/helium_flag_entries.h
+@@ -58,10 +58,6 @@
+      "Randomizes the number of cores returned by "
+      "`navigator.hardwareConcurrency` in a reasonable range. Helium flag.",
+      kOsAll, FEATURE_VALUE_TYPE(blink::features::kHeliumNoiseCpuCores)},
+-    {"helium-containers", "Container tabs",
+-     "Lets tabs be opened in containers, which keep cookies and other site "
+-     "data separate from each other and from regular tabs. Helium flag.",
+-     kOsDesktop, FEATURE_VALUE_TYPE(containers::features::kContainers)},
+     // core/network
+     {helium::kDisableEchCommandLine, "Disable Encrypted Client Hello (ECH)",
+      "Disables TLS Encrypted Client Hello, reducing traffic privacy when "
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
 @@ -41,6 +41,7 @@

@@ -31,6 +31,6 @@ helium/ui/bangs-ui.patch	needs `add-native-bangs`
 helium/ui/helium-noise-page-info.patch	Do not want
 helium/ui/remove-autofill-link-to-password-manager.patch	Do not want: the password manager stays
 ungoogled-chromium/fix-building-without-mdns-and-service-discovery.patch	Casting builds mDNS and service discovery back (flags.gn, oganesson/core/cast-opt-in), and this patch empties the Media Router's mDNS discovery
-helium/core/containers/flag.patch	Its chrome://flags switch would turn on Brave's containers over the partitions of ours (docs/containers.md); the brave/containers/* patches stay, since helium/core/pins/persistent-pins-pref builds on pinned-tabs
+helium/core/containers/flag.patch	Its chrome://flags switch would turn on Brave's containers over the partitions of ours (docs/containers.md); the brave/containers/* patches stay, since helium/core/pins/persistent-pins-pref builds on pinned-tabs. Since Helium 0.22.7 the switch itself is in Helium's own helium_flag_entries.h (chromium/), which oganesson/core/containers.patch takes it out of, and this patch only adds its include
 helium/core/webrtc-default-handling-policy.patch	Do not want: hiding the local address from WebRTC by default breaks WebRTC within a network (zakius/tennessine#71); hiding is a privacy opt-in
 helium/windows/updater/helper.patch	The elevated updater for all-users installs requires an Authenticode signature, which oganesson's packages don't have: those installs update by hand (windows/late/updater.patch)
