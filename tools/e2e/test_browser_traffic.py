@@ -7,8 +7,10 @@ while a proxied row has no server: never back to Google, never to Helium.
 user's server is plain HTTP on 127.0.0.1, which counts as localhost.
 --component-updater=fast-update makes the first check come within seconds.
 
-Widevine waits for the first page that asks for DRM (the EME API), then
+Widevine waits for the first page that asks for it (the EME API), then
 downloads; Linux loads it at the next start, and that tab offers a restart.
+Another key system, or chrome://media-internals, doesn't count. While the DRM
+row is On request, the page's tab offers Widevine first.
 """
 
 import json
@@ -37,6 +39,8 @@ window.drm = navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
   videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"'}],
 }]).then(() => 'granted', error => error.name);
 </script>"""
+# The same, for Clear Key, which every build has.
+CLEARKEY_PAGE = DRM_PAGE.replace(b'com.widevine.alpha', b'org.w3.clearkey')
 
 # Every component is current.
 NO_UPDATE = (")]}'\n" + json.dumps({'response': {'protocol': '4.0', 'apps': [
@@ -81,6 +85,7 @@ class TrafficTest(BrowserTest):
         state['browser_traffic'] = {'setup_finished': True, **traffic}
         path.write_text(json.dumps(state))
         self.google.requests.clear()
+        self.google.posts.clear()
         self.own.requests.clear()
         self.browser.start()
 
@@ -201,7 +206,8 @@ class DrmTest(TrafficTest):
 
     @classmethod
     def setUpClass(cls):
-        cls.site = Server({'/drm.html': (200, {'Content-Type': 'text/html'}, DRM_PAGE)})
+        cls.site = Server({'/drm.html': (200, {'Content-Type': 'text/html'}, DRM_PAGE),
+                           '/clearkey.html': (200, {'Content-Type': 'text/html'}, CLEARKEY_PAGE)})
         super().setUpClass()
 
     @classmethod
@@ -215,12 +221,17 @@ class DrmTest(TrafficTest):
     def ask_for_drm(self):
         return self.browser.new_tab(f'http://127.0.0.1:{self.site.port}/drm.html')
 
+    def wait_for_certificates(self):
+        """Waits for the certificate components' first check: the component
+        updater is running."""
+        wait_for(lambda: any(CRLSET.encode() in body for body in self.google.posts),
+                 timeout=120, what="the certificate components' check")
+
 
 class DrmOnDemandTest(DrmTest):
 
     def test_widevine_waits_for_a_page(self):
-        wait_for(lambda: any(CRLSET.encode() in body for body in self.google.posts),
-                 timeout=120, what="the certificate components' check")
+        self.wait_for_certificates()
         # Widevine's row used to be checked with them, in the same second.
         time.sleep(10)
         self.assertFalse(self.widevine_checked())
@@ -230,6 +241,35 @@ class DrmOnDemandTest(DrmTest):
         # Google's stand-in has no update: the page learns there's no Widevine.
         self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
                          'NotSupportedError')
+
+
+class DrmOtherKeySystemsTest(DrmTest):
+
+    def test_clear_key_and_media_internals_dont_count(self):
+        self.wait_for_certificates()
+        page = self.browser.new_tab(f'http://127.0.0.1:{self.site.port}/clearkey.html')
+        wait_for(lambda: page.eval('window.drm'), what='the answer')
+        # It lists the key systems, which it asks the CDM registry for.
+        self.browser.new_tab('chrome://media-internals/#cdms')
+        time.sleep(20)
+        self.assertFalse(self.widevine_checked())
+
+
+class DrmOnRequestTest(DrmTest):
+
+    def test_page_offers_widevine(self):
+        self.restart_with({'drm': {'download': 1}})
+        self.wait_for_certificates()
+        page = self.ask_for_drm()
+        button = self.browser.wait_view(
+            'MdTextButton', timeout=30, match=lambda v: v['Text'] == 'Download')
+        # Linux answers at once: no Widevine yet.
+        self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
+                         'NotSupportedError')
+        time.sleep(10)
+        self.assertFalse(self.widevine_checked())
+        self.browser.click_view(button)
+        wait_for(self.widevine_checked, timeout=60, what="Widevine's check after Download")
 
 
 class DrmDownloadTest(DrmTest):
