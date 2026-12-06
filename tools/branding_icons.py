@@ -13,9 +13,10 @@ src/.../win/ has the others as .ico files, which chrome.exe carries
 (docs/app-icon.md), and the dropdown's options show each as an SVG from
 src/.../settings/images/. Run it in a container, then commit the output:
 
-    podman run --rm -v "$PWD:/w:Z" -w /w docker.io/library/debian:stable-slim sh -c \\
+    docker run --rm -v "$PWD:/w" -w /w docker.io/library/debian:stable-slim sh -c \\
         'apt-get update -qq && apt-get install -y -qq --no-install-recommends \\
-         python3 librsvg2-bin fonts-noto-extra >/dev/null && python3 tools/branding_icons.py'
+         python3 librsvg2-bin fonts-noto-extra >/dev/null && HOME=/tmp setpriv \\
+         --reuid=$(stat -c %u .) --regid=$(stat -c %g .) --clear-groups python3 tools/branding_icons.py'
 """
 
 import re

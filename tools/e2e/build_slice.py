@@ -1,14 +1,14 @@
 """The browser test runs' CPUs and memory: those the system gives the build
 containers.
 
-The machine's docker-cpus-by-screen service sets the CPUs of the user
-manager's user.slice, where rootless podman runs tennessine's builds, by
-screen lock state (all but core 0 while locked, die 1 while unlocked), and
-~/.config/systemd/user/user.slice.d gives it the builds' memory budget. A
-process in a scope of TESTS_SLICE, a child of user.slice, gets both, so test
-browsers leave the desktop the same room a build does. The memory budget is
-one for both: a run beside a build shares it, one more reason for a run to
-take the builds lock.
+The machine's docker-cpus-by-screen service sets the CPUs of docker.slice,
+where the builds run, and of the user manager's user.slice by screen lock
+state (all but core 0 while locked, die 1 while unlocked), and
+~/.config/systemd/user/user.slice.d gives user.slice a memory budget the size
+of the builds'. A process in a scope of TESTS_SLICE, a child of user.slice,
+gets both, so test browsers leave the desktop the same room a build does. The
+two budgets together are more than the machine's memory, one more reason for a
+run to take the builds lock.
 """
 import os
 import subprocess
