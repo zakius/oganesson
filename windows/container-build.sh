@@ -110,13 +110,14 @@ update_key() {
 # against the build container's own headers, such as an expat that deprecates
 # what skia calls), and V8's instance types from Torque (its metagen
 # alternative runs libclang in clang-cl mode, which on Linux reads its absolute
-# input path as an option). Written when they change; the build then reruns gn
-# itself.
+# input path as an option), and no CDM host verification (helium-windows turns
+# it on; it needs Widevine's signatures of the binaries, which only Helium's
+# signing makes). Written when they change; the build then reruns gn itself.
 write_windows_args() {
     mkdir -p "$_out_dir"
     { cat "${_main_repo}/flags.gn"; echo; cat "${_root_dir}/flags.windows.gn"
       printf '%s\n' 'target_os="win"' 'use_sysroot=false' 'treat_warnings_as_errors=false' \
-          'v8_use_metagen_instance_types=false' \
+          'v8_use_metagen_instance_types=false' 'enable_cdm_host_verification=false' \
           'is_official_build=true' 'mojom_message_id_salt_path="//chrome/MOJOM_SALT"' \
           'enable_winsparkle=true' "winsparkle_ed_key=\"$(update_key)\""
       pinned_pgo_profile win64
