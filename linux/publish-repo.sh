@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publishes DL's version folders (linux/pack.sh keeps the newest 3) as a signed
-# apt repository (deb/, flat) and dnf repository (rpm/) at https://REPO_DOMAIN.
+# apt repository (deb/, flat and the suite stable) and dnf repository (rpm/) at
+# https://REPO_DOMAIN, with the AppStream catalog that software centers list them from.
 # The server holds only the metadata: its nginx (linux/package/repo-nginx.conf)
 # sends every .deb and .rpm download to the same file in the GitHub release "v"
 # and the folder's name, where release.yml puts it first. So nothing is published
@@ -75,6 +76,8 @@ bash "$root/linux/package/repo-build.sh" "$work"
 next="$work/next"
 gpg --batch --yes -u "$key" --clearsign -o "$next/deb/InRelease" "$next/deb/Release"
 gpg --batch --yes -u "$key" -abs -o "$next/deb/Release.gpg" "$next/deb/Release"
+gpg --batch --yes -u "$key" --clearsign -o "$next/deb/dists/stable/InRelease" "$next/deb/dists/stable/Release"
+gpg --batch --yes -u "$key" -abs -o "$next/deb/dists/stable/Release.gpg" "$next/deb/dists/stable/Release"
 gpg --batch --yes -u "$key" --detach-sign --armor -o "$next/rpm/repodata/repomd.xml.asc" "$next/rpm/repodata/repomd.xml"
 
 # The redirects first, then the metadata all at once, with the old metadata and any
