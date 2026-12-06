@@ -28,6 +28,15 @@ namespace browser_traffic {
 
 namespace {
 
+bool IncognitoWindowOpen() {
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile()->IsOffTheRecord()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
  public:
   explicit DrmRestartInfoBarDelegate(bool incognito) : incognito_(incognito) {}
@@ -56,9 +65,15 @@ class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
   // Restores the session, the asking tab with it, but not Incognito windows:
   // their tabs live only in this run, which a session restore can't reach,
   // and writing them anywhere it could would break what Incognito promises.
-  // The restart closes the windows, so it runs after the infobar removes
-  // itself.
+  // An Incognito window opened since the notice showed gets its warning
+  // first, in a notice that replaces this one. The restart closes the
+  // windows, so it runs after the infobar removes itself.
   bool Accept() override {
+    if (!incognito_ && IncognitoWindowOpen()) {
+      infobar()->owner()->AddInfoBar(CreateConfirmInfoBar(
+          std::make_unique<DrmRestartInfoBarDelegate>(true)));
+      return true;
+    }
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&chrome::AttemptRestart));
     return true;
@@ -86,12 +101,8 @@ void ShowDrmRestartNotice() {
   if (!infobars) {
     return;
   }
-  bool incognito = false;
-  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
-    incognito = incognito || window->GetProfile()->IsOffTheRecord();
-  }
   infobars->AddInfoBar(CreateConfirmInfoBar(
-      std::make_unique<DrmRestartInfoBarDelegate>(incognito)));
+      std::make_unique<DrmRestartInfoBarDelegate>(IncognitoWindowOpen())));
 }
 
 }  // namespace browser_traffic

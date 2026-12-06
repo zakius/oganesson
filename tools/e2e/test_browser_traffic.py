@@ -305,8 +305,36 @@ class DrmDownloadTest(DrmTest):
             self.skipTest("Google's update server is unreachable")
         wait_for(lambda: list((self.browser.profile / 'WidevineCdm').glob('*/manifest.json')),
                  timeout=300, what='Widevine downloaded and installed')
-        button = self.browser.wait_view(
-            'MdTextButton', timeout=30, match=lambda v: v['Text'] == 'Restart')
+        self.browser.wait_view('MdTextButton', timeout=30,
+                               match=lambda v: v['Text'] == 'Restart')
+        # An Incognito window opened since the notice showed: the restart
+        # first warns that it won't come back. The new window goes below the
+        # notice, which a click must reach.
+        before = {t['id'] for t in self.browser.targets()}
+        self.browser.key('ctrl+shift+n')
+        incognito = wait_for(lambda: next((t for t in self.browser.targets()
+                                           if t['type'] == 'page' and t['id'] not in before),
+                                          None), what='the Incognito window')
+        window = self.browser.browser_call('Browser.getWindowForTarget',
+                                           targetId=incognito['id'])['windowId']
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window,
+                                  bounds={'windowState': 'normal'})
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window,
+                                  bounds={'left': 0, 'top': 600, 'width': 1300, 'height': 300})
+        wait_for(lambda: self.browser.browser_call('Browser.getWindowBounds', windowId=window)
+                 ['bounds']['top'] == 600, what='the Incognito window moved')
+
+        def restart_buttons():
+            return [v for v in self.browser.views('MdTextButton', Text='Restart') if v.visible]
+
+        def warned():
+            return (len(restart_buttons()) == 1
+                    and any('Incognito windows close' in v.props.get('Text', '')
+                            for v in self.browser.views('Label') if v.visible))
+
+        self.browser.click_view(restart_buttons()[0])
+        button = self.browser.wait_settled(lambda: warned() and restart_buttons()[0],
+                                           timeout=30, what="the notice's Incognito warning")
         self.browser.click_view(button)
         self.browser.follow_relaunch()
         page = self.browser.page('/drm.html', timeout=60)
