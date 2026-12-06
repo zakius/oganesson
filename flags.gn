@@ -1,6 +1,4 @@
 # Our GN arguments for every platform, after Helium's and the platform's.
-# Telomere reporting sends to Google's Chrome Enterprise servers.
-enterprise_telomere_reporting=false
 # Chromium 155 can't turn off Compose, supervised users, Lens or Enterprise client certificates:
 # other targets depend on them unconditionally, or assert them.
 
