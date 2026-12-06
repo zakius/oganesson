@@ -95,8 +95,7 @@ def sparse_clone(url, ref, dest, files, local=None):
     git('-C', str(dest), 'checkout', '--quiet', 'FETCH_HEAD')
 
 
-UPSTREAM = (oganesson.TREE / 'patches', oganesson.HELIUM_LINUX / 'patches',
-            oganesson.HELIUM_WINDOWS / 'patches')
+UPSTREAM = (oganesson.TREE / 'patches', oganesson.HELIUM_WINDOWS / 'patches')
 
 
 def apply_series(src, fuzz=0, bases=BASES, upstream_fuzz=None):
@@ -241,14 +240,17 @@ def main():
                         '-c', str(cache), *extra, '--components', 'ublock_origin', 'onboarding'],
                        check=True)
     # Our new files, which the patches then hook in. Preparation copies them over the tree, so a
-    # file upstream added at the same path would be replaced without a word.
+    # file upstream added at the same path would be replaced without a word; one Helium has in
+    # its chromium/ folder stops Helium's copy of its own files.
     ours = oganesson.new_files()
     shadowed = subprocess.run(['git', '-C', str(src), 'ls-tree', '-r', '--name-only', 'HEAD', '--',
                                *ours], capture_output=True, text=True, check=True).stdout.split()
+    shadowed += [name for name in ours if (tree_dir / 'chromium' / name).is_file()]
     if shadowed:
-        sys.exit('new files that Chromium now has too; rename ours:\n  '
+        sys.exit('new files that Chromium or Helium now has too; rename ours:\n  '
                  + '\n  '.join(ours[name] for name in shadowed))
     oganesson.copy_new_files(src)
+    oganesson.copy_helium_files(src)
     windows = work / 'src-windows'
     shutil.rmtree(windows, ignore_errors=True)
     shutil.copytree(src, windows, symlinks=True)

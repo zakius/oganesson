@@ -83,11 +83,11 @@ Git for Windows includes `openssl` and `sha256sum`. Without them, `certutil -has
 
 | Path | What |
 |---|---|
-| `helium/` | Submodule at the Helium commit that helium-linux builds on. Its patch series applies as it is, minus `patches/helium-drops.txt`. Never edited: what I don't want from Helium is dropped there or turned off by my patches ([decisions](docs/helium-patch-decisions.md)). |
-| `linux/` | The Linux build (`container-build.sh`), packaging and publishing, and the `helium-linux` submodule with its platform patches. |
-| `windows/` | The Windows build, cross-compiled on Linux: its container, toolchain, Sync library and packaging, and the `helium-windows` submodule with its platform patches ([docs/windows.md](docs/windows.md)). |
+| `helium/` | Submodule at the Helium commit that helium-linux builds on. Its patch series, with the platforms' patches, applies as it is, minus `patches/helium-drops.txt`, after its own files (`chromium/`) are copied in. Never edited: what I don't want from Helium is dropped there or turned off by my patches ([decisions](docs/helium-patch-decisions.md)). |
+| `linux/` | The Linux build (`container-build.sh`), packaging and publishing, and the `helium-linux` submodule with its build scripts and packaging files. |
+| `windows/` | The Windows build, cross-compiled on Linux: its container, toolchain, Sync library and packaging, and the `helium-windows` submodule with its WinSparkle patches ([docs/windows.md](docs/windows.md)). |
 | `dubna/` | Submodule: [dubna](https://github.com/zakius/dubna), the code, patches and translations shared with tennessine. |
-| `patches/` | My patches (`series`), applied after Helium's and helium-linux's. Also `helium-drops.txt`, and `helium-utils.patch` with my fixes to Helium's build tools. |
+| `patches/` | My patches (`series`), applied after Helium's. Also `helium-drops.txt`, and `helium-utils.patch` with my fixes to Helium's build tools. |
 | `late/` | Patches applied after the platform's: branding for every platform. Each platform's own renames of what its Helium repo sets are in `linux/late/` and `windows/late/`. |
 | `src/` | My new files, copied over the Chromium tree after `dubna/src/`. |
 | `resources/` | My branding, laid over Helium's resources. |

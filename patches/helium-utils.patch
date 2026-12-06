@@ -201,26 +201,6 @@
  
  
  def get_parser():
---- a/utils/patches.py
-+++ b/utils/patches.py
-@@ -183,12 +183,17 @@
-             known_paths.update(generate_patches_from_series(destination))
-         else:
-             raise FileExistsError(f'destination already exists: {destination}')
-+    sources = []
-     for source_dir in source_iter:
-         patch_paths = tuple(generate_patches_from_series(source_dir))
-         patch_intersection = known_paths.intersection(patch_paths)
-         if patch_intersection:
-             raise FileExistsError(f'Patches from {source_dir} have conflicting paths '
-                                   f'with other sources: {patch_intersection}')
-+        known_paths.update(patch_paths)
-+        sources.append((source_dir, patch_paths))
-+    # Copies only once no source conflicts, so a failed merge overwrites nothing.
-+    for source_dir, patch_paths in sources:
-         series.extend(patch_paths)
-         _copy_files(patch_paths, source_dir, destination)
-     if prepend and (destination / 'series').exists():
 --- a/utils/tests/test_domain_substitution.py
 +++ b/utils/tests/test_domain_substitution.py
 @@ -97,3 +97,21 @@
@@ -316,28 +296,3 @@
 +def test_xtb_unchanged_without_mapped_ids():
 +    xtb = '<translationbundle><translation id="1">이 확장 프로그램</translation></translationbundle>'
 +    assert util.replace_xtb_tree(xtb, {'2': '20'}) is None
---- a/utils/tests/test_patches.py
-+++ b/utils/tests/test_patches.py
-@@ -38,3 +38,22 @@
- 
-     del os.environ['PATCH_BIN']
-     assert patches._find_patch_from_env() is None
-+
-+
-+def test_merge_patches(tmp_path):
-+    for name in ('first', 'second', 'other'):
-+        (tmp_path / name).mkdir()
-+        patch = 'other.patch' if name == 'other' else 'same.patch'
-+        (tmp_path / name / 'series').write_text(f'{patch}\n')
-+        (tmp_path / name / patch).write_text(name)
-+
-+    with pytest.raises(FileExistsError):
-+        patches.merge_patches([tmp_path / 'first', tmp_path / 'second'], tmp_path / 'merged')
-+    assert not (tmp_path / 'merged').exists()
-+
-+    patches.merge_patches([tmp_path / 'first', tmp_path / 'other'], tmp_path / 'merged')
-+    assert (tmp_path / 'merged/series').read_text() == 'same.patch\nother.patch'
-+
-+    with pytest.raises(FileExistsError):
-+        patches.merge_patches([tmp_path / 'second'], tmp_path / 'merged', prepend=True)
-+    assert (tmp_path / 'merged/same.patch').read_text() == 'first'

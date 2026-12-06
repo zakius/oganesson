@@ -2,12 +2,14 @@
 # scripts/shared.sh (its platform-neutral steps) and after the script sets
 # _main_repo (work/helium-tree), _root_dir (the platform's Helium repo:
 # helium-linux or helium-windows), _build_dir, _src_dir, _dl_cache, _out_dir,
-# _namesubs_cache, _mtimes and stamp; _platform_patches, when set, replaces
-# the platform's patches folder; _platform_late, when set, is the platform's
-# late series (linux/late).
+# _namesubs_cache, _mtimes and stamp; _platform_patches, when set, is the
+# platform's own patches folder (helium-windows'; helium-linux has none);
+# _platform_late, when set, is the platform's late series (linux/late).
 
-# helium-linux's step: Helium's series, then the platform's and ours. Pruning
-# keeps the build's tools that gclient fetched, and runs once per tree.
+# helium-linux's step: Helium's series, then the platform's and ours. Helium's
+# utils/patches.py first copies Helium's own files (its chromium/ folder) into
+# the tree. Pruning keeps the build's tools that gclient fetched, and runs once
+# per tree.
 apply_patches() {
     if [ ! -f "${_src_dir}/.patched.stamp" ]; then
         if [ ! -f "${_src_dir}/.pruned.stamp" ]; then
@@ -24,7 +26,7 @@ apply_patches() {
         # Zero fuzz, as check-patches applies them: a hunk whose context
         # drifted fails here instead of landing somewhere else.
         "${_main_repo}/utils/patches.py" apply --no-fuzz "${_src_dir}" "${_main_repo}/patches" \
-            "${_platform_patches:-${_root_dir}/patches}" /oganesson/patches
+            ${_platform_patches:+"$_platform_patches"} /oganesson/patches
         touch "${_src_dir}/.patched.stamp"
     fi
 }
@@ -41,6 +43,12 @@ reset_tree() {
     # A manifest left by a prepare that failed is from the last tree that built.
     [ -f "$_mtimes" ] || python3 /oganesson/tools/keep_mtimes.py save "$_src_dir" "$_mtimes"
     cd "$_src_dir"
+    # Helium's own files, which utils/patches.py copied in and lists in .helium_mount: git clean
+    # leaves those in folders git ignores, and a changed one would then stop the next copy.
+    if [ -f .helium_mount ]; then
+        grep -v '^\[' .helium_mount | cut -f1 | sed '/^$/d' | xargs -r -d '\n' rm -f
+        rm -f .helium_mount
+    fi
     local repo
     while read -r repo; do
         repo="${repo%/.git}"
@@ -49,7 +57,7 @@ reset_tree() {
         git -C "$repo" clean -fdq -e /.downloaded.stamp -e /cipd/
     done < <(find . -path ./out -prune -o -name .git -print)
     cd "$_src_dir"
-    rm -f .patched.stamp .domsub.stamp "$stamp" "$_namesubs_cache"
+    rm -f .patched.stamp .domsub.stamp .namesub.stamp .version.stamp "$stamp" "$_namesubs_cache"
     # Pruned files stay pruned: the reset doesn't bring back deleted files.
     touch .pruned.stamp
     rm -rf third_party/ublock components/helium_onboarding \

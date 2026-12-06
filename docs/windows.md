@@ -18,7 +18,7 @@ None has an Authenticode signature, so SmartScreen warns about the installer and
 
 Per-user installs update themselves with helium-windows' WinSparkle updater, without prompts. Every hour the browser reads https://dubna.zakius.xyz/windows/appcast.xml. When the feed has a newer version, the browser downloads the update from the build's GitHub release, as the installer and zip links on the site redirect there too (`windows/publish.sh`; dubna's `site/server/nginx.conf`). It runs the update only if the update's ed25519 signature matches the key built in from `windows/update-key.pem`. The update runs as `mini_installer --do-not-launch-chrome`, and the new version starts at the next relaunch. As soon as the update is in place, the app menu button shows "Update", and "Relaunch to update" restarts the browser with its windows and tabs (`patches/oganesson/core/update-prompt.patch`; Chromium waits two days). Settings > Privacy and security > Browser traffic sets whether the browser checks by itself: with Browser updates set to On request, only About's Check for updates checks (`windows/late/updater.patch`).
 
-All-users installs update by hand. Their update would need helium-windows' elevated helper, which requires an Authenticode signature, so that helper is left out (`windows/helium-windows-drops.txt`).
+All-users installs update by hand. Their update would need helium-windows' elevated helper, which requires an Authenticode signature, so that helper is left out (`patches/helium-drops.txt`).
 
 `windows/publish.sh` signs the update with the private key (`WINDOWS_UPDATE_KEY` in `.env`), which stays on the maintainer's machine. It writes the feed after the update is uploaded. It also signs `SHA256SUMS`, so a first download can be checked by hand against the published `update-key.pem`:
 
@@ -37,7 +37,7 @@ The version the feed offers is Chromium's (`patches/helium-utils.patch`). A rebu
 | Step | What |
 |---|---|
 | Tree | `work/helium-windows/build/src`, from helium's `clone.py -p win64`, as `build.py --clone`: gclient with Windows' dependencies and the hooks that fetch the build's tools, Linux-hosted here, and Windows' PGO profile. Then Helium's `deps.ini`, and the pruning. |
-| Patches | Helium's series, helium-windows' (minus `windows/helium-windows-drops.txt`), mine, `late/`, then `windows/late/`. Then domain and name substitution, translations, the version, helium-windows' resources and Helium's. |
+| Patches | Helium's own files (`chromium/`), Helium's series, which has the Windows patches, helium-windows' WinSparkle patches (minus `windows/helium-windows-drops.txt`), mine, `late/`, then `windows/late/`. Then domain and name substitution, translations, the version, helium-windows' resources and Helium's. |
 | Toolchain | Chromium's Linux clang, lld and Rust. MSVC's headers and libraries and the Windows SDK come from Microsoft through [msvc-wine](https://github.com/mstorsjo/msvc-wine), whose use accepts Microsoft's license terms. `windows/make_toolchain.py` packs them the way Chromium's build expects, once per toolchain pin. |
 | Arguments | Helium's `flags.gn`, helium-windows' `flags.windows.gn` and `is_official_build=true`, as `build.py` writes them, the updater's (`enable_winsparkle` and the key from `windows/update-key.pem`), and the two below. |
 | Build | Mine first (`dubna/tools/ours.py`), then `build.py`'s targets: `chrome chromedriver setup mini_installer`. |

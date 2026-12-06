@@ -245,6 +245,7 @@ else:
         subprocess.run([str(oganesson.helium_tree() / 'utils/downloads.py'), 'unpack', '-i',
                         str(oganesson.HELIUM_WINDOWS / 'downloads.ini'), '-c', str(work / 'cache'),
                         str(src), '--components', 'winsparkle'], check=True, capture_output=True)
+    oganesson.copy_helium_files(src)
     oganesson.copy_new_files(src)
     commit('base')
 

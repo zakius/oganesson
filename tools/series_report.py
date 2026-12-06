@@ -30,5 +30,6 @@ for action, extra in (('unpack', [str(src)]),):
     subprocess.run([str(oganesson.helium_tree() / 'utils/downloads.py'), action, '-i', str(oganesson.TREE / 'deps.ini'),
                     '-c', str(work / 'cache'), *extra, '--components', 'ublock_origin', 'onboarding'],
                    check=True, capture_output=True)
+oganesson.copy_helium_files(src)
 oganesson.copy_new_files(src)
 report(apply_series(src, int(os.environ.get('FUZZ', '0')), bases), bases)

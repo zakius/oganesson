@@ -44,13 +44,16 @@ TREE = WORK / 'helium-tree'
 DROPS = ROOT / 'patches/helium-drops.txt'
 WINDOWS_DROPS = ROOT / 'windows/helium-windows-drops.txt'
 UTILS_PATCH = ROOT / 'patches/helium-utils.patch'
-# Applied in this order: Helium's, helium-linux's, ours (with dubna's), and the
-# late ones: late/ for every platform, then linux/late, which renames what
-# helium-linux's patches set.
-SERIES = (TREE / 'patches', HELIUM_LINUX / 'patches', ROOT / 'patches', ROOT / 'late',
-          ROOT / 'linux/late')
-# The Windows build's (windows/container-build.sh): helium-windows' patches,
-# without WINDOWS_DROPS, for helium-linux's, and windows/late for linux/late.
+# Applied in this order: Helium's, which holds the Linux, Windows and macOS
+# patches too, gated by platform in the code (helium-linux has no patches of its
+# own since 0.22.7.1), ours (with dubna's), and the late ones: late/ for every
+# platform, then linux/late, which renames what Helium's Linux patches set.
+# Helium's utils/patches.py copies Helium's own files, TREE / 'chromium', into
+# the tree before Helium's series.
+SERIES = (TREE / 'patches', ROOT / 'patches', ROOT / 'late', ROOT / 'linux/late')
+# The Windows build's (windows/container-build.sh): helium-windows' few patches,
+# for the sources only Windows downloads (WinSparkle), without WINDOWS_DROPS,
+# and windows/late for linux/late.
 WINDOWS_SERIES = (TREE / 'patches', HELIUM_WINDOWS / 'patches', ROOT / 'patches', ROOT / 'late',
                   ROOT / 'windows/late')
 # Our new files, copied over the tree before the patches: dubna's, which
@@ -58,8 +61,9 @@ WINDOWS_SERIES = (TREE / 'patches', HELIUM_WINDOWS / 'patches', ROOT / 'patches'
 SOURCES = ('dubna/src', 'src')
 # What preparation reads besides the series and SOURCES: Helium's assembled tree
 # (the Chromium pin, whose change also refetches the sources, see
-# linux/container-build.sh; version files, lists, translations, resources and the
-# scripts that apply them), helium-linux's, our translations and our scripts.
+# linux/container-build.sh; its own files in chromium/, version files, lists,
+# translations, resources and the scripts that apply them), helium-linux's, our
+# translations and our scripts.
 PREP_INPUTS = ('work/helium-tree', 'linux/helium-linux', 'l10n', 'dubna/l10n',
                'tools/branding.py', 'tools/grit_fixups.py', 'dubna/tools/translate.py',
                'linux/container-build.sh', 'tools/prepare.sh')
@@ -141,6 +145,12 @@ def copy_new_files(tree):
     for name, path in new_files().items():
         (Path(tree) / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, Path(tree) / name)
+
+
+def copy_helium_files(tree):
+    """Copies Helium's own files (its chromium/ folder) into tree, as Helium's
+    utils/patches.py does before Helium's series; some of our patches change them."""
+    shutil.copytree(helium_tree() / 'chromium', tree, dirs_exist_ok=True)
 
 
 def series_entries(text):

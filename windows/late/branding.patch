@@ -143,11 +143,11 @@
    'chrome_os': ['chrome_os'],
 --- a/components/policy/tools/template_writers/writer_configuration.py
 +++ b/components/policy/tools/template_writers/writer_configuration.py
-@@ -27,20 +27,20 @@ def GetConfigurationForBuild(defines):
+@@ -29,20 +29,20 @@ def GetConfigurationForBuild(defines):
    if '_chromium' in defines:
      config = {
        'build': 'chromium',
--      'app_name': 'Helium',
+-      'app_name': 'Helium' if sys.platform == 'win32' else 'Chromium',
 +      'app_name': 'oganesson',
        'doc_url': 'https://chromeenterprise.google/policies/',
        'frame_name': 'Chromium Frame',
