@@ -1,8 +1,7 @@
 """Opt-in page translation (oganesson/core/translation.patch,
 docs/translation.md).
 
-Off by default: a German page has no "Translate to English" item, pages can't
-use the Translator API, and the browser contacts no translate host and doesn't
+Off by default: a German page has no "Translate to English" item, and the browser contacts no translate host and doesn't
 check TranslateKit's components for updates. Settings > Languages >
 Translation turns it on and picks the engine. With Google Translate, the page
 text goes to Google's keyless endpoint and comes back translated. On this
@@ -40,8 +39,8 @@ PAGE = ('<!doctype html><html lang="de"><meta charset="utf-8"><title>Seite</titl
         f'<p id="text">{GERMAN}</p>').encode()
 # The menu's title, with its accelerator.
 ITEM = '&Translate to English'
-AVAILABILITY = ("Translator.availability({sourceLanguage: 'de', targetLanguage: 'en'})"
-                ".catch(e => e.name)")
+# Pages never get the Translator API: Helium's remove-dead-web-apis takes it out.
+TRANSLATOR = 'typeof Translator'
 
 
 def translate_reply(server):
@@ -128,7 +127,7 @@ class OffTest(TranslationTest):
         try:
             time.sleep(3)  # language detection, after the load
             self.assertNotIn(ITEM, self.page_menu(page))
-            self.assertEqual(page.eval(AVAILABILITY), 'unavailable')
+            self.assertEqual(page.eval(TRANSLATOR), 'undefined')
         finally:
             self.browser.close_target(page)
 
@@ -175,8 +174,7 @@ class GoogleTest(TranslationTest):
     def test_translates_through_google(self):
         page = self.open_page()
         try:
-            # Only on-device translation lets pages use the Translator API.
-            self.assertEqual(page.eval(AVAILABILITY), 'unavailable')
+            self.assertEqual(page.eval(TRANSLATOR), 'undefined')
             self.translate(page)
             wait_for(lambda: self.text(page) == f'[google] {GERMAN}', what='the translation')
             headers = self.google.headers[TRANSLATE_PATH]
@@ -233,7 +231,7 @@ class OnDeviceTest(TranslationTest):
     def test_translates_on_device(self):
         page = self.open_page()
         try:
-            self.assertNotEqual(page.eval(AVAILABILITY), 'unavailable')
+            self.assertEqual(page.eval(TRANSLATOR), 'undefined')
             self.translate(page)
             wait_for(lambda: self.text(page) == f'[device] {GERMAN}', what='the translation')
             self.assertEqual(self.google.requests, [])

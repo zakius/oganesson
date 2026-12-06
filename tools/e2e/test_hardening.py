@@ -45,7 +45,9 @@ HOSTS = '--host-resolver-rules=MAP *.hardening-test.com 127.0.0.1, MAP hsts.app 
 # plain server may never answer that handshake.
 NO_UPGRADES = '--disable-features=HttpsUpgrades'
 
-OFF = {'origin isolated': False, 'fetched per credentials': 1, 'payments': True,
+# PaymentRequest is gone without hardening too: Helium's disable-payment-apis turns web payments
+# off by default.
+OFF = {'origin isolated': False, 'fetched per credentials': 1, 'payments': False,
        'sensors': 'NotReadableError', 'hsts subresource': 0, 'wasm': True, 'pdf pages': 1}
 ON = {'origin isolated': True, 'fetched per credentials': 2, 'payments': False,
       'sensors': 'NotAllowedError', 'hsts subresource': 1, 'wasm': False, 'pdf pages': 1}
