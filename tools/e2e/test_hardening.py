@@ -10,7 +10,8 @@ the browser maps to it:
   again by one without (Chrome already splits the cache and connections by
   top-level site; this adds the split by credentials, the code cache's and
   HTTP sign-ins');
-- attack surface: no PaymentRequest and motion sensors refused (without the
+- attack surface: no PaymentRequest (Helium already turns web payments off
+  without the item) and motion sensors refused (without the
   item, Linux has none to read), secure-context APIs, so asked from a
   *.localhost page. Linux has no WebGPU adapter with or without the item, and
   the battery reads full and charging with or without it: Helium's Inox patch

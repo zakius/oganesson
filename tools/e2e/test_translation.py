@@ -1,8 +1,9 @@
 """Opt-in page translation (oganesson/core/translation.patch,
 docs/translation.md).
 
-Off by default: a German page has no "Translate to English" item, and the browser contacts no translate host and doesn't
-check TranslateKit's components for updates. Settings > Languages >
+Off by default: a German page has no "Translate to English" item, and the
+browser contacts no translate host and doesn't check TranslateKit's
+components for updates. Pages never get the Translator API. Settings > Languages >
 Translation turns it on and picks the engine. With Google Translate, the page
 text goes to Google's keyless endpoint and comes back translated. On this
 device, TranslateKit translates it: Chromium's stand-in library, built with
