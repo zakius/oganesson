@@ -13,6 +13,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/infobars/confirm_infobar_creator.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/grit/oganesson_strings.h"
@@ -29,6 +30,8 @@ namespace {
 
 class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
  public:
+  explicit DrmRestartInfoBarDelegate(bool incognito) : incognito_(incognito) {}
+
   InfoBarIdentifier GetIdentifier() const override {
     return OGANESSON_DRM_RESTART_INFOBAR_DELEGATE;
   }
@@ -38,7 +41,9 @@ class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
   }
 
   std::u16string GetMessageText() const override {
-    return l10n_util::GetStringUTF16(IDS_BROWSER_TRAFFIC_DRM_RESTART);
+    return l10n_util::GetStringUTF16(incognito_
+                                         ? IDS_BROWSER_TRAFFIC_DRM_RESTART_INCOGNITO
+                                         : IDS_BROWSER_TRAFFIC_DRM_RESTART);
   }
 
   int GetButtons() const override { return BUTTON_OK; }
@@ -48,8 +53,11 @@ class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
     return l10n_util::GetStringUTF16(IDS_BROWSER_TRAFFIC_DRM_RESTART_BUTTON);
   }
 
-  // Restores the session, the asking tab with it (not private windows). The
-  // restart closes the windows, so it runs after the infobar removes itself.
+  // Restores the session, the asking tab with it, but not Incognito windows:
+  // their tabs live only in this run, which a session restore can't reach,
+  // and writing them anywhere it could would break what Incognito promises.
+  // The restart closes the windows, so it runs after the infobar removes
+  // itself.
   bool Accept() override {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&chrome::AttemptRestart));
@@ -60,6 +68,10 @@ class DrmRestartInfoBarDelegate : public ConfirmInfoBarDelegate {
   bool ShouldExpire(const NavigationDetails& details) const override {
     return false;
   }
+
+ private:
+  // Whether an Incognito window is open, which the restart won't restore.
+  const bool incognito_;
 };
 
 }  // namespace
@@ -71,10 +83,15 @@ void ShowDrmRestartNotice() {
   infobars::ContentInfoBarManager* infobars =
       tab ? infobars::ContentInfoBarManager::FromWebContents(tab->GetContents())
           : nullptr;
-  if (infobars) {
-    infobars->AddInfoBar(
-        CreateConfirmInfoBar(std::make_unique<DrmRestartInfoBarDelegate>()));
+  if (!infobars) {
+    return;
   }
+  bool incognito = false;
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    incognito = incognito || window->GetProfile()->IsOffTheRecord();
+  }
+  infobars->AddInfoBar(CreateConfirmInfoBar(
+      std::make_unique<DrmRestartInfoBarDelegate>(incognito)));
 }
 
 }  // namespace browser_traffic

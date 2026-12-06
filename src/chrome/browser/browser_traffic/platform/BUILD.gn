@@ -18,6 +18,7 @@ source_set("platform") {
     "//chrome/app:oganesson_strings",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
     "//components/infobars/content",
     "//components/infobars/core",
