@@ -143,7 +143,10 @@ export class SettingsContainersPageElement extends
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        .rule cr-toggle {
+        /* The gap settings-toggle-button keeps before its control. */
+        .rule cr-toggle,
+        #addContainer,
+        #addRule {
           margin-inline-start: 20px;
         }
         cr-textarea {

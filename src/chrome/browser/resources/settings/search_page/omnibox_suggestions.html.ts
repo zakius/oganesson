@@ -17,11 +17,15 @@ export function getHtml(this: SettingsOmniboxSuggestionsElement) {
   </div>
 </div>
 ${this.historyNotSaved_ ? html`
-<settings-toggle-button id="history" class="hr" disabled
-    .pref="${this.offPref_}"
-    label="${this.i18n('omniboxSuggestHistory')}"
-    sub-label="${this.i18n('omniboxHistoryNotSaved')}">
-</settings-toggle-button>` : html`
+<div id="history" class="cr-row">
+  <div class="flex cr-padded-text" aria-hidden="true">
+    <div>${this.i18n('omniboxSuggestHistory')}</div>
+    <div class="secondary">${this.i18n('omniboxHistoryNotSaved')}</div>
+  </div>
+  <cr-toggle disabled aria-label="${this.i18n('omniboxSuggestHistory')}"
+      aria-description="${this.i18n('omniboxHistoryNotSaved')}">
+  </cr-toggle>
+</div>` : html`
 <settings-toggle-button id="history" class="hr"
     pref-key="oganesson.omnibox.suggest_history"
     label="${this.i18n('omniboxSuggestHistory')}">
@@ -36,11 +40,15 @@ ${this.historyNotSaved_ ? html`
     sub-label="${this.i18n('omniboxSuggestOpenTabsDescription')}">
 </settings-toggle-button>
 ${this.historyNotSaved_ ? html`
-<settings-toggle-button id="pastSearches" class="hr" disabled
-    .pref="${this.offPref_}"
-    label="${this.i18n('omniboxSuggestPastSearches')}"
-    sub-label="${this.i18n('omniboxHistoryNotSaved')}">
-</settings-toggle-button>` : html`
+<div id="pastSearches" class="cr-row">
+  <div class="flex cr-padded-text" aria-hidden="true">
+    <div>${this.i18n('omniboxSuggestPastSearches')}</div>
+    <div class="secondary">${this.i18n('omniboxHistoryNotSaved')}</div>
+  </div>
+  <cr-toggle disabled aria-label="${this.i18n('omniboxSuggestPastSearches')}"
+      aria-description="${this.i18n('omniboxHistoryNotSaved')}">
+  </cr-toggle>
+</div>` : html`
 <settings-toggle-button id="pastSearches" class="hr"
     pref-key="oganesson.omnibox.suggest_past_searches"
     label="${this.i18n('omniboxSuggestPastSearches')}"

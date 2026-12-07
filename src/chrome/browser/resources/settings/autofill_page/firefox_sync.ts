@@ -407,11 +407,18 @@ export class SettingsFirefoxSyncServersElement extends
         :host {
           display: block;
         }
-        /* The section indents it in a list-frame. */
+        /* The section indents it in a list-frame. The fields have no room
+           below for an error they can't have, so the button lines up with
+           the field below the label, and the rows pad top and bottom alike. */
         .cr-row {
+          padding-block: 12px;
           padding-inline-start: 0;
         }
+        cr-input {
+          --cr-input-error-display: none;
+        }
         #firefoxSyncServerRow cr-button {
+          align-self: flex-end;
           margin-inline-start: 8px;
         }
       </style>

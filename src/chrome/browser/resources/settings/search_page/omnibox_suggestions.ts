@@ -8,9 +8,11 @@
 // whose switch is off keeps its place in the order, greyed out.
 // While browsing history isn't saved (history.saving_disabled), the two
 // switches whose suggestions come from history show off and greyed out; their
-// prefs keep the user's choice for when it is saved again.
+// prefs keep the user's choice for when it is saved again. Those two are plain
+// rows with a cr-toggle: settings-toggle-button shows only its pref-key's pref.
 
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import '../controls/settings_toggle_button.js';
 
 import {PrefService} from '/shared/settings/prefs2/pref_service.js';
@@ -53,6 +55,10 @@ export class SettingsOmniboxSuggestionsElement extends
         .list-item.off .label {
           color: var(--cr-secondary-text-color);
         }
+        /* As settings-toggle-button's label and switch. */
+        .cr-row > cr-toggle {
+          margin-inline-start: 20px;
+        }
       `,
     ];
   }
@@ -64,20 +70,12 @@ export class SettingsOmniboxSuggestionsElement extends
   static override get properties() {
     return {
       historyNotSaved_: {type: Boolean},
-      offPref_: {type: Object},
       order_: {type: Array},
       off_: {type: Object},
     };
   }
 
   protected accessor historyNotSaved_: boolean = false;
-
-  // The pref a switch shows while history isn't saved: off, and never set.
-  protected accessor offPref_: chrome.settingsPrivate.PrefObject<boolean> = {
-    key: '',
-    type: chrome.settingsPrivate.PrefType.BOOLEAN,
-    value: false,
-  };
 
   // The group names in the order the pref has, as the browser reads it:
   // names it doesn't know dropped, missing groups after the others.

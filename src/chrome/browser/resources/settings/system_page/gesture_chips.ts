@@ -4,6 +4,7 @@
 
 import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import 'chrome://resources/cr_elements/icons.html.js';
 import '../icons.html.js';
 import '/shared/settings/md_select.css.js';
 import '../settings_shared.css.js';
@@ -23,7 +24,9 @@ const GestureChipsElementBase = I18nMixin(PrefServiceObserverMixin(PolymerElemen
 const ARROWS: Record<string, string> = {L: '←', R: '→', U: '↑', D: '↓'};
 
 // The gesture chips of one command, each with a remove button. A mouse icon
-// and strokes drawn as arrows tell them from the key chips beside them.
+// and strokes drawn as arrows tell them from the key chips beside them. The
+// arrows are one icon turned, as heavy as the key chips' letters; screen
+// readers read them as the arrow characters.
 export class SettingsGestureChipsElement extends GestureChipsElementBase {
   static get is() {
     return 'settings-gesture-chips';
@@ -32,16 +35,42 @@ export class SettingsGestureChipsElement extends GestureChipsElementBase {
   static get template() {
     return html`${CHIP_STYLE}
       <style>
-        .stroke {
-          font-size: 16px;
+        /* In the label's colour, and at 18px its line is about as thick as
+           the label's letters. */
+        .shortcut-chip cr-icon.arrow {
+          --iron-icon-fill-color: currentColor;
+          --iron-icon-height: 18px;
+          --iron-icon-width: 18px;
+          margin: 0 -1px;
+        }
+
+        .arrow.L {
+          transform: rotate(180deg);
+        }
+
+        .arrow.U {
+          transform: rotate(-90deg);
+        }
+
+        .arrow.D {
+          transform: rotate(90deg);
         }
       </style>
       <template is="dom-repeat" items="[[getChains_(value, gestures_)]]"
           as="chain">
         <span class="shortcut-chip" title$="[[i18n('shortcutsGestureLabel')]]">
           <cr-icon icon="settings:touchpad-mouse"></cr-icon>
-          <span class$="shortcut-label [[strokeClass_(chain)]]"
+          <span class="shortcut-label" hidden$="[[isStroke_(chain)]]"
               >[[getLabel_(chain)]]</span>
+          <span class="shortcut-label" role="img"
+              aria-label$="[[getLabel_(chain)]]"
+              hidden$="[[!isStroke_(chain)]]">
+            <template is="dom-repeat" items="[[getDirections_(chain)]]"
+                as="direction">
+              <cr-icon icon="cr:arrow-forward" class$="arrow [[direction]]">
+              </cr-icon>
+            </template>
+          </span>
           <cr-icon-button class="icon-clear" title$="[[i18n('remove')]]"
               data-chain$="[[chain]]"
               aria-label$="[[getRemoveLabel_(name, chain)]]"
@@ -82,9 +111,8 @@ export class SettingsGestureChipsElement extends GestureChipsElementBase {
     return /^[LRUD]+$/.test(chain);
   }
 
-  // Arrows at the size of the key chips' letters.
-  private strokeClass_(chain: string): string {
-    return this.isStroke_(chain) ? 'stroke' : '';
+  private getDirections_(chain: string): string[] {
+    return this.isStroke_(chain) ? [...chain] : [];
   }
 
   private getLabel_(chain: string): string {
