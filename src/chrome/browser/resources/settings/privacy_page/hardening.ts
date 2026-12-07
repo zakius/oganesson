@@ -3,10 +3,11 @@
 // the terms of the GPL-3.0 license that can be found in the LICENSE file.
 
 // dubna's hardening opt-ins (chrome/browser/hardening), all off by default:
-// on the Privacy page (hardening-settings.patch), and as setup's hardening
-// step, where Paranoid mode turns them all on and Use defaults off
-// (SetupHandler). HardeningHandler gives their titles and descriptions. Most
-// apply after a relaunch, which a button offers while one waits.
+// on the Privacy page in a card of their own (hardening-settings.patch), and
+// as setup's hardening step, where Paranoid mode turns them all on and Use
+// defaults off (SetupHandler). HardeningHandler gives their titles and
+// descriptions. Most apply after a relaunch, which a button offers while one
+// waits.
 
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
@@ -38,15 +39,17 @@ export class SettingsHardeningElement extends SettingsHardeningElementBase {
 
   static get template() {
     return html`
-      <style include="settings-shared"></style>
-      <div class="cr-row hr" hidden="[[setup]]">
-        <h2 class="flex">[[i18n('hardeningTitle')]]</h2>
-      </div>
-      <div class$="[[introClass_(setup)]]">
+      <style include="settings-shared">
+        /* As settings-toggle-button's label and switch. */
+        cr-toggle {
+          margin-inline-start: 20px;
+        }
+      </style>
+      <div class="cr-row first">
         <div class="cr-padded-text secondary">[[i18n('hardeningIntro')]]</div>
       </div>
       <template is="dom-repeat" items="[[items_]]">
-        <div class="cr-row hr">
+        <div class="cr-row">
           <div class="flex cr-padded-text" aria-hidden="true">
             <div>[[item.title]]</div>
             <div class="secondary">[[item.description]]</div>
@@ -65,22 +68,15 @@ export class SettingsHardeningElement extends SettingsHardeningElementBase {
 
   static get properties() {
     return {
-      // In setup, whose step has its own title.
-      setup: {type: Boolean, value: false},
       items_: {type: Array, value: () => []},
     };
   }
 
-  declare setup: boolean;
   declare private items_: HardeningItem[];
 
   override connectedCallback() {
     super.connectedCallback();
     getHardening().then(items => this.items_ = items);
-  }
-
-  private introClass_(setup: boolean): string {
-    return setup ? 'cr-row first' : 'cr-row continuation';
   }
 
   private restart_(items: HardeningItem[]): boolean {

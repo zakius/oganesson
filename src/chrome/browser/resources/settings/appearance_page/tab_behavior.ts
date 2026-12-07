@@ -54,6 +54,14 @@ export class SettingsTabBehaviorElement extends SettingsTabBehaviorElementBase {
         :host {
           display: block;
         }
+        /* As the appearance page's indented-toggles: the frame indents. */
+        .list-frame {
+          padding-inline-end: 0;
+        }
+        .list-frame settings-toggle-button,
+        .list-frame .cr-row {
+          padding-inline-start: 0;
+        }
       </style>
       <div class="cr-row first">
         <div class="flex cr-padded-text" aria-hidden="true">

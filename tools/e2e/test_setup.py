@@ -123,6 +123,17 @@ class HeldTest(SetupPageTest):
 
 class StepsTest(SetupPageTest):
 
+    def set_sync_server(self, page):
+        """Sync's step has Settings' account server field, to sign in with."""
+        field = (f"{STEP}.shadowRoot.querySelector('settings-firefox-sync-servers')"
+                 "?.shadowRoot?.querySelector('#firefoxSyncServer')")
+        wait_for(lambda: page.eval(f"!!{field}"), what='the account server field')
+        page.eval(f"(f => {{ f.value = 'sync.example.com';"
+                  f" f.dispatchEvent(new Event('change')); }})({field})")
+        server = ("import('chrome://resources/js/cr.js').then(cr =>"
+                  " cr.sendWithPromise('getFirefoxSyncStatus')).then(s => s.server)")
+        wait_for(lambda: page.eval(server) == 'https://sync.example.com', what='the server')
+
     def test_1_first_run_shows_every_step(self):
         page = self.setup_page()
         self.assertEqual(self.steps(page), [
@@ -136,9 +147,12 @@ class StepsTest(SetupPageTest):
         self.click(page, 'next')
         # Import and Sync can be skipped; Browser traffic can't. Every step
         # after Welcome can finish setup.
-        for _ in range(2):
+        for step in ('import', 'sync'):
+            self.wait_step(page, step)
             wait_for(lambda: not self.hidden(page, 'skip'), what='Skip')
             self.assertFalse(self.hidden(page, 'keep'))
+            if step == 'sync':
+                self.set_sync_server(page)
             self.click(page, 'skip')
         self.wait_step(page, 'traffic')
         self.assertTrue(self.hidden(page, 'skip'))

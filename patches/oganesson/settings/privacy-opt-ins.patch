@@ -1,8 +1,9 @@
 # Setup's privacy opt-ins (src/.../privacy_page/privacy_opt_ins.ts) on the Privacy page too, where
-# Helium shows none of them: block third-party cookies, hide the local IP address from WebRTC, send
-# Do Not Track, and open links from other apps in incognito. That last one is a pref of oganesson's:
-# with it on, a command line with URLs, which is how another app opens a link here, launches
-# incognito, as --incognito does; an installed app's launch (--app-id) with files doesn't.
+# Helium shows none of them: block third-party cookies, hide the local IP address from WebRTC, and
+# open links from other apps in incognito (Do Not Track, setup's fourth, is in Network and security
+# already). That last one is a pref of oganesson's: with it on, a command line with URLs, which is
+# how another app opens a link here, launches incognito, as --incognito does; an installed app's
+# launch (--app-id) with files doesn't.
 --- a/chrome/browser/prefs/incognito_mode_prefs.cc
 +++ b/chrome/browser/prefs/incognito_mode_prefs.cc
 @@ -14,6 +14,7 @@

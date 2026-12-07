@@ -5,7 +5,9 @@
 // The Firefox Sync section, the people page's ("Sync") only one: the
 // Mozilla account card, what syncs, the servers, and Import. Talks to
 // FirefoxSyncHandler; the account's picture is the browser profile's, which
-// FirefoxSyncService sets from the account.
+// FirefoxSyncService sets from the account. The servers' fields are an element
+// of their own, settings-firefox-sync-servers, which setup's Firefox Sync step
+// shows too.
 
 import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
@@ -74,9 +76,11 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
   static get template() {
     return html`
       <style include="cr-shared-style settings-shared md-select">
-        #firefoxSync cr-button,
-        #firefoxSyncServerRow cr-button {
+        #firefoxSync cr-button {
           margin-inline-start: 8px;
+        }
+        .cr-row > cr-toggle {
+          margin-inline-start: 20px;
         }
         #avatar {
           border-radius: 50%;
@@ -91,9 +95,12 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
         #firefoxSync .paused {
           color: var(--cr-fallback-color-error, var(--google-red-600));
         }
-        cr-collapse .cr-row,
-        cr-collapse cr-link-row {
-          padding-inline-start: 40px;
+        /* As the appearance page's indented-toggles: the frame indents. */
+        .list-frame {
+          padding-inline-end: 0;
+        }
+        .list-frame .cr-row {
+          padding-inline-start: 0;
         }
       </style>
       <settings-section page-title="[[i18n('firefoxSyncSectionTitle')]]"
@@ -159,18 +166,20 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
           <div>[[i18n('firefoxSyncManage')]]</div>
         </cr-expand-button>
         <cr-collapse opened="[[typesExpanded_]]">
-          <template is="dom-repeat" items="[[firefoxSync_.types]]">
-            <div class="cr-row">
-              <div class="flex cr-padded-text">
-                <div>[[item.label]]</div>
-                <div class="secondary">[[firefoxSyncTypeDetail_(item)]]</div>
+          <div class="list-frame">
+            <template is="dom-repeat" items="[[firefoxSync_.types]]">
+              <div class="cr-row">
+                <div class="flex cr-padded-text">
+                  <div>[[item.label]]</div>
+                  <div class="secondary">[[firefoxSyncTypeDetail_(item)]]</div>
+                </div>
+                <cr-toggle checked="[[item.enabled]]" aria-label="[[item.label]]"
+                    disabled="[[!firefoxSyncTypeToggleable_(item, firefoxSync_)]]"
+                    on-change="onFirefoxSyncTypeChange_">
+                </cr-toggle>
               </div>
-              <cr-toggle checked="[[item.enabled]]" aria-label="[[item.label]]"
-                  disabled="[[!firefoxSyncTypeToggleable_(item, firefoxSync_)]]"
-                  on-change="onFirefoxSyncTypeChange_">
-              </cr-toggle>
-            </div>
-          </template>
+            </template>
+          </div>
         </cr-collapse>
         <cr-expand-button id="firefoxSyncServersButton" class="cr-row"
             expanded="{{serversExpanded_}}">
@@ -180,21 +189,8 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
           </div>
         </cr-expand-button>
         <cr-collapse opened="[[serversExpanded_]]">
-          <div id="firefoxSyncServerRow" class="cr-row">
-            <cr-input id="firefoxSyncServer" class="flex" label="[[i18n('firefoxSyncAccountServer')]]"
-                placeholder="accounts.example.com" value="[[firefoxSyncServer_]]"
-                on-change="onFirefoxSyncServerChange_">
-            </cr-input>
-            <cr-button on-click="onFirefoxSyncMozilla_">
-              [[i18n('firefoxSyncUseMozilla')]]
-            </cr-button>
-          </div>
-          <div class="cr-row">
-            <cr-input id="firefoxSyncStorageServer" class="flex" label="[[i18n('firefoxSyncStorageServer')]]"
-                placeholder="[[i18n('firefoxSyncStorageServerDefault')]]"
-                value="[[firefoxSyncStorageServer_]]"
-                on-change="onFirefoxSyncStorageServerChange_">
-            </cr-input>
+          <div class="list-frame">
+            <settings-firefox-sync-servers></settings-firefox-sync-servers>
           </div>
         </cr-collapse>
         <cr-link-row id="firefoxSyncImport" class="hr"
@@ -210,10 +206,6 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
         value: () => ({available: false}),
       },
 
-      // The field's text, set only when the saved server changes, so status
-      // updates during a sync keep what the user is typing.
-      firefoxSyncServer_: String,
-      firefoxSyncStorageServer_: String,
       avatar_: String,
       typesExpanded_: Boolean,
       serversExpanded_: Boolean,
@@ -227,8 +219,6 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
   }
 
   declare private firefoxSync_: FirefoxSyncStatus;
-  declare private firefoxSyncServer_: string;
-  declare private firefoxSyncStorageServer_: string;
   declare private avatar_: string;
   declare private typesExpanded_: boolean;
   declare private serversExpanded_: boolean;
@@ -237,12 +227,6 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
   override connectedCallback() {
     super.connectedCallback();
     const setFirefoxSync = (status: FirefoxSyncStatus) => {
-      if (status.server !== this.firefoxSync_.server) {
-        this.firefoxSyncServer_ = status.server || '';
-      }
-      if (status.syncServer !== this.firefoxSync_.syncServer) {
-        this.firefoxSyncStorageServer_ = status.syncServer || '';
-      }
       // Without a server there's no signing in: open the fields.
       if (!status.signedIn && status.available && !status.canSignIn) {
         this.serversExpanded_ = true;
@@ -397,21 +381,6 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
     chrome.send('firefoxSyncSignIn');
   }
 
-  private onFirefoxSyncServerChange_(e: Event) {
-    chrome.send(
-        'setFirefoxSyncServer', [(e.target as CrInputElement).value, false]);
-  }
-
-  private onFirefoxSyncStorageServerChange_(e: Event) {
-    chrome.send(
-        'setFirefoxSyncServer', [(e.target as CrInputElement).value, true]);
-  }
-
-  private onFirefoxSyncMozilla_() {
-    chrome.send('setFirefoxSyncServer', ['', true]);
-    chrome.send('setFirefoxSyncServer', ['https://accounts.firefox.com', false]);
-  }
-
   private onFirefoxSyncSignOut_() {
     chrome.send('firefoxSyncSignOut');
   }
@@ -421,10 +390,99 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
   }
 }
 
+const SettingsFirefoxSyncServersElementBase =
+    I18nMixin(WebUiListenerMixin(PolymerElement));
+
+// The servers to sign in with: the account server's and the sync server's
+// fields, and Use Mozilla's servers. A change to either signs out.
+export class SettingsFirefoxSyncServersElement extends
+    SettingsFirefoxSyncServersElementBase {
+  static get is() {
+    return 'settings-firefox-sync-servers';
+  }
+
+  static get template() {
+    return html`
+      <style include="cr-shared-style settings-shared">
+        :host {
+          display: block;
+        }
+        /* The section indents it in a list-frame. */
+        .cr-row {
+          padding-inline-start: 0;
+        }
+        #firefoxSyncServerRow cr-button {
+          margin-inline-start: 8px;
+        }
+      </style>
+      <div id="firefoxSyncServerRow" class="cr-row first">
+        <cr-input id="firefoxSyncServer" class="flex" label="[[i18n('firefoxSyncAccountServer')]]"
+            placeholder="accounts.example.com" value="[[server_]]"
+            on-change="onServerChange_">
+        </cr-input>
+        <cr-button on-click="onMozilla_">
+          [[i18n('firefoxSyncUseMozilla')]]
+        </cr-button>
+      </div>
+      <div class="cr-row">
+        <cr-input id="firefoxSyncStorageServer" class="flex" label="[[i18n('firefoxSyncStorageServer')]]"
+            placeholder="[[i18n('firefoxSyncStorageServerDefault')]]"
+            value="[[syncServer_]]" on-change="onSyncServerChange_">
+        </cr-input>
+      </div>`;
+  }
+
+  static get properties() {
+    return {
+      // The fields' text, set only when the saved server changes, so status
+      // updates during a sync keep what the user is typing.
+      server_: String,
+      syncServer_: String,
+    };
+  }
+
+  declare private server_: string;
+  declare private syncServer_: string;
+  private status_: FirefoxSyncStatus = {available: false};
+
+  override connectedCallback() {
+    super.connectedCallback();
+    const setStatus = (status: FirefoxSyncStatus) => {
+      if (status.server !== this.status_.server) {
+        this.server_ = status.server || '';
+      }
+      if (status.syncServer !== this.status_.syncServer) {
+        this.syncServer_ = status.syncServer || '';
+      }
+      this.status_ = status;
+    };
+    sendWithPromise<FirefoxSyncStatus>('getFirefoxSyncStatus').then(setStatus);
+    this.addWebUiListener('firefox-sync-status-changed', setStatus);
+  }
+
+  private onServerChange_(e: Event) {
+    chrome.send(
+        'setFirefoxSyncServer', [(e.target as CrInputElement).value, false]);
+  }
+
+  private onSyncServerChange_(e: Event) {
+    chrome.send(
+        'setFirefoxSyncServer', [(e.target as CrInputElement).value, true]);
+  }
+
+  private onMozilla_() {
+    chrome.send('setFirefoxSyncServer', ['', true]);
+    chrome.send('setFirefoxSyncServer', ['https://accounts.firefox.com', false]);
+  }
+}
+
 declare global {
   interface HTMLElementTagNameMap {
     'settings-firefox-sync': SettingsFirefoxSyncElement;
+    'settings-firefox-sync-servers': SettingsFirefoxSyncServersElement;
   }
 }
 
 customElements.define(SettingsFirefoxSyncElement.is, SettingsFirefoxSyncElement);
+customElements.define(
+    SettingsFirefoxSyncServersElement.is, SettingsFirefoxSyncServersElement);

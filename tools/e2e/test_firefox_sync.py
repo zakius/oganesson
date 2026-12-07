@@ -970,8 +970,8 @@ class FirefoxSyncServerTest(BrowserTest):
         cls.server.server_close()
 
     def element(self, page, selector):
-        return (f"({FIND})('settings-firefox-sync').shadowRoot"
-                f".querySelector({json.dumps(selector)})")
+        # The server fields are in settings-firefox-sync-servers, inside it.
+        return f"{test_containers.DEEP}({json.dumps(selector)})"
 
     def enter_server(self, page, text, field='#firefoxSyncServer'):
         """Types `text` in the field and commits it, as Enter or leaving it does."""
