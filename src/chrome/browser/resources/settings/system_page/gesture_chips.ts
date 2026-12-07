@@ -2,7 +2,9 @@
 // You can use, redistribute, and/or modify this source code under
 // the terms of the GPL-3.0 license that can be found in the LICENSE file.
 
+import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import '../icons.html.js';
 import '/shared/settings/md_select.css.js';
 import '../settings_shared.css.js';
 
@@ -18,7 +20,10 @@ import {CHIP_STYLE, getGestureLabel, GESTURES_PREF, gesturesFor, mouseGesturesEn
 
 const GestureChipsElementBase = I18nMixin(PrefServiceObserverMixin(PolymerElement));
 
-// The gesture chips of one command, each with a remove button.
+const ARROWS: Record<string, string> = {L: '←', R: '→', U: '↑', D: '↓'};
+
+// The gesture chips of one command, each with a remove button. A mouse icon
+// and strokes drawn as arrows tell them from the key chips beside them.
 export class SettingsGestureChipsElement extends GestureChipsElementBase {
   static get is() {
     return 'settings-gesture-chips';
@@ -26,10 +31,17 @@ export class SettingsGestureChipsElement extends GestureChipsElementBase {
 
   static get template() {
     return html`${CHIP_STYLE}
+      <style>
+        .stroke {
+          font-size: 16px;
+        }
+      </style>
       <template is="dom-repeat" items="[[getChains_(value, gestures_)]]"
           as="chain">
         <span class="shortcut-chip" title$="[[i18n('shortcutsGestureLabel')]]">
-          <span class="shortcut-label">[[getLabel_(chain)]]</span>
+          <cr-icon icon="settings:touchpad-mouse"></cr-icon>
+          <span class$="shortcut-label [[strokeClass_(chain)]]"
+              >[[getLabel_(chain)]]</span>
           <cr-icon-button class="icon-clear" title$="[[i18n('remove')]]"
               data-chain$="[[chain]]"
               aria-label$="[[getRemoveLabel_(name, chain)]]"
@@ -66,8 +78,19 @@ export class SettingsGestureChipsElement extends GestureChipsElementBase {
     return mouseGesturesEnabled() ? gesturesFor(value, gestures) : [];
   }
 
+  private isStroke_(chain: string): boolean {
+    return /^[LRUD]+$/.test(chain);
+  }
+
+  // Arrows at the size of the key chips' letters.
+  private strokeClass_(chain: string): string {
+    return this.isStroke_(chain) ? 'stroke' : '';
+  }
+
   private getLabel_(chain: string): string {
-    return getGestureLabel(chain);
+    return this.isStroke_(chain) ?
+        [...chain].map(direction => ARROWS[direction]).join('') :
+        getGestureLabel(chain);
   }
 
   private getRemoveLabel_(name: string, chain: string): string {

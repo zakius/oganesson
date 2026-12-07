@@ -80,7 +80,10 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
   static get template() {
     return html`
       <style include="cr-shared-style settings-shared md-select">
+        /* Settings' rows, embedded ones too, start where the step's title
+           does: main pads them. */
         :host {
+          --cr-section-padding: 0;
           align-items: flex-start;
           display: flex;
           justify-content: center;
@@ -159,12 +162,22 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
           font-weight: 500;
           margin-bottom: 4px;
         }
+        /* As tall as settings' rows. */
         .list cr-checkbox, .list .row {
           border-top: var(--cr-separator-line);
-          padding: 9px 0;
+          box-sizing: border-box;
+          min-height: var(--cr-section-min-height);
+          padding: var(--cr-section-vertical-padding) 0;
+        }
+        .list .row {
+          gap: 20px;
         }
         .list > :first-child {
           border-top: none;
+        }
+        settings-privacy-opt-ins + .list > :first-child,
+        .cards[hidden] + .list > :first-child {
+          border-top: var(--cr-separator-line);
         }
         .row {
           align-items: center;
@@ -195,7 +208,6 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
         }
         settings-browser-traffic, settings-privacy-opt-ins, settings-hardening {
           display: block;
-          margin-inline: calc(-1 * var(--cr-section-padding));
         }
         #restart {
           margin-top: 12px;
@@ -439,7 +451,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
 
             <template is="dom-if" if="[[is_(step_, 'privacy')]]" restamp>
               <h2>[[i18n('setupStepPrivacy')]]</h2>
-              <settings-privacy-opt-ins></settings-privacy-opt-ins>
+              <settings-privacy-opt-ins setup></settings-privacy-opt-ins>
               <div class="list">
                 <div class="row">
                   <div class="flex">
@@ -453,16 +465,21 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                     <option value="0">[[i18n('setupAskEachTime')]]</option>
                   </select>
                 </div>
-                <cr-checkbox checked="[[noise_]]" on-change="onNoiseChange_">
-                  [[i18n('setupNoise')]]
-                  <div class="secondary">[[i18n('setupNoiseDescription')]]</div>
-                </cr-checkbox>
+                <div class="row">
+                  <div class="flex">
+                    <div>[[i18n('setupNoise')]]</div>
+                    <div class="secondary">[[i18n('setupNoiseDescription')]]</div>
+                  </div>
+                  <cr-toggle id="noise" checked="[[noise_]]"
+                      aria-label$="[[i18n('setupNoise')]]"
+                      on-change="onNoiseChange_"></cr-toggle>
+                </div>
               </div>
             </template>
 
             <template is="dom-if" if="[[is_(step_, 'hardening')]]" restamp>
               <h2>[[i18n('hardeningTitle')]]</h2>
-              <settings-hardening setup></settings-hardening>
+              <settings-hardening></settings-hardening>
             </template>
 
             <template is="dom-if" if="[[is_(step_, 'default')]]" restamp>
@@ -917,9 +934,8 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     chrome.send('setHeliumCrashReportingMode', [Number(this.crashMode_)]);
   }
 
-  private onNoiseChange_(e: Event) {
-    this.setPrefValue_('helium.noise.enabled',
-                      (e.target as HTMLInputElement).checked);
+  private onNoiseChange_(e: CustomEvent<boolean>) {
+    this.setPrefValue_('helium.noise.enabled', e.detail);
   }
 
   private onLensChange_(e: CustomEvent<boolean>) {

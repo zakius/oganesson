@@ -23,19 +23,26 @@ export class SettingsHistorySavingElement extends
 
   static get template() {
     return html`
-      <style include="settings-shared"></style>
-      <settings-toggle-button id="browsingHistory" class="hr"
+      <style include="settings-shared">
+        /* Their labels line up with the Privacy page's cr-link-rows. */
+        settings-toggle-button {
+          --cr-icon-button-margin-end: var(--cr-icon-button-margin-start);
+        }
+      </style>
+      <settings-toggle-button id="browsingHistory" class="hr" icon="cr:history"
           pref-key="history.saving_disabled"
           label="[[i18n('historySavingDisabled')]]"
           sub-label="[[i18n('historySavingDisabledDescription')]]">
       </settings-toggle-button>
       <settings-toggle-button id="keepClosedTabs" class="hr"
+          icon="settings20:undo"
           hidden="[[!savingDisabledPref_.value]]"
           pref-key="oganesson.history.keep_closed_tabs"
           label="[[i18n('keepClosedTabs')]]"
           sub-label="[[i18n('keepClosedTabsDescription')]]">
       </settings-toggle-button>
       <settings-toggle-button id="downloadHistory" class="hr"
+          icon="privacy:file-download-off"
           pref-key="oganesson.downloads.saving_disabled"
           label="[[i18n('downloadHistorySavingDisabled')]]"
           sub-label="[[i18n('downloadHistorySavingDisabledDescription')]]">

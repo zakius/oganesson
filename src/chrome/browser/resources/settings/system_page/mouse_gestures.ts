@@ -124,6 +124,12 @@ export const CHIP_STYLE = html`
       white-space: nowrap;
     }
 
+    .shortcut-chip cr-icon {
+      --iron-icon-height: 16px;
+      --iron-icon-width: 16px;
+      margin-inline-end: 4px;
+    }
+
     .shortcut-label {
       align-items: center;
       display: inline-flex;

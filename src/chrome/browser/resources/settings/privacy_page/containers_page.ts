@@ -134,16 +134,17 @@ export class SettingsContainersPageElement extends
           display: block;
           margin-bottom: 8px;
         }
+        /* Traffic Control's: cr-padded-text pads it. */
         h2 {
-          padding-top: 16px;
+          padding-top: 0;
         }
         .rule-text {
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        cr-toggle {
-          margin-inline-end: 16px;
+        .rule cr-toggle {
+          margin-inline-start: 20px;
         }
         cr-textarea {
           margin-bottom: 16px;
@@ -205,12 +206,12 @@ export class SettingsContainersPageElement extends
           </select>
         </div>
 
-        <div class="cr-row continuation">
-          <h2 class="flex">[[i18n('trafficControlTitle')]]</h2>
-        </div>
-        <div class="cr-row first">
-          <div class="flex cr-padded-text secondary">
-            [[i18n('trafficControlDescription')]]
+        <div class="cr-row">
+          <div class="flex cr-padded-text">
+            <h2 class="cr-title-text">[[i18n('trafficControlTitle')]]</h2>
+            <div class="cr-secondary-text">
+              [[i18n('trafficControlDescription')]]
+            </div>
           </div>
           <cr-button id="addRule" on-click="onAddRuleClick_">
             [[i18n('trafficControlAdd')]]
@@ -218,9 +219,6 @@ export class SettingsContainersPageElement extends
         </div>
         <template is="dom-repeat" items="[[rules_]]">
           <div class="cr-row rule">
-            <cr-toggle checked="[[item.enabled]]"
-                aria-label="[[ruleSites_(item)]]"
-                on-change="onRuleToggle_"></cr-toggle>
             <div class="flex rule-text">
               <div class="rule-text">[[ruleSites_(item)]]</div>
               <div class="secondary">[[targetName_(item.container, containers_)]]</div>
@@ -231,6 +229,9 @@ export class SettingsContainersPageElement extends
             <cr-icon-button class="icon-delete-gray delete"
                 title="[[i18n('delete')]]"
                 on-click="onDeleteRuleClick_"></cr-icon-button>
+            <cr-toggle checked="[[item.enabled]]"
+                aria-label="[[ruleSites_(item)]]"
+                on-change="onRuleToggle_"></cr-toggle>
           </div>
         </template>
         <div class="cr-row" hidden="[[rules_.length]]">

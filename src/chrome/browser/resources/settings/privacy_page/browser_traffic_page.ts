@@ -172,6 +172,12 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
         .link-button:hover {
           text-decoration: underline;
         }
+        #serverRow {
+          gap: 8px;
+        }
+        #updateAll {
+          margin-inline-start: 20px;
+        }
         #serverRow cr-input {
           flex: 1;
         }
@@ -224,7 +230,7 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
             <div class="secondary">[[serverDescription_]]</div>
           </div>
         </div>
-        <div id="serverRow" class="cr-row row-controls">
+        <div id="serverRow" class="cr-row continuation">
           <cr-input id="server" value="[[state_.server]]"
               placeholder="[[i18n('browserTrafficServerNotSet')]]"
               aria-label="[[i18n('browserTrafficServer')]]"
@@ -315,9 +321,12 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
           </select>
         </div>
         <div class="cr-row continuation" hidden="[[setup]]">
-          <div class="cr-padded-text secondary">
+          <div class="flex cr-padded-text secondary">
             [[presetDescription_(state_)]]
           </div>
+          <cr-button id="updateAll" on-click="onUpdateAll_">
+            [[i18n('browserTrafficUpdateAll')]]
+          </cr-button>
         </div>
 
         <template is="dom-if" if="[[revocationWarning_(state_)]]" restamp>
@@ -327,82 +336,74 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
           </div>
         </template>
 
-        <div class="cr-row" hidden="[[setup]]">
-          <div class="flex"></div>
-          <cr-button id="updateAll" on-click="onUpdateAll_">
-            [[i18n('browserTrafficUpdateAll')]]
-          </cr-button>
+        <div class="cr-row">
+          <div class="flex secondary">[[i18n('browserTrafficWhat')]]</div>
+          <div class="row-controls secondary">
+            <div class="column-heading">[[i18n('browserTrafficDownload')]]</div>
+            <div class="column-heading">[[i18n('browserTrafficRoute')]]</div>
+          </div>
         </div>
-        <div class="list-frame">
-          <div class="cr-row first">
-            <div class="flex secondary">[[i18n('browserTrafficWhat')]]</div>
-            <div class="row-controls secondary">
-              <div class="column-heading">[[i18n('browserTrafficDownload')]]</div>
-              <div class="column-heading">[[i18n('browserTrafficRoute')]]</div>
+        <template is="dom-repeat" items="[[state_.rows]]" as="row">
+          <div class="cr-row" id$="row_[[row.name]]">
+            <div class="flex cr-padded-text">
+              <div>[[rowName_(row)]]</div>
+              <div class="secondary">
+                [[rowDetail_(row, state_)]]
+                <span class="bad" hidden="[[!row.idle]]">
+                  · [[idleText_(row)]]
+                </span>
+                <span hidden="[[!showUpdateNow_(row, setup, state_)]]">
+                  ·
+                  <span class$="[[updateClass_(row, updates_)]]">
+                    [[updateText_(row, updates_, state_)]]
+                  </span>
+                  <span hidden="[[!isUpdate_(row, updates_, 'failed')]]">
+                    ·
+                  </span>
+                  <button class="link-button update-now"
+                      hidden="[[!canUpdate_(row, updates_, state_)]]"
+                      on-click="onUpdateNow_">
+                    [[i18n('browserTrafficUpdateNow')]]</button>
+                </span>
+              </div>
+            </div>
+            <div class="row-controls">
+              <select class="md-select download"
+                  aria-label$="[[rowName_(row)]]: [[i18n('browserTrafficDownload')]]"
+                  value="[[downloadValue_(row)]]"
+                  on-change="onDownloadChange_">
+                <option value="automatic">
+                  [[i18n('browserTrafficAutomatic')]]
+                </option>
+                <option value="onRequest">
+                  [[i18n('browserTrafficOnRequest')]]
+                </option>
+              </select>
+              <select class="md-select route"
+                  hidden="[[!hasBothRoutes_(row)]]"
+                  aria-label$="[[rowName_(row)]]: [[i18n('browserTrafficRoute')]]"
+                  value="[[routeValue_(row)]]" on-change="onRouteChange_">
+                <option value="direct">[[i18n('browserTrafficDirect')]]</option>
+                <option value="proxy">[[i18n('browserTrafficProxy')]]</option>
+              </select>
+              <div class="fixed column" hidden="[[hasBothRoutes_(row)]]">
+                <div>[[onlyRoute_(row)]]</div>
+                <div class="secondary">[[onlyRouteWhy_(row, state_)]]</div>
+              </div>
             </div>
           </div>
-          <template is="dom-repeat" items="[[state_.rows]]" as="row">
-            <div class="cr-row" id$="row_[[row.name]]">
-              <div class="flex cr-padded-text">
-                <div>[[rowName_(row)]]</div>
-                <div class="secondary">
-                  [[rowDetail_(row, state_)]]
-                  <span class="bad" hidden="[[!row.idle]]">
-                    · [[idleText_(row)]]
-                  </span>
-                  <span hidden="[[!showUpdateNow_(row, setup, state_)]]">
-                    ·
-                    <span class$="[[updateClass_(row, updates_)]]">
-                      [[updateText_(row, updates_, state_)]]
-                    </span>
-                    <span hidden="[[!isUpdate_(row, updates_, 'failed')]]">
-                      ·
-                    </span>
-                    <button class="link-button update-now"
-                        hidden="[[!canUpdate_(row, updates_, state_)]]"
-                        on-click="onUpdateNow_">
-                      [[i18n('browserTrafficUpdateNow')]]</button>
-                  </span>
-                </div>
-              </div>
-              <div class="row-controls">
-                <select class="md-select download"
-                    aria-label$="[[rowName_(row)]]: [[i18n('browserTrafficDownload')]]"
-                    value="[[downloadValue_(row)]]"
-                    on-change="onDownloadChange_">
-                  <option value="automatic">
-                    [[i18n('browserTrafficAutomatic')]]
-                  </option>
-                  <option value="onRequest">
-                    [[i18n('browserTrafficOnRequest')]]
-                  </option>
-                </select>
-                <select class="md-select route"
-                    hidden="[[!hasBothRoutes_(row)]]"
-                    aria-label$="[[rowName_(row)]]: [[i18n('browserTrafficRoute')]]"
-                    value="[[routeValue_(row)]]" on-change="onRouteChange_">
-                  <option value="direct">[[i18n('browserTrafficDirect')]]</option>
-                  <option value="proxy">[[i18n('browserTrafficProxy')]]</option>
-                </select>
-                <div class="fixed column" hidden="[[hasBothRoutes_(row)]]">
-                  <div>[[onlyRoute_(row)]]</div>
-                  <div class="secondary">[[onlyRouteWhy_(row, state_)]]</div>
-                </div>
+        </template>
+        <template is="dom-if"
+            if="[[isBrowserUpdates_(state_, 'managed')]]" restamp>
+          <div id="managedUpdates" class="cr-row">
+            <div class="flex cr-padded-text">
+              <div>[[i18n('browserTrafficRow_browser_updates')]]</div>
+              <div class="secondary">
+                [[i18n('browserTrafficBrowserUpdatesManaged')]]
               </div>
             </div>
-          </template>
-          <template is="dom-if"
-              if="[[isBrowserUpdates_(state_, 'managed')]]" restamp>
-            <div id="managedUpdates" class="cr-row">
-              <div class="flex cr-padded-text">
-                <div>[[i18n('browserTrafficRow_browser_updates')]]</div>
-                <div class="secondary">
-                  [[i18n('browserTrafficBrowserUpdatesManaged')]]
-                </div>
-              </div>
-            </div>
-          </template>
-        </div>
+          </div>
+        </template>
         <template is="dom-if"
             if="[[isBrowserUpdates_(state_, 'packageManager')]]" restamp>
           <div id="packageManager" class="cr-row continuation">

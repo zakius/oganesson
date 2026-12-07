@@ -78,6 +78,9 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
         #firefoxSyncServerRow cr-button {
           margin-inline-start: 8px;
         }
+        .cr-row > cr-toggle {
+          margin-inline-start: 20px;
+        }
         #avatar {
           border-radius: 50%;
           flex-shrink: 0;
@@ -91,9 +94,12 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
         #firefoxSync .paused {
           color: var(--cr-fallback-color-error, var(--google-red-600));
         }
-        cr-collapse .cr-row,
-        cr-collapse cr-link-row {
-          padding-inline-start: 40px;
+        /* As the appearance page's indented-toggles: the frame indents. */
+        .list-frame {
+          padding-inline-end: 0;
+        }
+        .list-frame .cr-row {
+          padding-inline-start: 0;
         }
       </style>
       <settings-section page-title="[[i18n('firefoxSyncSectionTitle')]]"
@@ -159,18 +165,20 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
           <div>[[i18n('firefoxSyncManage')]]</div>
         </cr-expand-button>
         <cr-collapse opened="[[typesExpanded_]]">
-          <template is="dom-repeat" items="[[firefoxSync_.types]]">
-            <div class="cr-row">
-              <div class="flex cr-padded-text">
-                <div>[[item.label]]</div>
-                <div class="secondary">[[firefoxSyncTypeDetail_(item)]]</div>
+          <div class="list-frame">
+            <template is="dom-repeat" items="[[firefoxSync_.types]]">
+              <div class="cr-row">
+                <div class="flex cr-padded-text">
+                  <div>[[item.label]]</div>
+                  <div class="secondary">[[firefoxSyncTypeDetail_(item)]]</div>
+                </div>
+                <cr-toggle checked="[[item.enabled]]" aria-label="[[item.label]]"
+                    disabled="[[!firefoxSyncTypeToggleable_(item, firefoxSync_)]]"
+                    on-change="onFirefoxSyncTypeChange_">
+                </cr-toggle>
               </div>
-              <cr-toggle checked="[[item.enabled]]" aria-label="[[item.label]]"
-                  disabled="[[!firefoxSyncTypeToggleable_(item, firefoxSync_)]]"
-                  on-change="onFirefoxSyncTypeChange_">
-              </cr-toggle>
-            </div>
-          </template>
+            </template>
+          </div>
         </cr-collapse>
         <cr-expand-button id="firefoxSyncServersButton" class="cr-row"
             expanded="{{serversExpanded_}}">
@@ -180,21 +188,23 @@ export class SettingsFirefoxSyncElement extends SettingsFirefoxSyncElementBase {
           </div>
         </cr-expand-button>
         <cr-collapse opened="[[serversExpanded_]]">
-          <div id="firefoxSyncServerRow" class="cr-row">
-            <cr-input id="firefoxSyncServer" class="flex" label="[[i18n('firefoxSyncAccountServer')]]"
-                placeholder="accounts.example.com" value="[[firefoxSyncServer_]]"
-                on-change="onFirefoxSyncServerChange_">
-            </cr-input>
-            <cr-button on-click="onFirefoxSyncMozilla_">
-              [[i18n('firefoxSyncUseMozilla')]]
-            </cr-button>
-          </div>
-          <div class="cr-row">
-            <cr-input id="firefoxSyncStorageServer" class="flex" label="[[i18n('firefoxSyncStorageServer')]]"
-                placeholder="[[i18n('firefoxSyncStorageServerDefault')]]"
-                value="[[firefoxSyncStorageServer_]]"
-                on-change="onFirefoxSyncStorageServerChange_">
-            </cr-input>
+          <div class="list-frame">
+            <div id="firefoxSyncServerRow" class="cr-row first">
+              <cr-input id="firefoxSyncServer" class="flex" label="[[i18n('firefoxSyncAccountServer')]]"
+                  placeholder="accounts.example.com" value="[[firefoxSyncServer_]]"
+                  on-change="onFirefoxSyncServerChange_">
+              </cr-input>
+              <cr-button on-click="onFirefoxSyncMozilla_">
+                [[i18n('firefoxSyncUseMozilla')]]
+              </cr-button>
+            </div>
+            <div class="cr-row">
+              <cr-input id="firefoxSyncStorageServer" class="flex" label="[[i18n('firefoxSyncStorageServer')]]"
+                  placeholder="[[i18n('firefoxSyncStorageServerDefault')]]"
+                  value="[[firefoxSyncStorageServer_]]"
+                  on-change="onFirefoxSyncStorageServerChange_">
+              </cr-input>
+            </div>
           </div>
         </cr-collapse>
         <cr-link-row id="firefoxSyncImport" class="hr"
