@@ -172,7 +172,9 @@ export class BrowserTrafficElement extends BrowserTrafficElementBase {
         .link-button:hover {
           text-decoration: underline;
         }
+        /* Top-aligned: below the field is room for its error. */
         #serverRow {
+          align-items: flex-start;
           gap: 8px;
         }
         #updateAll {

@@ -350,10 +350,25 @@ class OmniboxSuggestionsTest(BrowserTest):
                  what='bookmarks greyed out')
 
     def switch_state(self, switch):
+        # A settings-toggle-button, or while history isn't saved a plain row
+        # with a cr-toggle.
         return self.settings.eval(
             f"(() => {{ const t = ({FIND})('settings-omnibox-suggestions').shadowRoot"
-            f".querySelector('#{switch}'); return t && [t.checked, t.controlDisabled(),"
-            " t.subLabel]; })()")
+            f".querySelector('#{switch}'); if (!t) return null;"
+            " if (t.localName == 'settings-toggle-button')"
+            "   return [t.checked, t.controlDisabled(), t.subLabel];"
+            " const c = t.querySelector('cr-toggle');"
+            " return [c.checked, c.disabled, t.querySelector('.secondary').textContent]; })()")
+
+    def row_box(self, switch):
+        # The row's height and its label's left edge.
+        return self.settings.eval(
+            f"(() => {{ const t = ({FIND})('settings-omnibox-suggestions').shadowRoot"
+            f".querySelector('#{switch}');"
+            " const label = t.localName == 'settings-toggle-button'"
+            "   ? t.shadowRoot.querySelector('#labelWrapper') : t.querySelector('.cr-padded-text');"
+            " return [Math.round(t.getBoundingClientRect().height),"
+            "         Math.round(label.getBoundingClientRect().left)]; })()")
 
     def test_9_history_not_saved(self):
         # While history isn't saved, history and past searches are off and
@@ -369,6 +384,11 @@ class OmniboxSuggestionsTest(BrowserTest):
         for switch in ('history', 'pastSearches'):
             wait_for(lambda: self.switch_state(switch) == [False, True, note],
                      what=f'{switch} off and greyed out')
+            # Shown as a whole row like its neighbours: open tabs also has a
+            # second line, bookmarks has the same label edge.
+            self.assertEqual(self.row_box(switch),
+                             [self.row_box('openTabs')[0], self.row_box('bookmarks')[1]])
+            self.assertGreaterEqual(self.row_box(switch)[0], 48)
         section = f"({FIND})('settings-omnibox-suggestions').shadowRoot"
         self.settings.eval(f"{section}.querySelector('#history').click()")
         self.assertEqual(self.switch_state('bookmarks')[:2], [True, False])
