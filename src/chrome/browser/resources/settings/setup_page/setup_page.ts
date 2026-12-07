@@ -18,6 +18,7 @@ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
 import '/shared/settings/md_select.css.js';
+import '../autofill_page/firefox_sync.js';
 import '../privacy_page/browser_traffic_page.js';
 import '../privacy_page/hardening.js';
 import '../privacy_page/privacy_opt_ins.js';
@@ -313,6 +314,9 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
                   </div>
                 </div>
               </div>
+              <!-- The servers to sign in with, as Settings has them. -->
+              <settings-firefox-sync-servers hidden="[[syncSignedIn_]]">
+              </settings-firefox-sync-servers>
             </template>
 
             <div hidden="[[!is_(step_, 'traffic')]]">
@@ -564,6 +568,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
         type: Boolean,
         value: false,
       },
+      syncSignedIn_: Boolean,
       trafficReady_: {
         type: Boolean,
         value: false,
@@ -622,6 +627,7 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
   declare private importExtensions_: boolean;
   declare private imported_: string[];
   declare private signIn_: boolean;
+  declare private syncSignedIn_: boolean;
   declare private trafficReady_: boolean;
   declare private engines_: SearchEngine[];
   declare private tabs_: string;
@@ -678,6 +684,11 @@ export class SettingsSetupPageElement extends SettingsSetupPageElementBase {
     ]);
     for (const key of keys) {
       this.addPrefObserver(key, () => this.prefsChanged_());
+    }
+    // A server change signs out: the servers show only to sign in with.
+    if (loadTimeData.valueExists('firefoxSyncSectionTitle')) {
+      sendWithPromise<{signedIn?: boolean}>('getFirefoxSyncStatus')
+          .then(status => this.syncSignedIn_ = !!status.signedIn);
     }
     sendWithPromise<{mode: number}>('getHeliumCrashReporting')
         .then(state => this.crashMode_ = String(state.mode));
