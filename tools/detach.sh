@@ -44,6 +44,12 @@ case "${1:-}" in
     log="$1"
     [ "${2:-}" = -- ] || { echo "usage: tools/detach.sh LOG -- COMMAND..." >&2; exit 2; }
     shift 2
+    # A second start on a running job's LOG would truncate it under that job,
+    # and both runs would write into it.
+    if [ -f "$log.pid" ] && ! ended "$log" && running "$log"; then
+        echo "detach.sh: $log's job (group $(cat "$log.pid")) still runs: wait for it, --stop it, or use another LOG" >&2
+        exit 1
+    fi
     : > "$log"
     # setsid makes the job its own process group, which --stop ends as a whole.
     # Appending (>>) keeps a late writer from overwriting the EXIT line.
