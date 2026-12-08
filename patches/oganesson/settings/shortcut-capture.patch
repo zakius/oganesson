@@ -1,3 +1,7 @@
+# Keep this patch whole. Stock Helium runs a reserved shortcut such as Ctrl+T in the recording
+# dialog instead of recording it (Helium 0.19.2.1; its page in 0.22.7 still doesn't pause shortcut
+# handling). Unbinding the key first and then recording it was rejected as a workaround. Revisit
+# when a Helium update changes its shortcuts page.
 --- a/chrome/browser/resources/settings/system_page/browser_shortcuts_page.html
 +++ b/chrome/browser/resources/settings/system_page/browser_shortcuts_page.html
 @@ -252,7 +252,8 @@

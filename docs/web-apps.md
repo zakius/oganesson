@@ -1,5 +1,7 @@
 # Installed web apps
 
+Most of these rules exist so that Messenger (facebook.com/messages) works as an app, with the rest of Facebook in the default browser and its sign-in flows intact. What works on real sites wins over what the manifest or the spec says. DIY apps behave as installed apps do.
+
 ## Links out of the app
 
 A link in an installed web app's window that leads out of the app's scope opens in the system default browser, as a link from any other desktop app does. On Linux that is what `xdg-open` opens: the desktop's default web browser.

@@ -95,7 +95,10 @@ def drops(path):
 
 def helium_tree():
     """Assembles TREE from the helium submodule's checkout, once per change of
-    its inputs: the submodule's commit, UTILS_PATCH, DROPS and our resources/."""
+    its inputs: the submodule's commit, UTILS_PATCH, DROPS and our resources/.
+    Worktrees whose work/ links to the main checkout's share this one TREE, so
+    one on another Helium commit rebuilds it under a running update. Give such a
+    worktree a work/ of its own."""
     digest = hashlib.sha256(subprocess.run(['git', '-C', str(HELIUM), 'rev-parse', 'HEAD'],
                                            capture_output=True, check=True).stdout)
     # resources/generated is what preparation makes of resources/, not an input: a checkout
