@@ -1,6 +1,6 @@
 --- a/chrome/browser/resources/settings/autofill_page/autofill_page.html.ts
 +++ b/chrome/browser/resources/settings/autofill_page/autofill_page.html.ts
-@@ -64,11 +64,15 @@ export function getHtml(this: SettingsAutofillPageElement) {
+@@ -63,11 +63,15 @@ export function getHtml(this: SettingsAutofillPageElement) {
    ` : ''}
  </div>
  
@@ -20,7 +20,7 @@
          @click="${this.onPasswordManagerRelatedServiceClick_}"
 --- a/chrome/browser/resources/settings/people_page/people_page.html.ts
 +++ b/chrome/browser/resources/settings/people_page/people_page.html.ts
-@@ -10,7 +10,9 @@ import type {SettingsPeoplePageElement} from './people_page.js';
+@@ -9,7 +9,9 @@ import type {SettingsPeoplePageElement} from './people_page.js';
  
  export function getHtml(this: SettingsPeoplePageElement) {
    return html`<!--_html_template_start_-->
@@ -28,7 +28,7 @@
 +<settings-firefox-sync></settings-firefox-sync>
 +<!-- Google's account and services; Import is on the Sync card. -->
 +<settings-section page-title="$i18n{peoplePageTitle}" hidden>
-       <div>
+   <div>
  
  <if expr="not is_chromeos">
 --- a/chrome/browser/resources/settings/people_page/people_page.ts

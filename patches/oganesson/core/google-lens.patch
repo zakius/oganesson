@@ -3,7 +3,7 @@
 # unless the engine's own item goes to Lens already. Logic in src/.../tab_contents/google_lens.h.
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -143,6 +143,7 @@
+@@ -144,6 +144,7 @@
  #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_bubble.h"
  #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_sub_menu_model.h"
  #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
@@ -11,10 +11,10 @@
  #include "chrome/browser/ui/tabs/features.h"
  #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
  #include "chrome/browser/ui/tabs/public/tab_features.h"
-@@ -1367,6 +1368,17 @@ void RenderViewContextMenu::InitMenu() {
-     if (content_type_->SupportsGroup(
-             ContextMenuContentType::ITEM_GROUP_SEARCHWEBFORIMAGE)) {
-       AppendSearchWebForImageItems();
+@@ -1412,6 +1413,17 @@ void RenderViewContextMenu::InitMenu() {
+         content_type_->SupportsGroup(
+             ContextMenuContentType::ITEM_GROUP_GLICSHAREIMAGE)) {
+       AppendGlicShareImageItem();
 +      if (params_.has_image_contents && IsSearchAllowedByPolicy() &&
 +          GetBrowser() &&
 +          google_lens::OfferItem(*GetProfile()->GetPrefs(),
@@ -31,7 +31,7 @@
      if (content_type_->SupportsGroup(
 --- a/chrome/browser/resources/settings/search_page/search_page.html.ts
 +++ b/chrome/browser/resources/settings/search_page/search_page.html.ts
-@@ -61,6 +61,11 @@ export function getHtml(this: SettingsSearchPageElement) {
+@@ -64,6 +64,11 @@ export function getHtml(this: SettingsSearchPageElement) {
          label="$i18n{searchSuggestPref}"
          sub-label="$i18n{searchSuggestPrefDesc}">
      </settings-toggle-button>
@@ -53,7 +53,7 @@
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/common/chrome_render_frame.mojom.h"
  #include "chrome/common/chrome_switches.h"
-@@ -523,8 +524,15 @@ void CoreTabHelper::DoSearchByImage(
+@@ -521,8 +522,15 @@ void CoreTabHelper::DoSearchByImage(
    }
  
    TemplateURLService* template_url_service = GetTemplateURLService();

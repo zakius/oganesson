@@ -1,14 +1,14 @@
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
-@@ -41,6 +41,7 @@
+@@ -42,6 +42,7 @@
  #include "chrome/browser/ui/recently_audible_helper.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
  #include "chrome/common/pref_names.h"
  #include "chrome/common/webui_url_constants.h"
- #include "components/pref_registry/pref_registry_syncable.h"
-@@ -1126,8 +1127,13 @@ void TabsCreateFunction::OpenTabInBrowser(BrowserWindowInterface& browser,
+ #include "components/enterprise/buildflags/buildflags.h"
+@@ -1152,8 +1153,13 @@ void TabsCreateFunction::OpenTabInBrowser(BrowserWindowInterface& browser,
    options.index = index_;
    options.split_with_tab_id = split_with_tab_id_;
  
@@ -24,7 +24,7 @@
      return;
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
-@@ -381,6 +381,7 @@ if (!is_android) {
+@@ -377,6 +377,7 @@ if (!is_android) {
        "tab_close_types_data.cc",
        "tab_strip_model.cc",
        "tab_strip_model_delegate.cc",
@@ -34,7 +34,8 @@
        "tab_strip_prefs.cc",
 --- a/chrome/browser/ui/tabs/pinned_tab_codec.cc
 +++ b/chrome/browser/ui/tabs/pinned_tab_codec.cc
-@@ -83,6 +83,8 @@ void PinnedTabCodec::RegisterProfilePrefs(
+@@ -86,7 +86,9 @@ std::optional<StartupTab> DecodeTab(const base::DictValue& value) {
+ void PinnedTabCodec::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterListPref(prefs::kPinnedTabs);
 -  registry->RegisterBooleanPref(prefs::kHeliumPersistentPins, true);
@@ -47,14 +48,14 @@
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -66,6 +66,7 @@
- #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
  #include "chrome/browser/ui/tabs/helium_pins_util.h"
  #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
  #include "chrome/browser/ui/tabs/tab_change_type.h"
  #include "chrome/browser/ui/tabs/tab_close_types_data.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
-@@ -1827,7 +1828,10 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
+@@ -1926,7 +1927,10 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
    // closed we'll jump back to the parent tab.
    bool inherit_opener = (add_types & ADD_INHERIT_OPENER) == ADD_INHERIT_OPENER;
  
@@ -66,7 +67,7 @@
                                                    ui::PAGE_TRANSITION_LINK) &&
        (add_types & ADD_FORCE_INDEX) == 0) {
      // We assume tabs opened via link clicks are part of the same task as their
-@@ -6240,6 +6244,11 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6543,6 +6547,11 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
    const gfx::Range block_tabs =
        gfx::Range(start_index, start_index + block_size);
  
@@ -80,7 +81,7 @@
    // tabs the user is allowed to activate while that group is focused; when it
 --- a/chrome/browser/ui/tabs/tab_strip_model.h
 +++ b/chrome/browser/ui/tabs/tab_strip_model.h
-@@ -940,6 +940,11 @@ class TabStripModel {
+@@ -985,6 +985,11 @@ class TabStripModel {
        const content::WebContents* contents) const;
  
   private:
@@ -90,5 +91,5 @@
 +  tabs::TabHandle oganesson_next_opener_;
 +
    FRIEND_TEST_ALL_PREFIXES(TabStripModelTest, HasTabsClosedByCommand);
+   FRIEND_TEST_ALL_PREFIXES(TabStripModelTest, GetSortedIndicesForTabs);
    // Temporary private API.
-   FRIEND_TEST_ALL_PREFIXES(TabStripModelTest, FindGroupIdFor);

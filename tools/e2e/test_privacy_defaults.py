@@ -2,7 +2,7 @@
 has them.
 
 Accept-Language and navigator.languages name only the first of the user's
-languages (Helium's reduce-accept-language-headers), for a page and its
+languages (dubna/patches/accept-language.patch), for a page and its
 images. A referrer to another origin is trimmed to its origin, whatever the
 page's referrer policy (dubna/patches/referrer-trim.patch): here a page that
 asks for unsafe-url, for its images, for one redirected to another origin, for

@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/extensions/extension_action_dispatcher.h"
@@ -40,7 +41,7 @@ extensions::ExtensionAction::ShowAction RunFirefoxPageAction(
     const extensions::Extension& extension,
     const extensions::ExtensionAction& action,
     content::WebContents& web_contents) {
-  runner.GrantTabPermissions({&extension});
+  runner.GrantTabPermissions({&extension}, base::DoNothing());
   const int tab_id = sessions::SessionTabHelper::IdForTab(&web_contents).id();
   if (!action.GetIsVisible(tab_id)) {
     return extensions::ExtensionAction::ShowAction::kNone;

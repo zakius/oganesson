@@ -3,7 +3,7 @@
 # The rest of Helium's Translation section shows only while translation is on.
 --- a/chrome/browser/resources/settings/languages_page/translate_page.html.ts
 +++ b/chrome/browser/resources/settings/languages_page/translate_page.html.ts
-@@ -12,6 +12,27 @@
+@@ -12,6 +12,27 @@ export function getHtml(this: SettingsTranslatePageElement) {
    return html`<!--_html_template_start_-->
  ${loadTimeData.getBoolean('enableHeliumTranslate') ? html`
  <settings-section page-title="$i18n{translatePageTitle}">
@@ -28,20 +28,20 @@
 +    </controlled-radio-button>
 +  </settings-radio-group>
 +</div>
- <settings-toggle-button id="offerTranslateOtherLanguages"
-     pref-key="translate.enabled"
-     label="$i18n{offerToEnableTranslate}"
-@@ -109,6 +130,7 @@
-       @languages-added="${this.onNeverTranslateLanguagesAdded_}">
-   </settings-add-languages-dialog>
- ` : ''}
+   <settings-toggle-button id="offerTranslateOtherLanguages"
+       pref-key="translate.enabled" label="$i18n{offerToEnableTranslate}"
+       sub-label="$i18n{offerToEnableTranslateSublabel}"
+@@ -109,6 +130,7 @@ ${loadTimeData.getBoolean('enableHeliumTranslate') ? html`
+         @languages-added="${this.onNeverTranslateLanguagesAdded_}">
+     </settings-add-languages-dialog>
+   ` : ''}
 +</cr-collapse>
  </settings-section>
  ` : ''}
  <!--_html_template_end_-->`;
 --- a/chrome/browser/resources/settings/languages_page/translate_page.ts
 +++ b/chrome/browser/resources/settings/languages_page/translate_page.ts
-@@ -13,6 +13,8 @@
+@@ -13,6 +13,8 @@ import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
  import 'chrome://resources/cr_elements/icons.html.js';
  import './add_languages_dialog.js';
  import './languages.js';
@@ -50,7 +50,7 @@
  import '../controls/settings_toggle_button.js';
  import '../icons.html.js';
  import '../settings_page/settings_section.js';
-@@ -67,6 +69,7 @@
+@@ -67,6 +69,7 @@ export class SettingsTranslatePageElement extends
        showAddNeverTranslateDialog_: {type: Boolean},
        addLanguagesDialogLanguages_: {type: Array},
        translateEnabledPref_: {type: Object},
@@ -58,7 +58,7 @@
      };
    }
  
-@@ -79,6 +82,8 @@
+@@ -79,6 +82,8 @@ export class SettingsTranslatePageElement extends
        chrome.languageSettingsPrivate.Language[] = [];
    protected accessor translateEnabledPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
@@ -67,7 +67,7 @@
    protected accessor showAddAlwaysTranslateDialog_: boolean = false;
    protected accessor showAddNeverTranslateDialog_: boolean = false;
    protected accessor addLanguagesDialogLanguages_:
-@@ -93,6 +98,7 @@
+@@ -93,6 +98,7 @@ export class SettingsTranslatePageElement extends
  
      this.mirrorPrefs({
        'translate.enabled': 'translateEnabledPref_',

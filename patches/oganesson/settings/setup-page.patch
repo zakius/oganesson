@@ -6,9 +6,9 @@
 # chrome://setup opens it too (firefox_about_urls.cc).
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
-@@ -86,6 +86,8 @@ export function getHtml(this: SettingsAboutPageElement) {
-       @click="${this.onPrivacyPolicyClick_}" label="$i18n{aboutPrivacyPolicy}"
-       external></cr-link-row>
+@@ -84,6 +84,8 @@ export function getHtml(this: SettingsAboutPageElement) {
+       external>
+   </cr-link-row>
  </if>
 +  <cr-link-row class="hr" id="runSetup" @click="${this.onRunSetupClick_}"
 +      label="$i18n{setupRunAgain}"></cr-link-row>
@@ -26,7 +26,7 @@
  import {RelaunchMixinLit, RestartType} from '../relaunch_mixin_lit.js';
  import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
  
-@@ -335,6 +337,11 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
+@@ -339,6 +341,11 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
          });
    }
  
@@ -40,7 +40,7 @@
      this.aboutBrowserProxy_.openFeedbackDialog();
 --- a/chrome/browser/resources/settings/lazy_load.ts
 +++ b/chrome/browser/resources/settings/lazy_load.ts
-@@ -33,6 +33,7 @@ import './privacy_page/privacy_guide/privacy_guide_page.js';
+@@ -35,6 +35,7 @@ import './privacy_page/privacy_guide/privacy_guide_page.js';
  import './privacy_page/security/security_keys_subpage.js';
  import './privacy_page/security/security_page.js';
  import './privacy_page/browser_traffic_page.js';
@@ -50,7 +50,7 @@
  import './safety_hub/safety_hub_page.js';
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -153,6 +153,8 @@ function createRoutes(): SettingsRoutes {
+@@ -185,6 +185,8 @@ function createRoutes(): SettingsRoutes {
  
    r.ABOUT = r.BASIC.createSection(
        '/help', 'about', loadTimeData.getString('aboutPageTitle'));
@@ -61,7 +61,7 @@
    r.SEARCH = r.BASIC.createSection(
 --- a/chrome/browser/resources/settings/router.ts
 +++ b/chrome/browser/resources/settings/router.ts
-@@ -61,6 +61,7 @@ export interface SettingsRoutes {
+@@ -64,6 +64,7 @@ export interface SettingsRoutes {
    SEARCH_ENGINES: Route;
    SECURITY: Route;
    SECURITY_KEYS: Route;
@@ -69,30 +69,33 @@
    SHOPPING: Route;
    SITE_SETTINGS: Route;
    SITE_SETTINGS_ADS: Route;
---- a/chrome/browser/resources/settings/settings_ui/settings_ui.html
-+++ b/chrome/browser/resources/settings/settings_ui/settings_ui.html
-@@ -1,4 +1,4 @@
--    <cr-toolbar id="toolbar"
-+    <cr-toolbar id="toolbar" ?hidden="${this.setup_}"
-         page-name="$i18n{settings}"
-         clear-label="$i18n{clearSearch}"
-         autofocus
-@@ -24,7 +24,11 @@
-         </cr-lazy-render-lit>
-       </div>
-     </cr-drawer>
--    <div id="container" class="no-outline cr-scrollable">
-+    ${this.setup_ ? html`
-+      <settings-setup-page class="cr-scrollable" style="flex: 1; overflow: auto">
-+      </settings-setup-page>
-+    ` : ''}
-+    <div id="container" class="no-outline cr-scrollable" ?hidden="${this.setup_}">
-       <div id="scrollableShadow" class="cr-scrollable-top-shadow"></div>
-       <div id="left"
-           ?hidden="${this.getLeftMenuHidden_()}"
+--- a/chrome/browser/resources/settings/settings_ui/settings_ui.html.ts
++++ b/chrome/browser/resources/settings/settings_ui/settings_ui.html.ts
+@@ -8,7 +8,7 @@ import type {SettingsUiElement} from './settings_ui.js';
+ 
+ export function getHtml(this: SettingsUiElement) {
+   return html`<!--_html_template_start_-->
+-<cr-toolbar id="toolbar" page-name="$i18n{settings}"
++<cr-toolbar id="toolbar" ?hidden="${this.setup_}" page-name="$i18n{settings}"
+     clear-label="$i18n{clearSearch}" autofocus
+     search-prompt="$i18n{searchPrompt}"
+     @cr-toolbar-menu-click="${this.onCrToolbarMenuClick_}"
+@@ -33,7 +33,11 @@ ${this.isSettingsSearch2026Enabled_ ? html`
+     </cr-lazy-render-lit>
+   </div>
+ </cr-drawer>
+-<div id="container" class="no-outline cr-scrollable">
++${this.setup_ ? html`
++  <settings-setup-page class="cr-scrollable" style="flex: 1; overflow: auto">
++  </settings-setup-page>
++` : ''}
++<div id="container" class="no-outline cr-scrollable" ?hidden="${this.setup_}">
+   <div id="scrollableShadow" class="cr-scrollable-top-shadow"></div>
+   <div id="left" ?hidden="${this.getLeftMenuHidden_()}"
+       ?collapsed="${this.getLeftMenuCollapsed_()}">
 --- a/chrome/browser/resources/settings/settings_ui/settings_ui.ts
 +++ b/chrome/browser/resources/settings/settings_ui/settings_ui.ts
-@@ -74,6 +74,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
+@@ -76,6 +76,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
  
    static override get properties() {
      return {
@@ -101,7 +104,7 @@
        toolbarSpinnerActive_: {type: Boolean},
        narrow_: {type: Boolean},
        lastSearchQuery_: {type: String},
-@@ -91,6 +93,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
+@@ -94,6 +96,8 @@ export class SettingsUiElement extends SettingsUiElementBase {
  
    private activeTimer_: ActiveTimer|null = null;
  
@@ -110,7 +113,7 @@
    private searchMetricsRecorder_: SearchMetricsRecorder =
        new SearchMetricsRecorder();
  
-@@ -187,6 +191,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
+@@ -191,6 +195,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
    }
  
    override currentRouteChanged(route: Route) {
@@ -120,7 +123,15 @@
  
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -62,6 +62,7 @@
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+ #include "chrome/browser/defaults.h"
++#include "chrome/browser/first_run/first_run.h"
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+@@ -64,6 +65,7 @@
  #include "chrome/common/chrome_version.h"
  #include "chrome/common/pref_names.h"
  #include "chrome/common/webui_url_constants.h"
@@ -128,7 +139,7 @@
  #include "components/custom_handlers/protocol_handler_registry.h"
  #include "components/helium_services/pref_names.h"
  #include "components/prefs/pref_service.h"
-@@ -661,8 +662,13 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
+@@ -667,8 +669,13 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
    bool no_first_run =
        base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun);
    if (!is_incognito_or_guest && !no_first_run) {

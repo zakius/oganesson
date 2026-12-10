@@ -1,6 +1,6 @@
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -454,6 +454,10 @@
+@@ -466,6 +466,10 @@
  #define IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1 51040
  #define IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_MANAGE_DEVICES 51045
  #define IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_SIGN_IN 51046
@@ -13,7 +13,7 @@
  #define IDC_CONTENT_PASTE_FROM_CLIPBOARD 51037
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -138,6 +138,7 @@
+@@ -139,6 +139,7 @@
  #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
  #include "chrome/browser/ui/read_anything/read_anything_controller.h"
  #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
@@ -21,7 +21,7 @@
  #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_bubble.h"
  #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_sub_menu_model.h"
  #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
-@@ -2212,6 +2213,12 @@ void RenderViewContextMenu::AppendLinkItems() {
+@@ -2256,6 +2257,12 @@ void RenderViewContextMenu::AppendLinkItems() {
                              embedder_web_contents_, params_.link_url)) {
        AppendSendTabToSelfItem(/*add_separator=*/false);
      }
@@ -34,7 +34,7 @@
  
      // Place QR Generator close to send-tab-to-self feature for link images.
      if (params_.has_image_contents) {
-@@ -2694,6 +2701,13 @@ void RenderViewContextMenu::AppendPageItems() {
+@@ -2766,6 +2773,13 @@ void RenderViewContextMenu::AppendPageItems() {
          send_tab_to_self::ShouldDisplayEntryPoint(embedder_web_contents_)) {
        AppendSendTabToSelfItem(/*add_separator=*/false);
      }
@@ -48,7 +48,7 @@
  
      // Create QR code for this page
      AppendQRCodeGeneratorItem(/*for_image=*/false, /*draw_icon=*/true,
-@@ -2780,6 +2794,14 @@ void RenderViewContextMenu::AppendPageItems() {
+@@ -2853,6 +2867,14 @@ void RenderViewContextMenu::AppendPageItems() {
      AppendSendTabToSelfItem(/*add_separator=*/!has_sharing_menu_items);
      has_sharing_menu_items = true;
    }
@@ -76,16 +76,18 @@
  namespace content {
  class NavigationHandle;
  class RenderFrameHost;
-@@ -651,4 +655,6 @@ class RenderViewContextMenu
+@@ -665,6 +669,8 @@ class RenderViewContextMenu
    // Whether the "Paste and Match Style" menu item should be enabled.
    const bool is_paste_and_match_style_enabled_;
-+
-+  std::unique_ptr<firefox_sync::SendToDeviceMenu> send_to_device_menu_;
  
++  std::unique_ptr<firefox_sync::SendToDeviceMenu> send_to_device_menu_;
++
    std::unique_ptr<ui::SimpleMenuModel> send_tab_to_self_submenu_;
+ 
+   //  Used for CTR metrics of menu item for opening Glic.
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
-@@ -29,7 +29,9 @@
+@@ -30,7 +30,9 @@
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/color/chrome_color_id.h"
  #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
@@ -95,14 +97,14 @@
  #include "chrome/browser/ui/tabs/contextual_tasks_tab_sub_menu_model.h"
  #include "chrome/browser/ui/tabs/existing_tab_group_sub_menu_model.h"
  #include "chrome/browser/ui/tabs/existing_window_sub_menu_model.h"
-@@ -658,6 +660,17 @@ void TabMenuModel::Build(int index) {
+@@ -660,6 +662,17 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    if (display_send_to_self) {
-     BuildSendTabToSelfItem(index, indices);
+     BuildSendTabToSelfItem(context_tab, tabs);
    }
 +  {
 +    std::vector<firefox_sync::SendToDeviceMenu::Page> pages;
-+    for (int i : indices) {
-+      content::WebContents* contents = tab_strip_->GetWebContentsAt(i);
++    for (const tabs::TabHandle& handle : tabs) {
++      content::WebContents* contents = handle.Get()->GetContents();
 +      pages.push_back({contents->GetVisibleURL(),
 +                       base::UTF16ToUTF8(contents->GetTitle())});
 +    }
@@ -115,7 +117,7 @@
  #if BUILDFLAG(ENABLE_EXTENSIONS)
 --- a/chrome/browser/ui/tabs/tab_menu_model.h
 +++ b/chrome/browser/ui/tabs/tab_menu_model.h
-@@ -13,6 +13,10 @@
+@@ -15,6 +15,10 @@
  #include "ui/base/interaction/element_identifier.h"
  #include "ui/menus/simple_menu_model.h"
  
@@ -126,7 +128,7 @@
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  namespace extensions {
  class ContextMenuMatcher;
-@@ -106,6 +110,7 @@ class TabMenuModel : public ui::SimpleMenuModel {
+@@ -108,6 +112,7 @@ class TabMenuModel : public ui::SimpleMenuModel {
    std::unique_ptr<ui::SimpleMenuModel> glic_tab_sub_menu_model_;
    std::unique_ptr<ui::SimpleMenuModel> contextual_tasks_tab_sub_menu_model_;
    std::unique_ptr<ui::SimpleMenuModel> send_tab_to_self_submenu_;

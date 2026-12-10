@@ -56,6 +56,7 @@ def git(*args, check=True, repo=None):
 def repos():
     """The Chromium checkout and the nested dependency checkouts inside it."""
     return [r for r in [src, *src.glob('third_party/*/src'), src / 'third_party/skia',
+                        src / 'third_party/depot_tools',
                         src / 'third_party/search_engines_data/resources',
                         src / 'third_party/angle', src / 'third_party/dawn', src / 'v8']
             if (r / '.git').exists()]

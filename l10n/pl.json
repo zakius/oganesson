@@ -768,5 +768,15 @@
     "name": "IDS_OGANESSON_GOOGLE_CAST_DESCRIPTION",
     "source": "Adds Cast to the menu, to show a tab or a video on a Chromecast or a TV. While it is on, the browser looks for these devices on your network; while it is off, it sends nothing there. Takes effect when the browser restarts.",
     "message": "Dodaje do menu pozycję Przesyłaj, aby pokazać kartę lub film na Chromecaście albo telewizorze. Gdy jest włączona, przeglądarka szuka takich urządzeń w Twojej sieci; gdy jest wyłączona, nic tam nie wysyła. Zmiana działa po ponownym uruchomieniu przeglądarki."
+  },
+  {
+    "name": "IDS_HELIUM_DRM_SERVICES_DISABLED",
+    "source": "Widevine can't be installed while DRM downloads are idle. Set a server or switch DRM to Direct in Browser traffic, then reload this page.",
+    "message": "Nie można zainstalować Widevine, gdy pobieranie DRM jest wstrzymane. Ustaw serwer albo przełącz DRM na Bezpośrednio w sekcji Ruch przeglądarki, a następnie odśwież tę stronę."
+  },
+  {
+    "name": "IDS_HELIUM_DRM_OPEN_SETTINGS",
+    "source": "Open Browser traffic",
+    "message": "Otwórz Ruch przeglądarki"
   }
 ]

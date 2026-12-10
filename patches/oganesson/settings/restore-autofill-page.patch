@@ -12,7 +12,7 @@
        },
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
-@@ -219,6 +219,29 @@ function createRoutes(): SettingsRoutes {
+@@ -256,6 +256,29 @@ function createRoutes(): SettingsRoutes {
      r.FONTS = r.APPEARANCE.createChild('/fonts');
    }
  
@@ -42,9 +42,9 @@
    if (visibility.privacy !== false) {
      r.PRIVACY = r.BASIC.createSection(
          '/privacy', 'privacy', loadTimeData.getString('privacyPageTitle'));
---- a/chrome/browser/resources/settings/settings_main/settings_main.html
-+++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -29,7 +29,7 @@ ${this.showResetProfileBanner_ ? html`
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -51,7 +51,7 @@ ${this.showResetProfileBanner_ ? html`
      </div>
    ` : ''}
  
@@ -53,20 +53,20 @@
      <div slot="view" id="yourSavedInfo">
        ${this.renderPlugin_(this.routes_.AUTOFILL) ? html`
          <settings-autofill-page-index ?in-search-mode="${this.inSearchMode_}">
---- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
-+++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -22,6 +22,14 @@
-           <span class="menu-label">$i18n{appearanceBehaviorPageTitle}</span>
-           <cr-ripple></cr-ripple>
-         </a>
-+        <a role="menuitem" id="autofill" href="/autofill"
-+            @click="${this.onAutofillClick_}"
-+            ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.yourSavedInfo)}"
-+            class="cr-nav-menu-item">
-+          <cr-icon icon="settings:password-manager"></cr-icon>
-+          <span class="menu-label">$i18n{autofillPageTitle}</span>
-+          <cr-ripple></cr-ripple>
-+        </a>
-         <a role="menuitem" id="privacy" href="/privacy"
-             ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.privacy)}"
-             class="cr-nav-menu-item">
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -42,6 +42,14 @@ export function getHtml(this: SettingsMenuElement) {
+       <span class="menu-label">$i18n{appearanceBehaviorPageTitle}</span>
+       <cr-ripple></cr-ripple>
+     </a>
++    <a role="menuitem" id="autofill" href="/autofill"
++        @click="${this.onAutofillClick_}"
++        ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.yourSavedInfo)}"
++        class="cr-nav-menu-item">
++      <cr-icon icon="settings:password-manager"></cr-icon>
++      <span class="menu-label">$i18n{autofillPageTitle}</span>
++      <cr-ripple></cr-ripple>
++    </a>
+     <a role="menuitem" id="privacy" href="/privacy"
+         ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.privacy)}"
+         class="cr-nav-menu-item">

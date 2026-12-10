@@ -14,7 +14,6 @@ helium/core/disable-user-education-nags.patch	Do not want
 helium/core/enable-back-to-opener.patch	Do not want
 helium/core/enable-tab-hover-cards.patch	Do not want
 helium/core/exclude-irrelevant-flags.patch	Do not want
-helium/core/fix-building-without-safebrowsing.patch	Do not want
 helium/core/fix-instance-id-stuck.patch	Do not want
 helium/core/fix-tab-sync-unreached-error.patch	Do not want
 helium/core/increase-incognito-storage-quota.patch	Do not want

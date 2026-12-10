@@ -12,6 +12,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "components/tabs/public/tab_interface.h"
 #include "ui/menus/simple_menu_model.h"
 
 class BrowserWindowInterface;
@@ -55,11 +56,11 @@ class ContainersMenu : public ui::SimpleMenuModel::Delegate {
                             content::WebContents* source,
                             const GURL& url,
                             std::unique_ptr<ContainersMenu>& slot);
-  // "Reopen in container ▸" for the tabs at `indices` of `model`.
+  // "Reopen in container ▸" for `tabs` of `model`.
   static void AppendForTabs(ui::SimpleMenuModel* menu,
                             int command_id,
                             TabStripModel* model,
-                            const std::vector<int>& indices,
+                            const std::vector<tabs::TabHandle>& tabs,
                             std::unique_ptr<ContainersMenu>& slot);
   // "New tab in container ▸" for the New Tab button of `browser`.
   static void AppendForNewTab(ui::SimpleMenuModel* menu,

@@ -7,10 +7,10 @@ while a proxied row has no server: never back to Google, never to Helium.
 user's server is plain HTTP on 127.0.0.1, which counts as localhost.
 --component-updater=fast-update makes the first check come within seconds.
 
-Widevine waits for the first page that asks for it (the EME API), then
-downloads; Linux loads it at the next start, and that tab offers a restart.
-Another key system, or chrome://media-internals, doesn't count. While the DRM
-row is On request, the page's tab offers Widevine first.
+Widevine is Helium's on demand (helium/core/drm-consent.patch): a page that
+asks for it (the EME API) gets a prompt, and only Allow downloads it, through
+the DRM row's route; Linux loads it after a relaunch, which the prompt offers.
+Another key system, or chrome://media-internals, doesn't prompt.
 """
 
 import json
@@ -76,13 +76,16 @@ class TrafficTest(BrowserTest):
         cls.google.stop()
         cls.own.stop()
 
-    def restart_with(self, traffic):
+    def restart_with(self, traffic, widevine_consent=False):
         """Restarts the browser with Local State's browser_traffic prefs set,
-        setup finished."""
+        setup finished. With widevine_consent, Widevine's install prompt was
+        allowed: the component updater has Widevine."""
         self.browser.quit()
         path = self.browser.profile / 'Local State'
         state = json.loads(path.read_text())
         state['browser_traffic'] = {'setup_finished': True, **traffic}
+        if widevine_consent:
+            state.setdefault('helium', {})['widevine_consent'] = True
         path.write_text(json.dumps(state))
         self.google.requests.clear()
         self.google.posts.clear()
@@ -185,7 +188,7 @@ class ProxyTest(TrafficTest):
     def test_proxied_components_check_the_server_only(self):
         self.restart_with({
             'server': f'http://127.0.0.1:{self.own.port}/', 'drm_needed': True,
-            **{row: {'route': 1} for row in ROWS}})
+            **{row: {'route': 1} for row in ROWS}}, widevine_consent=True)
         wait_for(lambda: self.own.requests.count('/com') >= 2, timeout=120,
                  what="both component rows' checks at the user's server")
         self.assertEqual(self.google.requests, [])
@@ -221,6 +224,30 @@ class DrmTest(TrafficTest):
     def ask_for_drm(self):
         return self.browser.new_tab(f'http://127.0.0.1:{self.site.port}/drm.html')
 
+    def buttons(self, text):
+        return [v for v in self.browser.views('MdTextButton', Text=text) if v.visible]
+
+    def wait_button(self, text, timeout=30):
+        return self.browser.wait_settled(lambda: (self.buttons(text) or [None])[0],
+                                         timeout=timeout, what=f'the {text} button')
+
+    def click_button(self, text, timeout=30):
+        """Clicks the prompt's button until it takes, as a user would: the
+        prompt ignores a click that comes soon after it shows or changes, or
+        that activates its window (views' input protection)."""
+        button = self.wait_button(text, timeout)
+        for _ in range(5):
+            time.sleep(1)
+            self.browser.click_view(button)
+            time.sleep(1)
+            if not self.buttons(text):
+                return
+        self.fail(f'{text} took no click')
+
+    def allow(self):
+        """Allow in Widevine's install prompt (helium_widevine_permission.cc)."""
+        self.click_button('Allow')
+
     def wait_for_certificates(self):
         """Waits for the certificate components' first check: the component
         updater is running."""
@@ -228,19 +255,24 @@ class DrmTest(TrafficTest):
                  timeout=120, what="the certificate components' check")
 
 
-class DrmOnDemandTest(DrmTest):
+class DrmConsentTest(DrmTest):
 
-    def test_widevine_waits_for_a_page(self):
+    def test_widevine_waits_for_allow(self):
         self.wait_for_certificates()
-        # Widevine's row used to be checked with them, in the same second.
         time.sleep(10)
         self.assertFalse(self.widevine_checked())
         page = self.ask_for_drm()
-        wait_for(self.widevine_checked, timeout=60,
-                 what="Widevine's check once the page asked")
-        # Google's stand-in has no update: the page learns there's no Widevine.
+        self.wait_button('Allow')
+        # The page learns at once that there's no Widevine.
         self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
                          'NotSupportedError')
+        time.sleep(10)
+        self.assertFalse(self.widevine_checked())
+        self.allow()
+        wait_for(self.widevine_checked, timeout=60, what="Widevine's check after Allow")
+        self.assertEqual(self.own.requests, [])
+        # Google's stand-in has no update: the prompt offers to try again.
+        self.wait_button('Retry', timeout=60)
 
 
 class DrmOtherKeySystemsTest(DrmTest):
@@ -253,23 +285,32 @@ class DrmOtherKeySystemsTest(DrmTest):
         self.browser.new_tab('chrome://media-internals/#cdms')
         time.sleep(20)
         self.assertFalse(self.widevine_checked())
+        self.assertFalse(self.buttons('Allow'))
 
 
-class DrmOnRequestTest(DrmTest):
+class DrmProxiedTest(DrmTest):
 
-    def test_page_offers_widevine(self):
-        self.restart_with({'drm': {'download': 1}})
-        self.wait_for_certificates()
-        page = self.ask_for_drm()
-        button = self.browser.wait_view(
-            'MdTextButton', timeout=30, match=lambda v: v['Text'] == 'Download')
-        # Linux answers at once: no Widevine yet.
-        self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
-                         'NotSupportedError')
-        time.sleep(10)
+    def test_allow_checks_the_server(self):
+        self.restart_with({'server': f'http://127.0.0.1:{self.own.port}/',
+                           'drm': {'route': 1}})
+        self.ask_for_drm()
+        self.allow()
+        wait_for(lambda: any(WIDEVINE.encode() in body for body in self.own.posts),
+                 timeout=60, what="Widevine's check at the user's server")
         self.assertFalse(self.widevine_checked())
-        self.browser.click_view(button)
-        wait_for(self.widevine_checked, timeout=60, what="Widevine's check after Download")
+
+
+class DrmIdleTest(DrmTest):
+
+    def test_allow_without_a_server_points_to_browser_traffic(self):
+        self.restart_with({'drm': {'route': 1}})
+        self.ask_for_drm()
+        self.allow()
+        self.click_button('Open Browser traffic')
+        self.browser.page('chrome://settings/updates', timeout=30)
+        time.sleep(5)
+        self.assertFalse(self.widevine_checked())
+        self.assertEqual(self.own.requests, [])
 
 
 class DrmDownloadTest(DrmTest):
@@ -298,49 +339,23 @@ class DrmDownloadTest(DrmTest):
             cls.forwarded.append(False)
             return 503, {}, b''
 
-    def test_page_gets_widevine_after_a_restart(self):
+    def test_page_gets_widevine_after_a_relaunch(self):
         self.ask_for_drm()
+        self.allow()
         wait_for(lambda: self.forwarded, timeout=60, what="Widevine's check")
         if not self.forwarded[0]:
             self.skipTest("Google's update server is unreachable")
         wait_for(lambda: list((self.browser.profile / 'WidevineCdm').glob('*/manifest.json')),
                  timeout=300, what='Widevine downloaded and installed')
-        self.browser.wait_view('MdTextButton', timeout=30,
-                               match=lambda v: v['Text'] == 'Restart')
-        # An Incognito window opened since the notice showed: the restart
-        # first warns that it won't come back. The new window goes below the
-        # notice, which a click must reach.
-        before = {t['id'] for t in self.browser.targets()}
-        self.browser.key('ctrl+shift+n')
-        incognito = wait_for(lambda: next((t for t in self.browser.targets()
-                                           if t['type'] == 'page' and t['id'] not in before),
-                                          None), what='the Incognito window')
-        window = self.browser.browser_call('Browser.getWindowForTarget',
-                                           targetId=incognito['id'])['windowId']
-        self.browser.browser_call('Browser.setWindowBounds', windowId=window,
-                                  bounds={'windowState': 'normal'})
-        self.browser.browser_call('Browser.setWindowBounds', windowId=window,
-                                  bounds={'left': 0, 'top': 600, 'width': 1300, 'height': 300})
-        wait_for(lambda: self.browser.browser_call('Browser.getWindowBounds', windowId=window)
-                 ['bounds']['top'] == 600, what='the Incognito window moved')
-
-        def restart_buttons():
-            return [v for v in self.browser.views('MdTextButton', Text='Restart') if v.visible]
-
-        def warned():
-            return (len(restart_buttons()) == 1
-                    and any('Incognito windows close' in v.props.get('Text', '')
-                            for v in self.browser.views('Label') if v.visible))
-
-        self.browser.click_view(restart_buttons()[0])
-        button = self.browser.wait_settled(lambda: warned() and restart_buttons()[0],
-                                           timeout=30, what="the notice's Incognito warning")
-        self.browser.click_view(button)
+        # One click, past the prompt's input protection (click_button): it
+        # ends this browser.
+        relaunch = self.wait_button('Relaunch', timeout=60)
+        time.sleep(2)
+        self.browser.click_view(relaunch)
         self.browser.follow_relaunch()
         page = self.browser.page('/drm.html', timeout=60)
         self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
                          'granted')
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,6 +1,6 @@
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -330,6 +330,8 @@
+@@ -340,6 +340,8 @@
  #define IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW 50111
  #define IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST 50112
  #define IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED 50113
@@ -17,9 +17,9 @@
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 +#include "chrome/browser/ui/web_applications/out_of_scope_links.h"
  #include "chrome/browser/ui/webauthn/context_menu_helper.h"
+ #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
  #include "chrome/browser/ui/webui/history/foreign_session_handler.h"
- #include "chrome/browser/user_education/user_education_service.h"
-@@ -788,6 +789,11 @@ int CollapseCommandsForUMA(int id) {
+@@ -813,6 +814,11 @@ int CollapseCommandsForUMA(int id) {
      return IDC_OPEN_LINK_IN_PROFILE_FIRST;
    }
  
@@ -31,7 +31,7 @@
    return id;
  }
  
-@@ -2029,6 +2035,11 @@ void RenderViewContextMenu::AppendLinkItems() {
+@@ -2069,6 +2075,11 @@ void RenderViewContextMenu::AppendLinkItems() {
                   : IDS_CONTENT_CONTEXT_OPENLINKNEWTAB);
      }
  
@@ -43,7 +43,7 @@
      if (show_open_in_new_window) {
        AddItemWithOptionalIcon(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
                                IDS_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
-@@ -3776,6 +3787,8 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
+@@ -3865,6 +3876,8 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
      case IDC_CONTENT_CONTEXT_VIDEO_FRAME:
      case IDC_SPELLCHECK_MENU:
      case IDC_CONTENT_CONTEXT_OPENLINKWITH:
@@ -52,7 +52,7 @@
      case IDC_CONTENT_CONTEXT_PROTOCOL_HANDLER_SETTINGS:
      case IDC_CONTENT_CONTEXT_GENERATEPASSWORD:
      case IDC_CONTENT_CONTEXT_SHOWALLSAVEDPASSWORDS:
-@@ -3947,6 +3960,13 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4037,6 +4050,13 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
    }
  
    switch (id) {
@@ -64,8 +64,8 @@
 +      break;
 +
      case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB: {
-       WindowOpenDisposition new_tab_disposition =
-           WindowOpenDisposition::kNewBackgroundTab;
+       ui::mojom::WindowOpenDisposition new_tab_disposition =
+           ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
 --- a/chrome/browser/resources/app_settings/BUILD.gn
 +++ b/chrome/browser/resources/app_settings/BUILD.gn
 @@ -28,6 +28,10 @@ build_webui("build") {
@@ -109,7 +109,7 @@
  import './icons.html.js';
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-@@ -55,6 +55,7 @@
+@@ -56,6 +56,7 @@
  #include "chrome/browser/ui/views/frame/contents_web_view.h"
  #include "chrome/browser/ui/views/status_bubble_views.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
@@ -117,7 +117,7 @@
  #include "chrome/browser/web_applications/web_app_provider.h"
  #include "chrome/browser/web_applications/web_app_registrar.h"
  #include "chrome/browser/web_applications/web_app_tab_helper.h"
-@@ -549,6 +550,10 @@ content::PreloadingEligibility
+@@ -584,6 +585,10 @@ content::PreloadingEligibility
  BrowserWebContentsDelegate::IsPrerender2Supported(
      content::WebContents& web_contents,
      content::PreloadingTriggerType trigger_type) {
@@ -130,16 +130,16 @@
    return prefetch::IsSomePreloadingEnabled(*profile->GetPrefs());
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -52,6 +52,7 @@
- #include "chrome/browser/ui/views/frame/browser_view.h"
+@@ -55,6 +55,7 @@
+ #include "chrome/browser/ui/waap/window_creation.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/browser/ui/web_applications/navigation_capturing_process.h"
 +#include "chrome/browser/ui/web_applications/out_of_scope_links.h"
  #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
  #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
  #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
-@@ -935,6 +936,10 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
-         params->source_contents, contents_to_navigate_or_insert);
+@@ -962,6 +963,10 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+     }
    }
  
 +  if (web_app::MaybeOpenNewContentsOutsideApp(*params)) {
@@ -151,7 +151,7 @@
    std::unique_ptr<web_app::NavigationCapturingProcess> app_navigation =
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -215,6 +215,18 @@ BrowserWindowInterface* GetExistingBrowserForOpenBehavior(
+@@ -219,6 +219,18 @@ BrowserWindowInterface* GetExistingBrowserForOpenBehavior(
    }
  #endif  // BUILDFLAG(IS_LINUX)
  
@@ -172,7 +172,7 @@
  
 --- a/chrome/browser/ui/web_applications/BUILD.gn
 +++ b/chrome/browser/ui/web_applications/BUILD.gn
-@@ -161,6 +161,7 @@ source_set("impl") {
+@@ -183,6 +183,7 @@ source_set("impl") {
        "diagnostics/web_app_icon_health_checks.cc",
        "navigation_capturing_process.cc",
        "navigation_capturing_redirection_throttle.cc",
@@ -227,7 +227,7 @@
  #include "chrome/browser/web_applications/web_app.h"
  #include "chrome/browser/web_applications/web_app_registrar.h"
  #include "chrome/browser/web_applications/web_app_tab_helper.h"
-@@ -234,6 +235,8 @@ content::WebContents* WebAppLaunchProcess::Run() {
+@@ -239,6 +240,8 @@ content::WebContents* WebAppLaunchProcess::Run() {
      // file handle exists if we are resetting the URL. Thus, reset to only a
      // regular launch.
      is_file_handling = false;
@@ -236,7 +236,7 @@
    }
  
    BrowserWindowInterface* browser = MaybeFindBrowserForLaunch();
-@@ -283,7 +286,10 @@ content::WebContents* WebAppLaunchProcess::Run() {
+@@ -288,7 +291,10 @@ content::WebContents* WebAppLaunchProcess::Run() {
    bool app_wants_focus_existing_without_navigation =
        GetLaunchHandler().NeverNavigateExistingClients() ||
        registrar_->IsPreventCloseEnabled(params_->app_id);
@@ -248,7 +248,7 @@
      auto* tab_helper = WebAppTabHelper::FromWebContents(existing_tab);
      if (tab_helper->pending_launch_app_id() == params_->app_id) {
        // This WebContents is already handling a launch for this app. It may
-@@ -394,7 +400,9 @@ std::tuple<GURL, bool /*is_file_handling*/> WebAppLaunchProcess::GetLaunchUrl(
+@@ -399,7 +405,9 @@ std::tuple<GURL, bool /*is_file_handling*/> WebAppLaunchProcess::GetLaunchUrl(
      launch_url = web_app_->note_taking_new_note_url();
    } else {
      // This is a default launch.
@@ -400,7 +400,7 @@
    }
 --- a/chrome/browser/webapps/webapps_client_desktop.cc
 +++ b/chrome/browser/webapps/webapps_client_desktop.cc
-@@ -175,9 +175,23 @@ bool WebappsClientDesktop::IsAppFullyInstalledForSiteUrl(
+@@ -176,9 +176,23 @@ bool WebappsClientDesktop::IsAppFullyInstalledForSiteUrl(
      content::BrowserContext* browser_context,
      const GURL& site_url) const {
    CHECK(browser_context);

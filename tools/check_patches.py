@@ -217,6 +217,9 @@ def main():
     for folder, url, key in (
             ('third_party/boringssl/src', 'https://boringssl.googlesource.com/boringssl',
              r"'boringssl_revision': '([0-9a-f]+)'"),
+            ('third_party/depot_tools',
+             'https://chromium.googlesource.com/chromium/tools/depot_tools.git',
+             r"'src/third_party/depot_tools':.*?'([0-9a-f]{40})'"),
             ('third_party/devtools-frontend/src',
              'https://chromium.googlesource.com/devtools/devtools-frontend',
              r"'devtools_frontend_revision': '([0-9a-f]+)'"),
