@@ -1,4 +1,4 @@
-# Ctrl+Tab's recent-order cycle keeps tabs, not indices, so it goes on when a tab closes, opens
+# Ctrl+Tab's recent-order cycle keeps tabs, not indices, so it goes on from the active tab when a tab closes, opens
 # or moves during the cycle; Helium's reset of the cycle on those changes goes.
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
@@ -20,7 +20,7 @@
                });
  
      if (BrowserView* browser_view =
-@@ -4982,6 +4982,15 @@ void TabStripModel::SelectMRUTab(TabRelativeDirection direction,
+@@ -4982,6 +4982,22 @@ void TabStripModel::SelectMRUTab(TabRelativeDirection direction,
      }
    }
  
@@ -31,6 +31,13 @@
 +  });
 +  if (mru_cycle_list_.empty()) {
 +    return;
++  }
++  // A close may have activated another tab: step on from the active one.
++  if (tabs::TabInterface* active = GetActiveTab()) {
++    auto it = std::ranges::find(mru_cycle_list_, active->GetHandle());
++    if (it != mru_cycle_list_.end()) {
++      std::rotate(mru_cycle_list_.begin(), it, mru_cycle_list_.end());
++    }
 +  }
 +
    if (direction == TabRelativeDirection::kNext) {

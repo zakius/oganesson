@@ -53,14 +53,17 @@ reset_tree() {
     # third_party/wayland-protocols/kde to kde/src), and gclient leaves the old
     # checkout's .git: cleaning that repo would delete the new checkout's files.
     # A dependency is a gitlink in the repo around it, so a nested repo whose
-    # surrounding repo tracks files inside it is such a leftover. Shallow first,
-    # so a leftover around a real checkout goes before that checkout is judged.
-    local git_dir repo parent
+    # surrounding repo tracks anything inside it, a file or a deeper gitlink, is
+    # such a leftover. Shallow first, so a leftover around a real checkout goes
+    # before that checkout is judged.
+    local git_dir repo parent rel
     while read -r git_dir; do
         repo="${git_dir%/.git}"
         parent="$(git -C "$repo/.." rev-parse --show-toplevel)"
-        if git -C "$parent" ls-files -s -- "$(realpath --relative-to="$parent" "$repo")" |
-            grep -qv '^160000 '; then
+        rel="$(realpath --relative-to="$parent" "$repo")"
+        if git -C "$parent" ls-files -s -- "$rel" | awk -F'\t' -v rel="$rel" \
+            '{ split($1, entry, " ") } entry[1] != "160000" || $2 != rel { found = 1 }
+             END { exit !found }'; then
             echo "Removing a checkout Chromium moved: $repo/.git"
             rm -rf "$repo/.git"
         fi

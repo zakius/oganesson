@@ -275,6 +275,29 @@ class DrmConsentTest(DrmTest):
         self.wait_button('Retry', timeout=60)
 
 
+class DrmOnRequestTest(DrmTest):
+
+    def test_allowed_widevine_waits_for_update_now(self):
+        self.restart_with({'drm_needed': True, 'drm': {'download': 1}},
+                          widevine_consent=True)
+        self.wait_for_certificates()
+        time.sleep(10)
+        self.assertFalse(self.widevine_checked())
+
+
+class DrmFromBeforeConsentTest(DrmTest):
+
+    def test_earlier_need_counts_as_consent(self):
+        """A profile from before Chromium 159, whose Widevine came with
+        Automatic once a page asked, keeps it: Helium's install would delete
+        one it has no consent for."""
+        self.restart_with({'drm_needed': True})
+        self.browser.quit()
+        state = json.loads((self.browser.profile / 'Local State').read_text())
+        self.browser.start()
+        self.assertTrue(state.get('helium', {}).get('widevine_consent'))
+
+
 class DrmOtherKeySystemsTest(DrmTest):
 
     def test_clear_key_and_media_internals_dont_count(self):
