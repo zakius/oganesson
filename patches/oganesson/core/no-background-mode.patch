@@ -3,7 +3,7 @@
 # isn't registered without it.
 --- a/chrome/browser/extensions/BUILD.gn
 +++ b/chrome/browser/extensions/BUILD.gn
-@@ -3175,14 +3175,12 @@
+@@ -3228,14 +3228,12 @@ source_set("browser_tests") {
  
      if (!is_chromeos) {
        # Chrome OS doesn't use background mode or download bubbles.
@@ -22,13 +22,12 @@
      if (use_aura) {
 --- a/chrome/browser/resources/settings/system_page/system_page.html.ts
 +++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
-@@ -20,13 +20,6 @@
+@@ -20,12 +20,6 @@ export function getHtml(this: SettingsSystemPageElement) {
      </cr-link-row>
      <div class="hr"></div>
    ` : ''}
 -<if expr="not is_macosx">
--  <settings-toggle-button
--      pref-key="background_mode.enabled"
+-  <settings-toggle-button pref-key="background_mode.enabled"
 -      label="$i18n{backgroundAppsLabel}">
 -  </settings-toggle-button>
 -  <div class="hr"></div>

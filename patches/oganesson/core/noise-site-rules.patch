@@ -3,7 +3,7 @@
 # (src/chrome/browser/content_settings/generated_helium_noise_pref.h); a pref turned on moves over once.
 --- a/chrome/browser/content_settings/BUILD.gn
 +++ b/chrome/browser/content_settings/BUILD.gn
-@@ -115,6 +115,8 @@
+@@ -115,6 +115,8 @@ source_set("impl") {
    } else {
      sources += [
        "generated_cookie_prefs.cc",
@@ -30,7 +30,7 @@
  
  #if BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/extensions/api/settings_private/chromeos_resolve_time_zone_by_geolocation_method_short.h"
-@@ -118,6 +120,8 @@
+@@ -118,6 +120,8 @@ void GeneratedPrefs::CreatePrefs() {
    prefs_[content_settings::kGeneratedJavascriptOptimizerPref] =
        std::make_unique<content_settings::GeneratedJavascriptOptimizerPref>(
            profile_);
@@ -39,31 +39,9 @@
    prefs_[kGeneratedHttpsFirstModePref] =
        std::make_unique<GeneratedHttpsFirstModePref>(profile_);
    prefs_[autofill::kGeneratedFindAndFillWithGeminiPref] =
---- a/components/content_settings/core/browser/content_settings_registry.cc
-+++ b/components/content_settings/core/browser/content_settings_registry.cc
-@@ -832,15 +832,17 @@
-            ContentSettingsInfo::INHERIT_IN_INCOGNITO,
-            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
- 
-+  // oganesson: off unless the user turns it on, for all sites or for some.
-+  // Private windows follow the default and the sites' rules too.
-   Register(ContentSettingsType::HELIUM_NOISE, "helium-noise",
--           CONTENT_SETTING_ALLOW, WebsiteSettingsInfo::UNSYNCABLE,
-+           CONTENT_SETTING_BLOCK, WebsiteSettingsInfo::UNSYNCABLE,
-            /*allowlisted_primary_schemes=*/{},
-            /*valid_settings=*/
-            {CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK},
-            WebsiteSettingsInfo::TOP_ORIGIN_ONLY_SCOPE,
-            WebsiteSettingsRegistry::DESKTOP |
-                WebsiteSettingsRegistry::PLATFORM_ANDROID,
--           ContentSettingsInfo::DONT_INHERIT_IN_INCOGNITO,
-+           ContentSettingsInfo::INHERIT_IN_INCOGNITO,
-            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
- }
- 
 --- a/chrome/browser/helium_noise/helium_noise_settings.cc
 +++ b/chrome/browser/helium_noise/helium_noise_settings.cc
-@@ -41,18 +41,28 @@
+@@ -41,18 +41,28 @@ HeliumNoiseState GetHeliumNoiseState(
      return HeliumNoiseState::kUnavailable;
    }
  
@@ -99,3 +77,25 @@
    }
  
    const ContentSetting noise_setting = settings_map->GetContentSetting(
+--- a/components/content_settings/core/browser/content_settings_registry.cc
++++ b/components/content_settings/core/browser/content_settings_registry.cc
+@@ -830,15 +830,17 @@ void ContentSettingsRegistry::Init() {
+            ContentSettingsInfo::INHERIT_IF_LESS_PERMISSIVE,
+            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_ORIGINS_ONLY);
+ 
++  // oganesson: off unless the user turns it on, for all sites or for some.
++  // Private windows follow the default and the sites' rules too.
+   Register(ContentSettingsType::HELIUM_NOISE, "helium-noise",
+-           CONTENT_SETTING_ALLOW, WebsiteSettingsInfo::UNSYNCABLE,
++           CONTENT_SETTING_BLOCK, WebsiteSettingsInfo::UNSYNCABLE,
+            /*allowlisted_primary_schemes=*/{},
+            /*valid_settings=*/
+            {CONTENT_SETTING_ALLOW, CONTENT_SETTING_BLOCK},
+            WebsiteSettingsInfo::TOP_ORIGIN_ONLY_SCOPE,
+            WebsiteSettingsRegistry::DESKTOP |
+                WebsiteSettingsRegistry::PLATFORM_ANDROID,
+-           ContentSettingsInfo::DONT_INHERIT_IN_INCOGNITO,
++           ContentSettingsInfo::INHERIT_IN_INCOGNITO,
+            PermissionSettingsInfo::EXCEPTIONS_ON_SECURE_AND_INSECURE_ORIGINS);
+ }
+ 

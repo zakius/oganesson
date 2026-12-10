@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.cc
-@@ -228,6 +228,9 @@ void PinnedToolbarActionsModel::ResetToDefault() {
+@@ -227,6 +227,9 @@ void PinnedToolbarActionsModel::ResetToDefault() {
    pref_service_->ClearPref(prefs::kShowForwardButton);
    pref_service_->ClearPref(prefs::kPinSplitTabButton);
    pref_service_->ClearPref(prefs::kPinnedActions);
@@ -10,7 +10,7 @@
  }
  
  bool PinnedToolbarActionsModel::IsDefault() const {
-@@ -239,6 +242,7 @@ bool PinnedToolbarActionsModel::IsDefault() const {
+@@ -238,6 +241,7 @@ bool PinnedToolbarActionsModel::IsDefault() const {
    return std::ranges::all_of(
        std::initializer_list{prefs::kPinnedActions, prefs::kShowHomeButton,
                              prefs::kShowForwardButton,
@@ -28,7 +28,7 @@
  #include "ui/views/view.h"
  
  using extensions::ActionInfo;
-@@ -89,6 +90,11 @@ void ExtensionActionDelegateDesktop::ShowPopup(
+@@ -91,6 +92,11 @@ void ExtensionActionDelegateDesktop::ShowPopup(
    views::BubbleBorder::Arrow arrow =
        extensions_container_views_ ? extensions_container_views_->GetPopupArrow()
                                    : views::BubbleBorder::TOP_RIGHT;
@@ -42,7 +42,7 @@
        extensions_container_views_->GetReferenceButtonForPopup(model_->GetId()),
 --- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 +++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
-@@ -43,6 +43,7 @@
+@@ -44,6 +44,7 @@
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
  #include "chrome/browser/ui/views/toolbar/toolbar_action_hover_card_controller.h"
@@ -50,7 +50,7 @@
  #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
  #include "chrome/browser/user_education/user_education_service.h"
  #include "chrome/browser/user_education/user_education_service_factory.h"
-@@ -516,7 +517,7 @@ void ExtensionsToolbarDesktop::UpdateIconVisibility(
+@@ -517,7 +518,7 @@ void ExtensionsToolbarDesktop::UpdateIconVisibility(
    }
  
    ToolbarActionView* const action_view = GetViewForId(extension_id);
@@ -59,7 +59,7 @@
      return;
    }
  
-@@ -605,6 +606,8 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
+@@ -606,6 +607,8 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
        ->SetAnchorView(app_menu_anchor_view);
    }
  
@@ -68,11 +68,12 @@
    widget->Show();
  }
  
-@@ -661,9 +664,11 @@ void ExtensionsToolbarDesktop::PopOutAction(
+@@ -662,10 +665,11 @@ void ExtensionsToolbarDesktop::PopOutAction(
  
  void ExtensionsToolbarDesktop::ReorderAllChildViews() {
    // Reorder pinned action views left-to-right.
--  const auto& pinned_action_ids = toolbar_view_model_->GetPinnedActionIds();
+-  base::span<const ToolbarActionsModel::ActionId> pinned_action_ids =
+-      toolbar_view_model_->GetPinnedActionIds();
 -  for (size_t i = 0; i < pinned_action_ids.size(); ++i) {
 -    ReorderChildView(GetViewForId(pinned_action_ids[i]), i);
 +  size_t index = 0;
@@ -83,7 +84,7 @@
    }
    if (drop_info_.get()) {
      ReorderChildView(GetViewForId(drop_info_->action_id), drop_info_->index);
-@@ -725,6 +730,13 @@ gfx::Size ExtensionsToolbarDesktop::GetToolbarActionSize() {
+@@ -727,6 +731,13 @@ gfx::Size ExtensionsToolbarDesktop::GetToolbarActionSize() {
  
  void ExtensionsToolbarDesktop::MovePinnedActionBy(const std::string& action_id,
                                                    int move_by) {
@@ -97,7 +98,7 @@
    toolbar_view_model_->MovePinnedActionBy(action_id, move_by);
  }
  
-@@ -862,7 +874,8 @@ void ExtensionsToolbarDesktop::OnActionRemoved(
+@@ -865,7 +876,8 @@ void ExtensionsToolbarDesktop::OnActionRemoved(
  
    ToolbarActionView* action_view = GetViewForId(action_id);
    if (action_view) {
@@ -107,7 +108,7 @@
      icons_.erase(action_id);
    }
  
-@@ -985,7 +998,8 @@ bool ExtensionsToolbarDesktop::AreDropTypesRequired() {
+@@ -988,7 +1000,8 @@ bool ExtensionsToolbarDesktop::AreDropTypesRequired() {
  }
  
  bool ExtensionsToolbarDesktop::CanDrop(const OSExchangeData& data) {
@@ -119,7 +120,7 @@
  void ExtensionsToolbarDesktop::OnDragEntered(const ui::DropTargetEvent& event) {
 --- a/chrome/browser/ui/views/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/views/toolbar/BUILD.gn
-@@ -202,6 +202,7 @@ source_set("impl") {
+@@ -203,6 +203,7 @@ source_set("impl") {
      "toolbar_icon_container_view.cc",
      "toolbar_ink_drop_util.cc",
      "toolbar_view.cc",
@@ -175,7 +176,7 @@
      }
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-@@ -426,6 +426,8 @@ ToolbarView::~ToolbarView() {
+@@ -421,6 +421,8 @@ ToolbarView::~ToolbarView() {
      overflow_button_->set_toolbar_controller(nullptr);
    }
  
@@ -184,7 +185,7 @@
    for (const auto& view_and_command : GetViewCommandMap()) {
      chrome::RemoveCommandObserver(browser_, view_and_command.second, this);
    }
-@@ -936,6 +938,8 @@ void ToolbarView::Init() {
+@@ -917,6 +919,8 @@ void ToolbarView::Init() {
      toolbar_webview_->ToolbarInitialized();
    }
  
@@ -195,7 +196,7 @@
  
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.h
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
-@@ -199,6 +199,10 @@ class ToolbarView : public views::AccessiblePaneView,
+@@ -201,6 +201,10 @@ class ToolbarView : public views::AccessiblePaneView,
    ExtensionsToolbarDesktop* extensions_container_for_testing() const {
      return extensions_container_;
    }
@@ -203,9 +204,9 @@
 +  ExtensionsToolbarDesktop* extensions_container() const {
 +    return extensions_container_;
 +  }
-   ToolbarButton* contextual_tasks_button() const {
-     return contextual_tasks_button_;
-   }
+   ToolbarButton* forward_button() const { return forward_; }
+   views::Button* tab_search_button();
+   // Returns the Views extensions (puzzle piece) button, or null if the toolbar
 @@ -271,6 +275,42 @@ class ToolbarView : public views::AccessiblePaneView,
    bool AcceleratorPressed(const ui::Accelerator& acc) override;
    void ChildPreferredSizeChanged(views::View* child) override;
@@ -272,7 +273,7 @@
  // Unique identifiers for categories the actions can belong to.
 --- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
 +++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
-@@ -18,6 +18,7 @@
+@@ -21,6 +21,7 @@
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom.h"
@@ -280,7 +281,7 @@
  #include "chrome/browser/ui/webui/util/image_util.h"
  #include "chrome/browser/ui/webui/webui_embedding_context.h"
  #include "chrome/common/chrome_features.h"
-@@ -301,6 +302,13 @@ CustomizeToolbarHandler::CustomizeToolbarHandler(
+@@ -286,6 +287,13 @@ CustomizeToolbarHandler::CustomizeToolbarHandler(
        base::BindRepeating(&CustomizeToolbarHandler::OnActionPinnedChanged,
                            base::Unretained(this), kActionMediaControls,
                            prefs::kShowMediaButton));
@@ -294,7 +295,7 @@
  }
  
  CustomizeToolbarHandler::~CustomizeToolbarHandler() = default;
-@@ -486,6 +494,8 @@ void CustomizeToolbarHandler::ListActions(ListActionsCallback callback) {
+@@ -471,6 +479,8 @@ void CustomizeToolbarHandler::ListActions(ListActionsCallback callback) {
    actions.push_back(std::move(media_controls_action));
    actions.push_back(std::move(avatar_action));
    actions.push_back(std::move(menu_action));
@@ -303,7 +304,7 @@
  
    const auto add_action =
        [&actions, this, &provider, scale_factor, bwi](
-@@ -613,6 +623,9 @@ void CustomizeToolbarHandler::ListCategories(ListCategoriesCallback callback) {
+@@ -598,6 +608,9 @@ void CustomizeToolbarHandler::ListCategories(ListCategoriesCallback callback) {
  void CustomizeToolbarHandler::PinAction(
      side_panel::customize_chrome::mojom::ActionId action_id,
      bool pin) {
@@ -315,7 +316,7 @@
    if (!chrome_action.has_value()) {
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -663,6 +663,13 @@ inline constexpr char kHeliumShowProgressBar[] =
+@@ -556,6 +556,13 @@ inline constexpr char kHeliumShowProgressBar[] =
  // visible on the toolbar.
  inline constexpr char kShowHomeButton[] = "browser.show_home_button";
  

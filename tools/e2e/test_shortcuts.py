@@ -92,14 +92,20 @@ class ShortcutsTest(ShortcutsTestBase):
             wait_for(lambda: self.active() == 'B', what='B, the previous tab')
             self.browser.xdotool('key', 'w')
             wait_for(lambda: len(self.pages()) == 2, what='B to close')
+            # The cycle goes on from the tab the close activated: each Tab
+            # moves to the other one.
+            after_close = self.active()
+            other = ({'A', 'C'} - {after_close}).pop()
             self.browser.xdotool('key', 'Tab')
-            wait_for(lambda: self.active() == 'C', what='C after B closed')
+            wait_for(lambda: self.active() == other, what=f'{other} after B closed')
             self.browser.xdotool('key', 'Tab')
-            wait_for(lambda: self.active() == 'A', what='A next')
+            wait_for(lambda: self.active() == after_close, what=f'{after_close} next')
         finally:
             self.browser.xdotool('keyup', 'ctrl')
+        # A new cycle starts from the most recent order.
         self.browser.key('ctrl+Tab')
-        wait_for(lambda: self.active() == 'C', what='C, the most recent tab, after Ctrl went up')
+        wait_for(lambda: self.active() == other,
+                 what=f'{other}, the most recent tab, after Ctrl went up')
 
     def test_2_record_reserved_shortcuts(self):
         settings = self.browser.new_tab('chrome://settings/system/shortcuts')

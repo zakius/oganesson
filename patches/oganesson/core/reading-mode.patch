@@ -14,14 +14,12 @@
        "accessibility/phrase_segmentation/base_phrase_segmenter.cc",
        "accessibility/phrase_segmentation/base_phrase_segmenter.h",
        "accessibility/phrase_segmentation/dependency_parser_model.cc",
-@@ -364,6 +366,23 @@ static_library("renderer") {
+@@ -364,6 +366,22 @@ static_library("renderer") {
        "accessibility/phrase_segmentation/tokenized_sentence.h",
        "accessibility/phrase_segmentation/tokenizer.cc",
        "accessibility/phrase_segmentation/tokenizer.h",
 +      "accessibility/read_anything/read_aloud_app_model.cc",
 +      "accessibility/read_anything/read_aloud_app_model.h",
-+      "accessibility/read_anything/read_aloud_traversal_utils.cc",
-+      "accessibility/read_anything/read_aloud_traversal_utils.h",
 +      "accessibility/read_anything/read_anything_app_controller.cc",
 +      "accessibility/read_anything/read_anything_app_controller.h",
 +      "accessibility/read_anything/read_anything_app_model.cc",
@@ -35,6 +33,7 @@
 +      "accessibility/read_anything/read_anything_readability_distiller.h",
 +      "accessibility/read_anything/read_anything_screen2x_distiller.cc",
 +      "accessibility/read_anything/read_anything_screen2x_distiller.h",
++      "accessibility/read_anything/read_anything_text_aligner.h",
        "media/chrome_speech_recognition_client.cc",
        "media/chrome_speech_recognition_client.h",
        "password_manager/remote_actor_credential_sharing_extension.cc",

@@ -14,7 +14,7 @@
  #include "chrome/common/pref_names.h"
  #include "components/policy/core/common/policy_pref_names.h"
  #include "components/pref_registry/pref_registry_syncable.h"
-@@ -199,6 +200,13 @@
+@@ -199,6 +200,13 @@ bool IncognitoModePrefs::ShouldLaunchIncognitoInternal(
    // the parental controls check (which can be quite slow) can be avoided
    // most of the time.
    bool forced_by_switch = command_line.HasSwitch(switches::kIncognito);
@@ -28,19 +28,19 @@
    if (for_subsequent_browsers) {
      forced_by_switch =
          forced_by_switch &&
---- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
-+++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
-@@ -26,6 +26,7 @@
-       </cr-link-row>
-     ` : ''}
-     <settings-history-saving></settings-history-saving>
-+    <settings-privacy-opt-ins></settings-privacy-opt-ins>
-     ${false ? html`
-     <cr-link-row id="thirdPartyCookiesLinkRow"
-         start-icon="privacy:cookie"
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
+@@ -32,6 +32,7 @@ export function getHtml(this: SettingsPrivacyPageElement) {
+     </cr-link-row>
+   ` : ''}
+   <settings-history-saving></settings-history-saving>
++  <settings-privacy-opt-ins></settings-privacy-opt-ins>
+   ${false ? html`
+   <cr-link-row id="thirdPartyCookiesLinkRow" start-icon="privacy:cookie"
+       class="hr" label="${this.getThirdPartyCookiesLabel_()}"
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,7 @@ import '../icons.html.js';
  import '../privacy_icons.html.js';
  import '../settings_page/settings_section.js';
  import './history_saving.js';

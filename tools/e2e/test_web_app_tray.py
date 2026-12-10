@@ -45,9 +45,10 @@ class TrayTest(WebAppTest):
             self.browser.close_target(tab)
 
     def close_app_window(self):
-        """Ctrl+Shift+W in the app window, found by its WM_CLASS instance name."""
+        """Ctrl+Shift+W in the app window, found by its WM_CLASS instance name,
+        which holds the app's ID (its desktop file's name since Chromium 159)."""
         window = wait_for(lambda: next(iter(subprocess.run(
-            ['xdotool', 'search', '--onlyvisible', '--classname', f'crx_{self.app_id}'],
+            ['xdotool', 'search', '--onlyvisible', '--classname', self.app_id],
             env=self.browser.env(), capture_output=True, text=True, check=False).stdout.split()),
             None), what='the app window')
         self.browser.xdotool('windowfocus', '--sync', window)

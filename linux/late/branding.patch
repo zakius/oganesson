@@ -1,3 +1,14 @@
+--- a/base/version_info/nix/version_extra_utils.cc
++++ b/base/version_info/nix/version_extra_utils.cc
+@@ -116,7 +116,7 @@ std::string GetDesktopName(base::Environment& env) {
+   if (!name.empty()) {
+     return name;
+   }
+-  return "helium.desktop";
++  return "oganesson.desktop";
+ #endif
+ }
+ 
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
 @@ -119,7 +119,7 @@ if (!is_android && !is_mac) {
@@ -9,7 +20,7 @@
    }
  
    executable("chrome_initial") {
-@@ -1900,20 +1900,20 @@ if (is_linux || is_chromeos) {
+@@ -1903,20 +1903,20 @@ if (is_linux || is_chromeos) {
      }
  
      extract_symbols("chrome_symbols") {
@@ -36,7 +47,7 @@
          # GYP used "ia32" so keep that naming for back-compat.
 --- a/chrome/browser/memory_details_linux.cc
 +++ b/chrome/browser/memory_details_linux.cc
-@@ -118,7 +118,7 @@ void MemoryDetails::CollectProcessData(
+@@ -117,7 +117,7 @@ void MemoryDetails::CollectProcessData(
    ProcessData current_browser =
        GetProcessDataMemoryInformation(GetAllChildren(process_map, getpid()));
    current_browser.name = base::ASCIIToUTF16(version_info::GetProductName());
@@ -47,7 +58,7 @@
         i != current_browser.processes.end(); ++i) {
 --- a/chrome/browser/shell_integration_linux.cc
 +++ b/chrome/browser/shell_integration_linux.cc
-@@ -595,7 +595,7 @@ std::string GetProgramClassClass() {
+@@ -601,7 +601,7 @@ std::string GetProgramClassClass() {
  }
  
  std::string GetIconName() {
@@ -55,18 +66,7 @@
 +  return "oganesson";
  }
  
- bool GetExistingShortcutContents(base::Environment* env,
---- a/chrome/common/channel_info_posix.cc
-+++ b/chrome/common/channel_info_posix.cc
-@@ -143,7 +143,7 @@ std::string GetDesktopName(base::Environment* env) {
-   if (name.has_value() && !name.value().empty()) {
-     return name.value();
-   }
--  return "helium.desktop";
-+  return "oganesson.desktop";
- #endif
- }
- #endif  // BUILDFLAG(IS_LINUX)
+ base::FilePath GetSnapRealHome(base::Environment* env) {
 --- a/chrome/common/chrome_paths_linux.cc
 +++ b/chrome/common/chrome_paths_linux.cc
 @@ -10,6 +10,7 @@
@@ -95,7 +95,7 @@
  
 --- a/chrome/installer/linux/BUILD.gn
 +++ b/chrome/installer/linux/BUILD.gn
-@@ -71,8 +71,8 @@ if (current_cpu == "x86") {
+@@ -74,8 +74,8 @@ if (current_cpu == "x86") {
  }
  
  packaging_files_executables = [
@@ -106,7 +106,7 @@
  ]
  
  packaging_files_shlibs = []
-@@ -206,12 +206,12 @@ action("merge_rpm_dependencies") {
+@@ -209,12 +209,12 @@ action("merge_rpm_dependencies") {
  }
  
  strip_binary("strip_chrome_binary") {
@@ -142,7 +142,7 @@
 +exec $CMD_PREFIX "$HERE/oganesson" "$@"
 --- a/components/crash/core/app/BUILD.gn
 +++ b/components/crash/core/app/BUILD.gn
-@@ -290,7 +290,7 @@ if (is_mac || is_android || is_linux || is_chromeos) {
+@@ -281,7 +281,7 @@ if (is_mac || is_android || is_linux || is_chromeos) {
    # define custom UserStreamDataSources.
    executable("chrome_crashpad_handler") {
      if (is_linux) {

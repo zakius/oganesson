@@ -10,13 +10,27 @@
 # Helium's Component update server URL flag leaves chrome://flags: its URL has no reader here, as
 # component checks go to Google's server or the user's (zakius/oganesson#170).
 # The app menu badge for Helium's schema notice shows when automatic certificate data is more than
-# a day old, and its item updates them and opens the Browser traffic page. While the DRM row is On
-# request, a page that asks for a missing Widevine gets an infobar that offers it. On Linux, which
-# loads Widevine only at startup, the active tab offers a restart after Widevine's first install
-# (infobars of our own, src/chrome/browser/browser_traffic/platform).
+# a day old, and its item updates them and opens the Browser traffic page. Widevine installation
+# and consent are Helium's own permission prompt, pointed at Browser traffic's DRM row (its
+# settings subpage, strings, and idle check).
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -6824,10 +6824,10 @@ By installing Widevine, you agree to Google's terms of use. Helium is unable to
+         Couldn't install Widevine.
+       </message>
+       <message name="IDS_HELIUM_DRM_SERVICES_DISABLED" desc="Shown in the Widevine prompt when Widevine can't be downloaded because component updates are turned off">
+-        Widevine can't be installed while component updates are turned off. Turn them on in Helium services, then reload this page.
++        Widevine can't be installed while DRM downloads are idle. Set a server or switch DRM to Direct in Browser traffic, then reload this page.
+       </message>
+       <message name="IDS_HELIUM_DRM_OPEN_SETTINGS" desc="Button in the Widevine prompt that opens the Helium services settings page, where component updates can be turned on">
+-        Open Helium services
++        Open Browser traffic
+       </message>
+       <message name="IDS_HELIUM_DRM_RELAUNCH_MESSAGE" desc="Shown in the Widevine prompt when the browser has to relaunch before it can use the installed Widevine">
+         Relaunch Helium to finish installing Widevine.
 --- a/chrome/browser/extensions/extension_service.cc
 +++ b/chrome/browser/extensions/extension_service.cc
-@@ -294,11 +294,8 @@
+@@ -294,11 +294,8 @@ ExtensionService::ExtensionService(
        prefs::kExtensionsUIDeveloperMode,
        base::BindRepeating(&ExtensionService::OnDeveloperModePrefChanged,
                            base::Unretained(this)));
@@ -43,6 +57,37 @@
      {helium::kMiddleClickAutoscrollCommandLine, "Middle Click Autoscroll",
       "Enables autoscroll on middle click. Helium flag, Chromium feature.",
       kOsDesktop,
+--- a/chrome/browser/media/helium_widevine_permission.cc
++++ b/chrome/browser/media/helium_widevine_permission.cc
+@@ -361,9 +361,14 @@ class WidevineDocument final
+   void Install() {
+     // Nothing downloads while this profile has component updates turned off.
+     // Another tab may have installed Widevine since this prompt was shown.
++    // oganesson: Widevine uses browser traffic's DRM row, not certificates.
++    const PrefService* local_state = browser_traffic::GetLocalState();
++    const bool drm_usable =
++        local_state &&
++        !browser_traffic::IsIdle(*local_state, browser_traffic::Row::kDrm);
+     if (!installing_ && component_ == Component::kMissing &&
+         !component_updater::IsWidevineReady() &&
+-        !ShouldAccessComponentUpdateService(*profile()->GetPrefs())) {
++        !drm_usable) {
+       ShowResult(Stage::kUpdatesDisabled);
+       return;
+     }
+@@ -410,7 +415,11 @@ class WidevineDocument final
+     }
+ 
+     if (!success) {
+-      ShowResult(ShouldAccessComponentUpdateService(*profile()->GetPrefs())
++      const PrefService* local_state = browser_traffic::GetLocalState();
++      const bool drm_usable =
++          local_state &&
++          !browser_traffic::IsIdle(*local_state, browser_traffic::Row::kDrm);
++      ShowResult(drm_usable
+                      ? Stage::kFailed
+                      : Stage::kUpdatesDisabled);
+       return;
 --- a/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 +++ b/chrome/browser/spellchecker/spellcheck_hunspell_dictionary.cc
 @@ -435,7 +435,14 @@ void SpellcheckHunspellDictionary::InitializeDictionaryLocationComplete(
@@ -104,7 +149,7 @@
  #include "chrome/browser/download/bubble/download_bubble_ui_controller.h"
  #include "chrome/browser/extensions/extension_util.h"
  #include "chrome/browser/file_system_access/file_system_access_features.h"
-@@ -620,8 +621,10 @@ void ShowAboutChrome(BrowserWindowInterface* browser) {
+@@ -621,8 +622,10 @@ void ShowAboutChrome(BrowserWindowInterface* browser) {
  }
  
  void ShowHeliumServices(BrowserWindowInterface* browser) {
@@ -165,7 +210,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/autofill/core/common/autofill_features.h"
  #include "components/bookmarks/common/bookmark_bar_visibility_state.h"
-@@ -2361,7 +2362,7 @@ bool AppMenuModel::AddHeliumSchemaItem() {
+@@ -2368,7 +2369,7 @@ bool AppMenuModel::AddHeliumSchemaItem() {
        omnibox::kProductChromeRefreshOldIcon, ui::kColorMenuIcon, kDefaultIconSize);
    AddItemWithIcon(
        IDC_HELIUM_SERVICES_OPEN,
@@ -174,6 +219,17 @@
        update_icon);
  
    return true;
+--- a/chrome/common/webui_url_constants.h
++++ b/chrome/common/webui_url_constants.h
+@@ -566,7 +566,7 @@ inline constexpr char kGlicEnterpriseSettingsSubpage[] = "ai/geminienterprise";
+ inline constexpr char kGlicLoginSettingsSubpage[] = "ai/gemini/login";
+ inline constexpr char kGoogleServicesSubpage[] = "googleServices";
+ inline constexpr char kHandlerSettingsSubPage[] = "handlers";
+-inline constexpr char kHeliumServicesSubPage[] = "privacy/services";
++inline constexpr char kHeliumServicesSubPage[] = "updates";
+ inline constexpr char kHelpSubPage[] = "help";
+ inline constexpr char kImportDataSubPage[] = "importData";
+ inline constexpr char kLanguageOptionsSubPage[] = "languages";
 --- a/components/helium_services/helium_services_helpers.cc
 +++ b/components/helium_services/helium_services_helpers.cc
 @@ -77,6 +77,13 @@ GURL GetServicesBaseURL(const PrefService& prefs) {
@@ -285,19 +341,6 @@
  }
  
  ServicesChangelog& GetChangelog() {
---- a/components/infobars/core/infobar_delegate.h
-+++ b/components/infobars/core/infobar_delegate.h
-@@ -213,6 +213,10 @@ class InfoBarDelegate {
-     FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS = 138,
-     PASSWORD_SAVED_INFOBAR_DELEGATE_IOS = 139,
-     CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS = 140,
-+    // oganesson: browser traffic's DRM row, on Linux.
-+    OGANESSON_DRM_RESTART_INFOBAR_DELEGATE = 141,
-+    // oganesson: browser traffic's DRM row On request.
-+    OGANESSON_DRM_PROMPT_INFOBAR_DELEGATE = 142,
-   };
-   // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:InfoBarIdentifier)
- 
 --- a/components/search_engines/template_url_bang_manager.cc
 +++ b/components/search_engines/template_url_bang_manager.cc
 @@ -12,6 +12,7 @@
@@ -406,7 +449,7 @@
    const raw_ref<PrefService> prefs_;
 --- a/components/search_engines/template_url_service.cc
 +++ b/components/search_engines/template_url_service.cc
-@@ -1747,8 +1747,19 @@ void TemplateURLService::LoadBangs() {
+@@ -1736,8 +1736,19 @@ void TemplateURLService::LoadBangs() {
                            weak_ptr_factory_.GetWeakPtr()));
  }
  
@@ -438,7 +481,7 @@
  
    // Registers a callback to be called when the service has loaded.
    //
-@@ -1005,6 +1008,8 @@ class TemplateURLService final : public WebDataServiceConsumer,
+@@ -982,6 +985,8 @@ class TemplateURLService final : public WebDataServiceConsumer,
  
    std::unique_ptr<Bangs::BangManager> bang_manager_;
    scoped_refptr<const Bangs::Catalogue> bang_catalogue_;
@@ -449,7 +492,7 @@
  
 --- a/extensions/browser/api/storage/storage_frontend.cc
 +++ b/extensions/browser/api/storage/storage_frontend.cc
-@@ -280,24 +280,6 @@
+@@ -280,24 +280,6 @@ void StorageFrontend::OnReadFinished(
  
    if (success) {
      get_result.data = result.PassSettings();

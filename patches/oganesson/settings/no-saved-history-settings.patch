@@ -1,13 +1,13 @@
---- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
-+++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
-@@ -25,6 +25,7 @@
-           role-description="$i18n{subpageArrowRoleDescription}">
-       </cr-link-row>
-     ` : ''}
-+    <settings-history-saving></settings-history-saving>
-     ${false ? html`
-     <cr-link-row id="thirdPartyCookiesLinkRow"
-         start-icon="privacy:cookie"
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
+@@ -31,6 +31,7 @@ export function getHtml(this: SettingsPrivacyPageElement) {
+         role-description="$i18n{subpageArrowRoleDescription}">
+     </cr-link-row>
+   ` : ''}
++  <settings-history-saving></settings-history-saving>
+   ${false ? html`
+   <cr-link-row id="thirdPartyCookiesLinkRow" start-icon="privacy:cookie"
+       class="hr" label="${this.getThirdPartyCookiesLabel_()}"
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 @@ -13,6 +13,7 @@ import 'chrome://resources/cr_elements/cr_toast/cr_toast.js';

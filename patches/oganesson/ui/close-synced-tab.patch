@@ -1,6 +1,6 @@
 --- a/chrome/browser/resources/history/synced_device_card.css
 +++ b/chrome/browser/resources/history/synced_device_card.css
-@@ -28,6 +28,17 @@
+@@ -38,6 +38,17 @@
    color: var(--cr-secondary-text-color);
  }
  
@@ -20,16 +20,20 @@
    overflow: hidden;
 --- a/chrome/browser/resources/history/synced_device_card.html.ts
 +++ b/chrome/browser/resources/history/synced_device_card.html.ts
-@@ -43,2 +43,6 @@ export function getHtml(this: HistorySyncedDeviceCardElement) {
-           </a>
-+          <cr-icon-button class="close-tab" iron-icon="cr:close"
-+              ?hidden="${!this.canCloseTabs}" data-session-id="${tab.sessionId}"
-+              title="$i18n{closeSyncedTab}" @click="${this.onCloseTabClick_}">
-+          </cr-icon-button>
-         </div>
+@@ -56,6 +56,10 @@ export function getHtml(this: HistorySyncedDeviceCardElement) {
+                   search-term="${this.searchTerm}">
+               </history-searched-label>
+             </a>
++            <cr-icon-button class="close-tab" iron-icon="cr:close"
++                ?hidden="${!this.canCloseTabs}" data-session-id="${tab.sessionId}"
++                title="$i18n{closeSyncedTab}" @click="${this.onCloseTabClick_}">
++            </cr-icon-button>
+           </div>
+         `)}
+       `)}
 --- a/chrome/browser/resources/history/synced_device_card.ts
 +++ b/chrome/browser/resources/history/synced_device_card.ts
-@@ -75,6 +75,9 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
+@@ -70,6 +70,9 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
  
        // Internal identifier for the device.
        sessionTag: {type: String},
@@ -39,11 +43,15 @@
      };
    }
  
-@@ -87,2 +90,3 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
+@@ -79,6 +82,7 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
+   accessor opened: boolean = true;
+   accessor searchTerm: string = '';
    accessor sessionTag: string = '';
 +  accessor canCloseTabs: boolean = false;
  
-@@ -203,6 +207,18 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
+   override updated(changedProperties: PropertyValues<this>) {
+     super.updated(changedProperties);
+@@ -230,6 +234,25 @@ export class HistorySyncedDeviceCardElement extends CrLitElement {
      e.stopPropagation();  // Prevent cr-collapse.
    }
  
@@ -56,7 +64,14 @@
 +        Number((e.currentTarget as HTMLElement).dataset['sessionId']);
 +    browserProxyFactory.getInstance().handler.closeForeignSessionTab(
 +        this.sessionTag, sessionId);
-+    this.tabs = this.tabs.filter(tab => tab.sessionId !== sessionId);
++    const windows: ForeignSessionWindow[] = [];
++    for (const win of this.windows) {
++      const tabs = win.tabs.filter(tab => tab.sessionId !== sessionId);
++      if (tabs.length > 0) {
++        windows.push({...win, tabs});
++      }
++    }
++    this.windows = windows;
 +  }
 +
    protected onLinkContextmenu_() {
@@ -64,10 +79,14 @@
          SYNCED_TABS_HISTOGRAM_NAME, SyncedTabsHistogram.LINK_RIGHT_CLICKED,
 --- a/chrome/browser/resources/history/synced_device_manager.html.ts
 +++ b/chrome/browser/resources/history/synced_device_manager.html.ts
-@@ -19,2 +19,3 @@ export function getHtml(this: HistorySyncedDeviceManagerElement) {
+@@ -20,6 +20,7 @@ export function getHtml(this: HistorySyncedDeviceManagerElement) {
+     ?hidden="${!this.syncedDevices_.length}">
+   ${this.syncedDevices_.map((syncedDevice, index) => html`
      <history-synced-device-card .device="${syncedDevice.device}"
 +        .canCloseTabs="${syncedDevice.canCloseTabs}"
          .lastUpdateTime="${syncedDevice.lastUpdateTime}"
+         .windows="${syncedDevice.windows}" .searchTerm="${this.searchTerm}"
+         .sessionTag="${syncedDevice.tag}" ?opened="${syncedDevice.opened}"
 --- a/chrome/browser/resources/history/synced_device_manager.ts
 +++ b/chrome/browser/resources/history/synced_device_manager.ts
 @@ -32,6 +32,7 @@ import {getCss} from './synced_device_manager.css.js';
@@ -88,7 +107,7 @@
        opened: true,
 --- a/chrome/browser/ui/webui/cr_components/history/history_util.cc
 +++ b/chrome/browser/ui/webui/cr_components/history/history_util.cc
-@@ -16,6 +16,7 @@
+@@ -15,6 +15,7 @@
  #include "chrome/grit/history_resources.h"
  #include "chrome/grit/history_resources_map.h"
  #include "chrome/grit/locale_settings.h"
@@ -96,7 +115,7 @@
  #include "components/browsing_data/core/features.h"
  #include "components/critical_actions/core/browser/features.h"
  #include "components/favicon_base/favicon_url_parser.h"
-@@ -48,6 +49,7 @@ content::WebUIDataSource* HistoryUtil::PopulateCommonSourceForHistory(
+@@ -47,6 +48,7 @@ content::WebUIDataSource* HistoryUtil::PopulateCommonSourceForHistory(
        {"deleteSuccess", IDS_HISTORY_REMOVE_PAGE_SUCCESS},
        {"deleteConfirm", IDS_HISTORY_DELETE_PRIOR_VISITS_CONFIRM_BUTTON},
        {"deleteSession", IDS_HISTORY_OTHER_SESSIONS_HIDE_FOR_NOW},
@@ -115,7 +134,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/session_restore.h"
  #include "chrome/browser/sync/device_info_sync_service_factory.h"
-@@ -343,6 +345,26 @@ void ForeignSessionHandler::DeleteForeignSession(
+@@ -369,6 +371,26 @@ void ForeignSessionHandler::DeleteForeignSession(
    }
  }
  
@@ -142,7 +161,7 @@
  void ForeignSessionHandler::SetForeignSessionCollapsed(
      const std::string& session_tag,
      bool collapsed) {
-@@ -479,6 +501,18 @@ ForeignSessionHandler::GetForeignSessionsInternal() {
+@@ -505,6 +527,18 @@ ForeignSessionHandler::GetForeignSessionsInternal() {
  #endif
  
        session_mojom->windows = std::move(windows);
@@ -163,7 +182,7 @@
  
 --- a/chrome/browser/ui/webui/history/foreign_session_handler.h
 +++ b/chrome/browser/ui/webui/history/foreign_session_handler.h
-@@ -91,6 +91,8 @@ class ForeignSessionHandler : public history::mojom::ForeignSessionPageHandler {
+@@ -94,6 +94,8 @@ class ForeignSessionHandler : public history::mojom::ForeignSessionPageHandler {
                               int32_t tab_id,
                               ui::mojom::ClickModifiersPtr modifiers) override;
    void DeleteForeignSession(const std::string& session_tag) override;
@@ -183,7 +202,7 @@
  };
  
  // Used by the WebUI page to bootstrap bidirectional communication.
-@@ -56,6 +58,9 @@ interface ForeignSessionPageHandler {
+@@ -59,6 +61,9 @@ interface ForeignSessionPageHandler {
    // Delete a foreign session.
    DeleteForeignSession(string session_tag);
  

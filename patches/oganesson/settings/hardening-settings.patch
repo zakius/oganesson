@@ -1,17 +1,19 @@
 # Setup's hardening opt-ins (src/.../privacy_page/hardening.ts, dubna's chrome/browser/hardening) on
 # the Privacy page too, in a card of their own below it, with Relaunch while a change waits for one.
---- a/chrome/browser/resources/settings/privacy_page/privacy_page.html
-+++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html
-@@ -61,3 +61,6 @@
-       <div>${this.dbdDeletionConfirmationToastLabel_}</div>
-     </cr-toast>
-   </settings-section>
-+  <settings-section page-title="$i18n{hardeningTitle}">
-+    <settings-hardening></settings-hardening>
-+  </settings-section>
+--- a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
++++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
+@@ -69,5 +69,8 @@ export function getHtml(this: SettingsPrivacyPageElement) {
+     <div>${this.dbdDeletionConfirmationToastLabel_}</div>
+   </cr-toast>
+ </settings-section>
++<settings-section page-title="$i18n{hardeningTitle}">
++  <settings-hardening></settings-hardening>
++</settings-section>
+ <!--_html_template_end_-->`;
+ }
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page.ts
-@@ -13,6 +13,7 @@
+@@ -13,6 +13,7 @@ import 'chrome://resources/cr_elements/cr_toast/cr_toast.js';
  import '../icons.html.js';
  import '../privacy_icons.html.js';
  import '../settings_page/settings_section.js';

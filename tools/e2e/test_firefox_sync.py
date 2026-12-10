@@ -348,7 +348,7 @@ class FirefoxSyncTest(BrowserTest):
         self.sync_now(self.settings('/people', 'settings-people-page'))
         history = self.browser.new_tab('chrome://history/syncedTabs')
         devices = (f"({FIND})('history-synced-device-manager')?.syncedDevices_"
-                   "?.map(d => [d.device, d.tabs.map(t => t.title)])")
+                   "?.map(d => [d.device, d.windows.flatMap(w => w.tabs).map(t => t.title)])")
         wait_for(lambda: history.eval(devices) == [['Remote Firefox', ['Remote page']]],
                  timeout=30, what='the remote tab in History')
         # History's menu links to them.
@@ -361,7 +361,7 @@ class FirefoxSyncTest(BrowserTest):
         self.browser.start()
         history = self.browser.new_tab('chrome://history/syncedTabs')
         devices = (f"({FIND})('history-synced-device-manager')?.syncedDevices_"
-                   "?.map(d => [d.device, d.tabs.map(t => t.title)])")
+                   "?.map(d => [d.device, d.windows.flatMap(w => w.tabs).map(t => t.title)])")
         wait_for(lambda: history.eval(devices) == [['Remote Firefox', ['Remote page']]],
                  timeout=10, what='the remote tab before the first sync')
 

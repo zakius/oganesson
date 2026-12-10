@@ -5,7 +5,7 @@
 # helium-services server needed. An unusable server connects nowhere.
 --- a/chrome/browser/ui/browser_ui_prefs.cc
 +++ b/chrome/browser/ui/browser_ui_prefs.cc
-@@ -278,7 +278,8 @@
+@@ -282,7 +282,8 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
      // oganesson: updates come from the package repository, not Helium's.
      registry->RegisterBooleanPref(prefs::kHeliumUpdateFetchingEnabled, false);
      registry->RegisterBooleanPref(prefs::kHeliumUBlockAssetsEnabled, true);
@@ -17,7 +17,7 @@
  
 --- a/components/helium_services/helium_services_helpers.cc
 +++ b/components/helium_services/helium_services_helpers.cc
-@@ -134,9 +134,31 @@
+@@ -134,9 +134,31 @@ bool ShouldAccessUBlockAssets(const PrefService& prefs) {
      return Proxied(browser_traffic::Row::kContentBlocker);
  }
  
@@ -51,7 +51,7 @@
  }
  
  GURL GetExtensionUpdateURL(const PrefService& prefs) {
-@@ -216,14 +238,7 @@
+@@ -240,14 +262,7 @@ GURL GetPushServiceURL(const PrefService& prefs) {
      return GetDummyURL();
    }
  
@@ -69,7 +69,7 @@
  void ConfigurePrefChangeRegistrarFor(std::string_view pref_name,
 --- a/components/push_messaging/push_messaging_features.cc
 +++ b/components/push_messaging/push_messaging_features.cc
-@@ -19,6 +19,9 @@
+@@ -19,6 +19,9 @@ BASE_FEATURE(kPushMessagingGcmEndpointWebpushPath,
  
  // TODO: bump the Helium services schema before enabling this by default.
  // See components/helium_services/schema.cc.

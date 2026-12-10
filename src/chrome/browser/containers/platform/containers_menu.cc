@@ -71,13 +71,14 @@ void ContainersMenu::AppendForLink(ui::SimpleMenuModel* menu,
 void ContainersMenu::AppendForTabs(ui::SimpleMenuModel* menu,
                                    int command_id,
                                    TabStripModel* model,
-                                   const std::vector<int>& indices,
+                                   const std::vector<tabs::TabHandle>& handles,
                                    std::unique_ptr<ContainersMenu>& slot) {
   std::vector<base::WeakPtr<tabs::TabInterface>> tabs;
   std::string current;
-  for (int index : indices) {
-    tabs::TabInterface* tab = model->GetTabAtIndex(index);
-    if (!tab->GetContents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+  for (tabs::TabHandle handle : handles) {
+    tabs::TabInterface* tab = handle.Get();
+    if (!tab ||
+        !tab->GetContents()->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
       continue;
     }
     // Leaves out a container only when every tab is in it.
