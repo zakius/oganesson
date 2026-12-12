@@ -85,7 +85,8 @@ def restore(src, manifest):
     # there. Invalidate all configurations on any changed, removed or added input.
     strings = Path(manifest + '.strings')
     saved = Path(manifest + '.onboarding')
-    if strings.exists() and not (src / STRINGS).exists() and saved.read_text() == onboarding_inputs(src):
+    if (strings.exists() and not (src / STRINGS).exists() and saved.is_file()
+            and saved.read_text() == onboarding_inputs(src)):
         shutil.move(strings, src / STRINGS)
     else:
         strings.unlink(missing_ok=True)

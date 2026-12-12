@@ -39,3 +39,8 @@ class OnboardingTest(unittest.TestCase):
         self.page.write_text('updated')
         restore(self.src, self.manifest)
         self.assertFalse(self.generated.exists())
+
+    def test_missing_fingerprint_invalidates_outputs(self):
+        Path(self.manifest + '.onboarding').unlink()
+        restore(self.src, self.manifest)
+        self.assertFalse(self.generated.exists())
