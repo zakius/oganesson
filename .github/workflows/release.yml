@@ -38,6 +38,13 @@ jobs:
           if [ -e dubna/.git ]; then git -C dubna checkout -q -- webextensions/score; fi
           git submodule update --init -q
           echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Check release tooling
+        run: |
+          cd "$MAIN"
+          export TMPDIR="$RUNNER_TEMP"
+          python3 -m unittest discover -s dubna/tools -p test_release_receipt.py
+          python3 -m unittest discover -s dubna/tools -p test_candidate.py
+          python3 -m unittest discover -s tools -p test_keep_mtimes.py
       - name: Check packages from an earlier attempt of this run
         id: retry
         run: |
