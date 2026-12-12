@@ -2208,13 +2208,20 @@ class FirefoxWindowActionTest(BrowserTest):
 
 def active_tab_add_on(name, gecko):
     """An add-on with activeTab alone, whose toolbar popup reads the active
-    tab's url; a Firefox add-on with `gecko`, else a Chrome extension."""
+    tab's url and whose background page keeps the urls that tabs.onUpdated
+    gives it in `seen`; a Firefox add-on with `gecko`, else a Chrome
+    extension."""
     manifest = {'manifest_version': 2, 'name': name, 'version': '1',
                 'permissions': ['activeTab'],
+                'background': {'scripts': ['background.js']},
                 'browser_action': {'default_title': name, 'default_popup': 'popup.html'}}
     if gecko:
         manifest['browser_specific_settings'] = {'gecko': {'id': gecko}}
     return {'manifest.json': json.dumps(manifest),
+            'background.js': 'globalThis.seen = [];\n'
+                             'chrome.tabs.onUpdated.addListener((id, change, tab) => seen.push('
+                             '{status: change.status ?? null, url: change.url ?? null,'
+                             ' tabUrl: tab.url ?? null}));\n',
             'popup.html': '<!DOCTYPE html><meta charset="utf-8"><p>popup</p>'}
 
 
@@ -2246,9 +2253,11 @@ class FirefoxActiveTabUrlTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
-    def popup_url(self, key):
+    def popup_url(self, key, next_url=None):
         """The url that the add-on's popup, opened by a real click on its
-        button over a new tab page, reads of the active tab."""
+        button over a new tab page, reads of the active tab. With `next_url`,
+        the tab then goes there, and this returns what tabs.onUpdated gave the
+        add-on's background page from then until the page loaded."""
         name = self.ADD_ONS[key][0]
         add_on = extension_id(self.unpacked[key])
         settings = self.browser.new_tab('chrome://extensions')
@@ -2266,13 +2275,34 @@ class FirefoxActiveTabUrlTest(BrowserTest):
                                        None), what='the popup')
         popup = Page(target)
         try:
-            # The target has the popup's url before its page commits.
-            wait_for(lambda: popup.eval('!!globalThis.chrome?.tabs'), what="the popup's page")
-            return popup.eval('chrome.tabs.query({active: true, currentWindow: true})'
-                              '.then(tabs => tabs.map(tab => tab.url ?? null))', gesture=False)
-        finally:
+            # The target has the popup's url before its page commits, and an
+            # eval while the blank page is replaced fails.
+            def popup_ready():
+                try:
+                    return popup.eval('!!globalThis.chrome?.tabs')
+                except RuntimeError:
+                    return False
+            wait_for(popup_ready, what="the popup's page")
+            url = popup.eval('chrome.tabs.query({active: true, currentWindow: true})'
+                             '.then(tabs => tabs.map(tab => tab.url ?? null))', gesture=False)
+            if next_url is None:
+                return url
             popup.close()
+            popup = None
             self.browser.key('Escape')
+            background = Page(next(t for t in self.browser.targets() if t['url'] ==
+                                   f'chrome-extension://{add_on}/_generated_background_page.html'))
+            background.eval('seen = []', gesture=False)
+            new_tab.call('Page.navigate', url=next_url)
+
+            def loaded():
+                seen = background.eval('seen', gesture=False)
+                return seen if any(event['status'] == 'complete' for event in seen) else None
+            return wait_for(loaded, what='the next page to load')
+        finally:
+            if popup:
+                popup.close()
+                self.browser.key('Escape')
             self.browser.close_target(new_tab)
 
     def test_active_tab_url_on_new_tab_page(self):
@@ -2280,6 +2310,14 @@ class FirefoxActiveTabUrlTest(BrowserTest):
 
     def test_active_tab_url_chrome_extension(self):
         self.assertEqual(self.popup_url('chrome'), [None])
+
+    def test_active_tab_url_not_of_next_page(self):
+        """Firefox drops activeTab at the next navigation, and so does the
+        url: tabs.onUpdated doesn't name the page the tab goes to next, also
+        at its commit, before Chromium clears the grant."""
+        seen = self.popup_url('firefox', next_url='chrome://version/')
+        urls = {event['url'] for event in seen} | {event['tabUrl'] for event in seen}
+        self.assertNotIn('chrome://version/', urls)
 
 
 CONTEXTUAL_IDENTITIES_ADD_ON = {
