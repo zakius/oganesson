@@ -38,11 +38,32 @@ jobs:
           if [ -e dubna/.git ]; then git -C dubna checkout -q -- webextensions/score; fi
           git submodule update --init -q
           echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Check packages from an earlier attempt of this run
+        id: retry
+        run: |
+          cd "$MAIN"
+          version="$(cat helium/chromium_version.txt)"
+          release="1.$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+          echo "TAG=v$version-$release" >> "$GITHUB_ENV"
+          linux="work/dl/$version-$release"
+          win="work/dl/windows/$version-$release"
+          if python3 dubna/tools/release_receipt.py check linux "$linux"/*.deb "$linux"/*.rpm \
+              "$linux"/oganesson-"$version"-*_linux.tar.xz work/release-notes.md \
+              work/release-scores/{oganesson,oganesson-firefox-tests}.json; then
+            echo "linux=yes" >> "$GITHUB_OUTPUT"
+            if python3 dubna/tools/release_receipt.py check windows "$win"/*-installer.exe \
+                "$win"/*-windows-x64.zip "$win"/*-update.exe; then
+              echo "windows=yes" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       # What firefox-add-ons.patch adds is Firefox add-ons' alone (dubna's webextensions/README.md,
       # "Firefox add-ons only"): about a second, no browser.
       - name: Firefox add-ons only
         run: cd "$MAIN" && python3 dubna/tools/firefox_gates.py
       - name: Linux build, unit tests and browser tests
+        if: steps.retry.outputs.linux != 'yes'
         run: cd "$MAIN" && flock "$BUILDS_LOCK" sh -c './oganesson.py build --release && ./oganesson.py test --release'
       # All of Firefox's ported WebExtensions tests (dubna's webextensions/README.md, "Test
       # score"), before Windows takes the builds lock: a test that passed in the score committed
@@ -50,6 +71,7 @@ jobs:
       # writes the new score in the dubna submodule, where the release notes read it, and a copy
       # goes to work/release-scores/ for the stage that tagged to commit to dubna.
       - name: Firefox's WebExtensions tests
+        if: steps.retry.outputs.linux != 'yes'
         run: |
           cd "$MAIN"
           python3 tools/e2e/firefox_tests.py
@@ -60,6 +82,7 @@ jobs:
       # webextensions/chromium-tests.json says, has to pass here, or the release stops (exit 3).
       # The run takes the lock itself.
       - name: Chromium's extension API tests
+        if: steps.retry.outputs.linux != 'yes'
         run: cd "$MAIN" && python3 tools/e2e/chromium_tests.py
       # The full corpus of AMO add-ons (dubna's webextensions/README.md, "Corpus score"), also
       # before Windows: an add-on that is lower than in the score committed in dubna, also after
@@ -68,6 +91,7 @@ jobs:
       # tools/amo_corpus.py fetch, writes the new score in the dubna submodule, and a copy goes to
       # work/release-scores/ for the stage that tagged to commit to dubna.
       - name: Firefox add-ons corpus
+        if: steps.retry.outputs.linux != 'yes'
         run: |
           cd "$MAIN"
           python3 tools/e2e/corpus.py
@@ -76,19 +100,25 @@ jobs:
       # so the step's end doesn't stop it; the job's end does. Its log and exit code go to work/,
       # for the Windows step to wait on.
       - name: Windows build, in the background
+        if: steps.retry.outputs.windows != 'yes'
         run: |
           cd "$MAIN"
           rm -f work/windows-build.code
           setsid nohup sh -c 'flock "$BUILDS_LOCK" ./oganesson.py build --windows; echo $? > work/windows-build.code' \
               > work/windows-build.log 2>&1 < /dev/null &
       - name: Linux packages
+        if: steps.retry.outputs.linux != 'yes'
         run: |
-          cd "$MAIN" && linux/pack.sh
-          version="$(cat helium/chromium_version.txt)"
-          release="1.$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "RELEASE=$release" >> "$GITHUB_ENV"
-          echo "TAG=v$version-$release" >> "$GITHUB_ENV"
+          cd "$MAIN"
+          linux/pack.sh
+          dubna/tools/release_notes.py . --skip docs/ '*.md' .github/ tools/ oganesson.py \
+              linux/container-build.sh linux/pack.sh linux/publish-repo.sh windows/container-build.sh \
+              windows/build-sync-lib.sh windows/make_toolchain.py windows/publish.sh windows/Dockerfile \
+              windows/vm/ > work/release-notes.md
+          linux="work/dl/$VERSION-$RELEASE"
+          python3 dubna/tools/release_receipt.py save linux "$linux"/*.deb "$linux"/*.rpm \
+              "$linux"/oganesson-"$VERSION"-*_linux.tar.xz work/release-notes.md \
+              work/release-scores/{oganesson,oganesson-firefox-tests}.json
       # The GitHub release comes first: it holds the files, and the repository and the site point
       # at them.
       - name: GitHub release, with the Linux packages
@@ -98,10 +128,6 @@ jobs:
           cd "$MAIN"
           linux="work/dl/$VERSION-$RELEASE"
           assets=("$linux"/*.deb "$linux"/*.rpm "$linux"/oganesson-"$VERSION"-*_linux.tar.xz)
-          dubna/tools/release_notes.py . --skip docs/ '*.md' .github/ tools/ oganesson.py \
-              linux/container-build.sh linux/pack.sh linux/publish-repo.sh windows/container-build.sh \
-              windows/build-sync-lib.sh windows/make_toolchain.py windows/publish.sh windows/Dockerfile \
-              windows/vm/ > work/release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
@@ -122,20 +148,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$MAIN"
-          timeout 3h sh -c 'until [ -f work/windows-build.code ]; do sleep 10; done'
-          cat work/windows-build.log
-          [ "$(cat work/windows-build.code)" = 0 ]
           win="work/dl/windows/$VERSION-$RELEASE"
+          if [ "${{ steps.retry.outputs.windows }}" != yes ]; then
+            timeout 3h sh -c 'until [ -f work/windows-build.code ]; do sleep 10; done'
+            cat work/windows-build.log
+            [ "$(cat work/windows-build.code)" = 0 ]
+            python3 dubna/tools/release_receipt.py save windows "$win"/*-installer.exe \
+                "$win"/*-windows-x64.zip "$win"/*-update.exe
+          fi
           gh release upload "$TAG" "$win"/*-installer.exe "$win"/*-windows-x64.zip "$win"/*-update.exe --clobber
-          windows/publish.sh
+          windows/publish.sh "$win"
+          if [ "${{ steps.retry.outputs.linux }}" = yes ]; then
+            gh release edit "$TAG" --notes-file work/release-notes.md
+          fi
       - name: GitHub release, noting a failed Windows build
         if: steps.windows.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$MAIN"
-          printf '\nThe Windows build failed; this release has the Linux packages only.\n' >> work/release-notes.md
-          gh release edit "$TAG" --notes-file work/release-notes.md
+          cp work/release-notes.md work/linux-only.md
+          printf '\nThe Windows build failed; this release has the Linux packages only.\n' >> work/linux-only.md
+          gh release edit "$TAG" --notes-file work/linux-only.md
       # The new scores are in work/release-scores/ and the notes are posted, so the dubna
       # submodule goes back to its commit: left changed, it stops the main checkout's post-merge
       # hook from moving dubna until the next release.
