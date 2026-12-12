@@ -3342,11 +3342,13 @@ class FirefoxBookmarkIdsTest(BrowserTest):
         })
         self.assertTrue(result['root'])
         self.assertEqual(result['moved'], 'other')
-        self.assertEqual(result['createdInRoot'], "Can't modify the root bookmark folders.")
-        self.assertEqual(result['removeFolder'], "Can't modify the root bookmark folders.")
-        self.assertEqual(result['unknown'], 'Bookmark id is invalid.')
+        self.assertEqual(result['createdInRoot'], 'The bookmark root cannot be modified')
+        # Firefox's texts (ext-bookmarks.js): Places refuses a fixed folder's
+        # removal at once, which the API reports as an invalid bookmark.
+        self.assertEqual(result['removeFolder'], 'Invalid bookmark: {"guid":"menu________"}')
+        self.assertEqual(result['unknown'], 'Bookmark not found')
         self.assertIsNone(result['removed'])
-        self.assertEqual(result['mobile'], "Can't find parent bookmark for id.")
+        self.assertEqual(result['mobile'], 'parentGuid must be valid')
         self.assertEqual(result['chromiumMobile'], result['mobile'])
         self.assertFalse(self.browser.extension_errors(extension_id(self.folder)))
 
