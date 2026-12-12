@@ -9,3 +9,4 @@ done
 python3 dubna/tools/firefox_gates.py > /dev/null || { python3 dubna/tools/firefox_gates.py >&2; exit 1; }
 python3 dubna/tools/translate.py --check dubna . > /dev/null || { python3 dubna/tools/translate.py --check dubna . >&2; exit 1; }
 python3 tools/grit_fixups.py --test > /dev/null || { echo "pre-commit: tools/grit_fixups.py --test failed" >&2; exit 1; }
+output=$(python3 -m unittest discover -s tools -p test_keep_mtimes.py 2>&1) || { echo "$output" >&2; exit 1; }

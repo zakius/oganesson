@@ -81,9 +81,6 @@ reset_tree() {
     touch .pruned.stamp
     rm -rf third_party/ublock components/helium_onboarding \
         third_party/search_engines_data/resources_internal
-    # The onboarding page's build adds to its dist/ in out/ and its .grd lists every file there,
-    # so a new page's hashed files would come on top of the old page's.
-    rm -rf out/*/gen/components/helium_onboarding
     "${_main_repo}/utils/downloads.py" retrieve -i "${_main_repo}/deps.ini" -c "${_dl_cache}"
     "${_main_repo}/utils/downloads.py" unpack -i "${_main_repo}/deps.ini" -c "${_dl_cache}" "${_src_dir}"
     cd - >/dev/null
@@ -126,11 +123,11 @@ fetch_pinned() {
 # The tree is prepared for these inputs; unchanged files get their times back
 # (tools/keep_mtimes.py), so only what changed rebuilds.
 mark_prepared() {
-    echo "tree ${OGANESSON_PATCH_HASH}" > "$stamp"
     if [ -f "$_mtimes" ]; then
         python3 /oganesson/tools/keep_mtimes.py restore "$_src_dir" "$_mtimes"
         rm -f "$_mtimes"
     fi
+    echo "tree ${OGANESSON_PATCH_HASH}" > "$stamp"
 }
 
 # Our files and patches, then Helium's steps that write over the tree.
