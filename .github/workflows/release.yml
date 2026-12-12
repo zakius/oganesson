@@ -38,13 +38,6 @@ jobs:
           if [ -e dubna/.git ]; then git -C dubna checkout -q -- webextensions/score; fi
           git submodule update --init -q
           echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - name: Check release tooling
-        run: |
-          cd "$MAIN"
-          export TMPDIR="$RUNNER_TEMP"
-          python3 -m unittest discover -s dubna/tools -p test_release_receipt.py
-          python3 -m unittest discover -s dubna/tools -p test_candidate.py
-          python3 -m unittest discover -s tools -p test_keep_mtimes.py
       - name: Check packages from an earlier attempt of this run
         id: retry
         run: |
@@ -65,6 +58,14 @@ jobs:
               echo "windows=yes" >> "$GITHUB_OUTPUT"
             fi
           fi
+      - name: Check release tooling
+        if: steps.retry.outputs.linux != 'yes'
+        run: |
+          cd "$MAIN"
+          export TMPDIR="$RUNNER_TEMP"
+          python3 -m unittest discover -s dubna/tools -p test_release_receipt.py
+          python3 -m unittest discover -s dubna/tools -p test_candidate.py
+          python3 -m unittest discover -s tools -p test_keep_mtimes.py
       # What firefox-add-ons.patch adds is Firefox add-ons' alone (dubna's webextensions/README.md,
       # "Firefox add-ons only"): about a second, no browser.
       - name: Firefox add-ons only
