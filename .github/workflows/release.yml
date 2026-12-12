@@ -158,9 +158,11 @@ jobs:
           fi
           gh release upload "$TAG" "$win"/*-installer.exe "$win"/*-windows-x64.zip "$win"/*-update.exe --clobber
           windows/publish.sh "$win"
-          if [ "${{ steps.retry.outputs.linux }}" = yes ]; then
-            gh release edit "$TAG" --notes-file work/release-notes.md
-          fi
+      - name: Restore full release notes after a successful Windows retry
+        if: steps.windows.outcome == 'success' && steps.retry.outputs.linux == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cd "$MAIN" && gh release edit "$TAG" --notes-file work/release-notes.md
       - name: GitHub release, noting a failed Windows build
         if: steps.windows.outcome != 'success'
         env:
