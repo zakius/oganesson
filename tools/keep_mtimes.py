@@ -12,7 +12,7 @@ changed rebuild.
 Usage: tools/keep_mtimes.py save SRC MANIFEST
        tools/keep_mtimes.py restore SRC MANIFEST
 """
-import hashlib, os, subprocess, sys
+import hashlib, os, shutil, subprocess, sys
 from pathlib import Path
 
 # Unpacked downloads that reset_tree deletes and unpacks again.
@@ -44,7 +44,29 @@ def digest(path):
     return hashlib.sha1(path.read_bytes()).hexdigest()
 
 
+ONBOARDING = Path('components/helium_onboarding')
+# Generated alongside the localized header but outside out/, so reset deletes it.
+STRINGS = ONBOARDING / 'src/lib/strings.ts'
+
+
+def onboarding_inputs(src):
+    # The bundle includes node_modules symlinks. A changed link can select
+    # another dependency even when every regular file stayed the same.
+    inputs = []
+    for path in (src / ONBOARDING).rglob('*'):
+        if path.is_symlink():
+            inputs.append((path.relative_to(src), 'link', os.readlink(path)))
+        elif path != src / STRINGS and path.is_file():
+            inputs.append((path.relative_to(src), 'file', digest(path)))
+    return hashlib.sha256(repr(sorted(inputs)).encode()).hexdigest()
+
+
 def save(src, manifest):
+    strings = Path(manifest + '.strings')
+    strings.unlink(missing_ok=True)
+    if (src / STRINGS).is_file():
+        shutil.copy2(src / STRINGS, strings)
+        Path(manifest + '.onboarding').write_text(onboarding_inputs(src))
     with open(manifest, 'w') as out:
         for path in changed_files(src):
             if path.is_file() and not path.is_symlink():
@@ -59,6 +81,18 @@ def restore(src, manifest):
         if path.is_file() and digest(path) == sha:
             os.utime(path, ns=(int(mtime), int(mtime)))
             kept += 1
+    # Vite adds hashed files to dist/ and the GRD generator collects every file
+    # there. Invalidate all configurations on any changed, removed or added input.
+    strings = Path(manifest + '.strings')
+    saved = Path(manifest + '.onboarding')
+    if (strings.exists() and not (src / STRINGS).exists() and saved.is_file()
+            and saved.read_text() == onboarding_inputs(src)):
+        shutil.move(strings, src / STRINGS)
+    else:
+        strings.unlink(missing_ok=True)
+        for generated in (src / 'out').glob('*/gen/components/helium_onboarding'):
+            shutil.rmtree(generated)
+    saved.unlink(missing_ok=True)
     print(f'keep_mtimes: {kept} unchanged files keep their times')
 
 
