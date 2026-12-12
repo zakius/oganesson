@@ -2266,6 +2266,8 @@ class FirefoxActiveTabUrlTest(BrowserTest):
                                        None), what='the popup')
         popup = Page(target)
         try:
+            # The target has the popup's url before its page commits.
+            wait_for(lambda: popup.eval('!!globalThis.chrome?.tabs'), what="the popup's page")
             return popup.eval('chrome.tabs.query({active: true, currentWindow: true})'
                               '.then(tabs => tabs.map(tab => tab.url ?? null))', gesture=False)
         finally:
