@@ -2206,6 +2206,120 @@ class FirefoxWindowActionTest(BrowserTest):
         self.assertEqual(result, ['resolved', 'No tab with id: 2147483647.'])
 
 
+def active_tab_add_on(name, gecko):
+    """An add-on with activeTab alone, whose toolbar popup reads the active
+    tab's url and whose background page keeps the urls that tabs.onUpdated
+    gives it in `seen`; a Firefox add-on with `gecko`, else a Chrome
+    extension."""
+    manifest = {'manifest_version': 2, 'name': name, 'version': '1',
+                'permissions': ['activeTab'],
+                'background': {'scripts': ['background.js']},
+                'browser_action': {'default_title': name, 'default_popup': 'popup.html'}}
+    if gecko:
+        manifest['browser_specific_settings'] = {'gecko': {'id': gecko}}
+    return {'manifest.json': json.dumps(manifest),
+            'background.js': 'globalThis.seen = [];\n'
+                             'chrome.tabs.onUpdated.addListener((id, change, tab) => seen.push('
+                             '{status: change.status ?? null, url: change.url ?? null,'
+                             ' tabUrl: tab.url ?? null}));\n',
+            'popup.html': '<!DOCTYPE html><meta charset="utf-8"><p>popup</p>'}
+
+
+class FirefoxActiveTabUrlTest(BrowserTest):
+    """A toolbar popup opened on the new tab page gets that tab's url with
+    activeTab, as in Firefox: Cookie Auto Decline's popup reads it at once
+    (zakius/oganesson#192). Since Chromium 159 a tab's url needs a grant for
+    its origin, which a grant on such a page doesn't hold, so a Chrome
+    extension gets the tab without it."""
+
+    ADD_ONS = {'firefox': ('Firefox activeTab test', 'firefox-active-tab@oganesson.test'),
+               'chrome': ('Chrome activeTab test', None)}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-active-tab-'))
+        cls.unpacked = {}
+        for key, (name, gecko) in cls.ADD_ONS.items():
+            folder = cls.folder / key
+            folder.mkdir()
+            for file, text in active_tab_add_on(name, gecko).items():
+                (folder / file).write_text(text)
+            cls.unpacked[key] = folder
+        cls.browser_args = ('--load-extension=' + ','.join(str(f) for f in cls.unpacked.values()),)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def popup_url(self, key, next_url=None):
+        """The url that the add-on's popup, opened by a real click on its
+        button over a new tab page, reads of the active tab. With `next_url`,
+        the tab then goes there, and this returns what tabs.onUpdated gave the
+        add-on's background page from then until the page loaded."""
+        name = self.ADD_ONS[key][0]
+        add_on = extension_id(self.unpacked[key])
+        settings = self.browser.new_tab('chrome://extensions')
+        wait_for(lambda: settings.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+        settings.eval('chrome.developerPrivate.updateExtensionConfiguration('
+                      f'{{extensionId: {json.dumps(add_on)}, pinnedToToolbar: true}})')
+        self.browser.close_target(settings)
+        new_tab = self.browser.new_tab('chrome://newtab/')
+        wait_for(lambda: new_tab.eval('document.readyState') == 'complete', what='the new tab page')
+        button = self.browser.wait_view('ToolbarActionView', match=lambda v: (
+            v['TooltipText'] or '').startswith(name))
+        self.browser.click_view(button)
+        target = wait_for(lambda: next((t for t in self.browser.targets()
+                                        if t['url'] == f'chrome-extension://{add_on}/popup.html'),
+                                       None), what='the popup')
+        popup = Page(target)
+        try:
+            # The target has the popup's url before its page commits, and an
+            # eval while the blank page is replaced fails.
+            def popup_ready():
+                try:
+                    return popup.eval('!!globalThis.chrome?.tabs')
+                except RuntimeError:
+                    return False
+            wait_for(popup_ready, what="the popup's page")
+            url = popup.eval('chrome.tabs.query({active: true, currentWindow: true})'
+                             '.then(tabs => tabs.map(tab => tab.url ?? null))', gesture=False)
+            if next_url is None:
+                return url
+            popup.close()
+            popup = None
+            self.browser.key('Escape')
+            background = Page(next(t for t in self.browser.targets() if t['url'] ==
+                                   f'chrome-extension://{add_on}/_generated_background_page.html'))
+            background.eval('seen = []', gesture=False)
+            new_tab.call('Page.navigate', url=next_url)
+
+            def loaded():
+                seen = background.eval('seen', gesture=False)
+                return seen if any(event['status'] == 'complete' for event in seen) else None
+            return wait_for(loaded, what='the next page to load')
+        finally:
+            if popup:
+                popup.close()
+                self.browser.key('Escape')
+            self.browser.close_target(new_tab)
+
+    def test_active_tab_url_on_new_tab_page(self):
+        self.assertEqual(self.popup_url('firefox'), ['chrome://newtab/'])
+
+    def test_active_tab_url_chrome_extension(self):
+        self.assertEqual(self.popup_url('chrome'), [None])
+
+    def test_active_tab_url_not_of_next_page(self):
+        """Firefox drops activeTab at the next navigation, and so does the
+        url: tabs.onUpdated doesn't name the page the tab goes to next, also
+        at its commit, before Chromium clears the grant."""
+        seen = self.popup_url('firefox', next_url='chrome://version/')
+        urls = {event['url'] for event in seen} | {event['tabUrl'] for event in seen}
+        self.assertNotIn('chrome://version/', urls)
+
+
 CONTEXTUAL_IDENTITIES_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
@@ -3268,11 +3382,13 @@ class FirefoxBookmarkIdsTest(BrowserTest):
         })
         self.assertTrue(result['root'])
         self.assertEqual(result['moved'], 'other')
-        self.assertEqual(result['createdInRoot'], "Can't modify the root bookmark folders.")
-        self.assertEqual(result['removeFolder'], "Can't modify the root bookmark folders.")
-        self.assertEqual(result['unknown'], 'Bookmark id is invalid.')
+        self.assertEqual(result['createdInRoot'], 'The bookmark root cannot be modified')
+        # Firefox's texts (ext-bookmarks.js): Places refuses a fixed folder's
+        # removal at once, which the API reports as an invalid bookmark.
+        self.assertEqual(result['removeFolder'], 'Invalid bookmark: {"guid":"menu________"}')
+        self.assertEqual(result['unknown'], 'Bookmark not found')
         self.assertIsNone(result['removed'])
-        self.assertEqual(result['mobile'], "Can't find parent bookmark for id.")
+        self.assertEqual(result['mobile'], 'parentGuid must be valid')
         self.assertEqual(result['chromiumMobile'], result['mobile'])
         self.assertFalse(self.browser.extension_errors(extension_id(self.folder)))
 
