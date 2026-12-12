@@ -104,9 +104,14 @@ from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, gecko_id, un
 # Repeek's background reads its announcements from extension-api.repeek.gg,
 # which answered 500 on 2026-11-25: L3 in the score of 2026-11-24, L2 twice
 # that evening, its uncaught FetchError the smoke check's error.
+# User-Agent String Switcher's popup caches its agent lists from
+# cdn.jsdelivr.net, with no catch: L3 in the score of 2026-12-11, L2 twice on
+# 2026-12-12, when the machine's resolver didn't find cdn.jsdelivr.net, its
+# "Failed to fetch" the smoke check's error.
 VARIES = {'firefox-webext@zenmate.com', 'client@anonymox.net',
           '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{74145f27-f039-47ce-a470-a662b129930a}',
-          '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}'}
+          '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}',
+          '{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}'}
 LEVELS = ('L0', 'L1', 'L2', 'L3')
 GROUP = 20
 # The manifest keys that Firefox reads (MDN's manifest.json keys that Firefox
