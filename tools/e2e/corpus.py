@@ -169,10 +169,16 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 # answers, calls eagle.dialog, which its popup page doesn't load: the popup
 # throws in every browser without the app, a moment after it opens, so the
 # runner saw it only when the popup was still open (zakius/dubna#268).
+# The runner installs no native messaging hosts, so an add-on's
+# runtime.connectNative() port disconnects at once; an add-on that posts to it
+# afterwards throws, in Firefox too ("Attempt to postMessage on disconnected
+# port"), and how often depends on timing: Plasma Integration posts its
+# settings once storage answers, before or after the disconnect.
 FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
                'Missing host permission for the tab',
-               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
+               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'",
+               'Attempting to use a disconnected port object')
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
 # The smoke check's page for content scripts that run on every site, and the
