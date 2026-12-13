@@ -169,16 +169,18 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 # answers, calls eagle.dialog, which its popup page doesn't load: the popup
 # throws in every browser without the app, a moment after it opens, so the
 # runner saw it only when the popup was still open (zakius/dubna#268).
+FIREFOX_TOO = ('Cannot access a chrome:// URL',
+               'Cannot access a chrome-extension:// URL of different extension',
+               'Missing host permission for the tab',
+               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too ("Attempt to postMessage on disconnected
 # port"), and how often depends on timing: Plasma Integration posts its
-# settings once storage answers, before or after the disconnect.
-FIREFOX_TOO = ('Cannot access a chrome:// URL',
-               'Cannot access a chrome-extension:// URL of different extension',
-               'Missing host permission for the tab',
-               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'",
-               'Attempting to use a disconnected port object')
+# settings once storage answers, before or after the disconnect. Only an
+# add-on with the nativeMessaging permission is let off, since for any other
+# port a disconnect this early is the browser's fault.
+NATIVE_PORT_GONE = 'Attempting to use a disconnected port object'
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
 # The smoke check's page for content scripts that run on every site, and the
@@ -193,12 +195,15 @@ PINNED = 8
 POPUP = 5
 
 
-def counts(message, extension):
+def counts(message, extension, manifest):
     """Whether an uncaught error counts against the level of the add-on
-    `extension`."""
+    `extension`, whose manifest is `manifest`."""
     other_page = OTHER_ADD_ON_PAGE.search(message)
+    native = 'nativeMessaging' in (manifest.get('permissions') or []) + (
+        manifest.get('optional_permissions') or [])
     return ('Uncaught' in message and not any(text in message for text in RACES + FIREFOX_TOO)
-            and not (other_page and other_page[1] != extension))
+            and not (other_page and other_page[1] != extension)
+            and not (native and NATIVE_PORT_GONE in message))
 
 
 def feature_file(path):
@@ -599,18 +604,18 @@ def installed_info(browser):
         browser.close_target(page)
 
 
-def uncaught_errors(extension, log, info):
-    """The uncaught errors that count against the add-on `extension`: its
-    console lines in the browser's `log`, and its runtime errors in `info`,
-    its ExtensionInfo, if it has one."""
+def uncaught_errors(extension, manifest, log, info):
+    """The uncaught errors that count against the add-on `extension`, whose
+    manifest is `manifest`: its console lines in the browser's `log`, and its
+    runtime errors in `info`, its ExtensionInfo, if it has one."""
     # Its own console lines: another add-on's error may name this one's page
     # in its message ("Cannot access contents of url").
     found = [console_message(line) for line in log.splitlines()
              if 'CONSOLE' in line and f'", source: chrome-extension://{extension}/' in line
-             and counts(line, extension)]
+             and counts(line, extension, manifest)]
     if info:
         found += [e['message'] for e in info.get('runtimeErrors', [])
-                  if counts(e['message'], extension)]
+                  if counts(e['message'], extension, manifest)]
     return found
 
 
@@ -628,7 +633,8 @@ def smoke_levels(browser, at_l2, manifests, installed, log):
         info = later.get(extension)
         if info:
             info = {**info, 'runtimeErrors': info.get('runtimeErrors', [])[seen:]}
-        error = checked[item_id] or next(iter(uncaught_errors(extension, new_log, info)), None)
+        uncaught = uncaught_errors(extension, manifests[item_id], new_log, info)
+        error = checked[item_id] or next(iter(uncaught), None)
         levels[item_id] = ('L2', error[:ERROR_LENGTH]) if error else ('L3', None)
     return levels
 
@@ -698,7 +704,7 @@ def run_group(items, xpis, work, args=()):
                 continue
             extension = ids[item_id]
             info = installed.get(extension)
-            uncaught = uncaught_errors(extension, log[restart:], info)
+            uncaught = uncaught_errors(extension, manifests[item_id], log[restart:], info)
             background = (extension in started) if manifests[item_id].get('background') else None
             found, error = level(install_error, background,
                                  unknown(manifests[item_id], keys, permissions), uncaught)
