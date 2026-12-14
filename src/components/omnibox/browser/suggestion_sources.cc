@@ -7,10 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -222,9 +220,10 @@ std::optional<int> BookmarkTier(const std::vector<std::u16string>& words,
   return words.size() == 1 && address.starts_with(words[0]) ? 0 : tier;
 }
 
-// Every bookmark's title and address (SiteText() and path), lowercased, in
-// the model's order. Kept on the model until it changes, so that a keystroke
-// doesn't lowercase every bookmark again: about 2 MB for 10,000 bookmarks.
+// Every bookmark's title and address (SiteText() and path), lowercased, by
+// URL, and the bookmarks of one URL in the model's order. Kept on the model
+// until it changes, so that a keystroke doesn't lowercase and sort every
+// bookmark again: about 2 MB for 10,000 bookmarks.
 class LowercasedBookmarks : public base::SupportsUserData::Data,
                             public bookmarks::BaseBookmarkModelObserver {
  public:
@@ -232,6 +231,8 @@ class LowercasedBookmarks : public base::SupportsUserData::Data,
     raw_ptr<const bookmarks::BookmarkNode> node;
     std::u16string title;
     std::u16string address;
+    // The index of the URL's first entry.
+    size_t url_id;
   };
 
   static const std::vector<Entry>& Get(bookmarks::BookmarkModel& model) {
@@ -244,18 +245,28 @@ class LowercasedBookmarks : public base::SupportsUserData::Data,
       model.SetUserData(&kKey, std::move(owned));
     }
     if (!self->entries_) {
-      self->entries_.emplace();
+      std::vector<Entry>& entries = self->entries_.emplace();
       ui::TreeNodeIterator<const bookmarks::BookmarkNode> it(
           model.root_node());
       while (it.has_next()) {
         const bookmarks::BookmarkNode* node = it.Next();
         if (node->is_url()) {
-          self->entries_->push_back(
+          entries.push_back(
               {node, base::i18n::ToLower(node->GetTitle()),
                base::i18n::ToLower(
                    SiteText(node->url()) +
-                   base::UTF8ToUTF16(node->url().PathForRequest()))});
+                   base::UTF8ToUTF16(node->url().PathForRequest())),
+               0});
         }
+      }
+      std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) {
+        return a.node->url() < b.node->url();
+      });
+      for (size_t i = 0; i < entries.size(); ++i) {
+        entries[i].url_id =
+            i && entries[i].node->url() == entries[i - 1].node->url()
+                ? entries[i - 1].url_id
+                : i;
       }
     }
     return *self->entries_;
@@ -306,63 +317,84 @@ ACMatches BookmarkMatches(AutocompleteProviderClient& client,
   if (words.empty()) {
     return matches;
   }
+  const auto& entries = LowercasedBookmarks::Get(*model);
+  // One per matching URL: the tier of its first matching entry, and the
+  // entry of its most recently used bookmark.
   struct Found {
     int tier;
-    raw_ptr<const bookmarks::BookmarkNode> node;
+    size_t entry;
   };
-  std::map<GURL, Found> by_url;
-  for (const auto& bookmark : LowercasedBookmarks::Get(*model)) {
-    const bookmarks::BookmarkNode* node = bookmark.node;
+  std::vector<Found> found;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const bookmarks::BookmarkNode* node = entries[i].node;
     if (!scheme.empty() && node->url().scheme() != scheme) {
       continue;
     }
-    const auto tier = BookmarkTier(words, bookmark.title, bookmark.address);
+    const auto tier =
+        BookmarkTier(words, entries[i].title, entries[i].address);
     if (!tier) {
       continue;
     }
-    auto [entry, added] = by_url.try_emplace(node->url(), Found{*tier, node});
-    if (!added &&
-        node->date_last_used() > entry->second.node->date_last_used()) {
-      entry->second.node = node;
+    if (!found.empty() &&
+        entries[found.back().entry].url_id == entries[i].url_id) {
+      if (node->date_last_used() >
+          entries[found.back().entry].node->date_last_used()) {
+        found.back().entry = i;
+      }
+      continue;
     }
+    found.push_back({*tier, i});
   }
-  std::vector<std::pair<GURL, Found>> found(by_url.begin(), by_url.end());
-  std::ranges::stable_sort(found, [](const auto& a, const auto& b) {
-    if (a.second.tier != b.second.tier) {
-      return a.second.tier < b.second.tier;
-    }
-    if (a.second.node->date_last_used() != b.second.node->date_last_used()) {
-      return a.second.node->date_last_used() > b.second.node->date_last_used();
-    }
-    return a.second.node->date_added() > b.second.node->date_added();
-  });
-  std::map<GURL, int> place;
-  for (const auto& [url, entry] : found) {
-    place.try_emplace(url, place.size());
-  }
+  // A place is the index in this order; ties go by URL, as entries are
+  // sorted. Places past 199 don't change relevance, so only those before
+  // are sorted.
   const int count = found.size();
+  std::ranges::partial_sort(
+      found, found.begin() + std::min(count, 199),
+      [&](const Found& a, const Found& b) {
+        if (a.tier != b.tier) {
+          return a.tier < b.tier;
+        }
+        const bookmarks::BookmarkNode& x = *entries[a.entry].node;
+        const bookmarks::BookmarkNode& y = *entries[b.entry].node;
+        if (x.date_last_used() != y.date_last_used()) {
+          return x.date_last_used() > y.date_last_used();
+        }
+        if (x.date_added() != y.date_added()) {
+          return x.date_added() > y.date_added();
+        }
+        return a.entry < b.entry;
+      });
+  found.resize(std::min(count, 199));
+  const auto url_at = [&](size_t place) -> const GURL& {
+    return entries[found[place].entry].node->url();
+  };
   if (bookmarks_first) {
     for (size_t i = 0; i < matches.size(); ++i) {
-      const auto at = place.find(matches[i].destination_url);
+      int place = 0;
+      while (place < int(found.size()) &&
+             url_at(place) != matches[i].destination_url) {
+        ++place;
+      }
       matches[i].relevance =
-          1499 - std::min(at == place.end() ? count + int(i) : at->second, 199);
+          1499 -
+          std::min(place == int(found.size()) ? count + int(i) : place, 199);
       matches[i].allowed_to_be_default_match = false;
     }
   }
-  std::set<GURL> listed;
-  for (const auto& match : matches) {
-    listed.insert(match.destination_url);
-  }
-  const size_t limit = AutocompleteResult::GetMaxMatches();
-  for (const auto& [url, entry] : found) {
-    if (place[url] >= int(limit)) {
-      break;
-    }
-    if (listed.contains(url)) {
+  const size_t listed = matches.size();
+  const size_t limit =
+      std::min(found.size(), AutocompleteResult::GetMaxMatches());
+  for (size_t place = 0; place < limit; ++place) {
+    const GURL& url = url_at(place);
+    if (std::any_of(matches.begin(), matches.begin() + listed,
+                    [&](const auto& match) {
+                      return match.destination_url == url;
+                    })) {
       continue;
     }
     AutocompleteMatch match(&provider,
-                            (bookmarks_first ? 1499 : 899) - place[url], false,
+                            (bookmarks_first ? 1499 : 899) - int(place), false,
                             Type::kBookmarkTitle);
     match.destination_url = url;
     const std::u16string shown = url_formatter::FormatUrl(
@@ -373,7 +405,7 @@ ACMatches BookmarkMatches(AutocompleteProviderClient& client,
         FindTermMatches(typed, shown, true, true), shown.size(),
         ACMatchClassification::MATCH | ACMatchClassification::URL,
         ACMatchClassification::URL);
-    match.description = entry.node->GetTitle();
+    match.description = entries[found[place].entry].node->GetTitle();
     match.description_class = ClassifyTermMatches(
         FindTermMatches(typed, match.description, true, true),
         match.description.size(), ACMatchClassification::MATCH,
@@ -385,7 +417,7 @@ ACMatches BookmarkMatches(AutocompleteProviderClient& client,
                                      base::UnescapeRule::SPACES, nullptr,
                                      nullptr, nullptr),
             client.GetSchemeClassifier(), nullptr);
-    match.RecordAdditionalInfo("oganesson bookmark tier", entry.tier);
+    match.RecordAdditionalInfo("oganesson bookmark tier", found[place].tier);
     matches.push_back(std::move(match));
   }
   return matches;
