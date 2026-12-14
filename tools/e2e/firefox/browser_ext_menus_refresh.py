@@ -2,14 +2,14 @@
 browser/components/extensions/test/browser/browser_ext_menus_refresh.js.
 
 Firefox's getXULElementByMenuId() finds an item of the add-on by its element
-ID, also in a closed submenu. Here the port reads the open menu
+ID, also in a closed submenu. Here the port reads the open menus
 (menu_item()): an item by its label, as each item's label tells which it is,
-in the menu or in the add-on's submenu, which it opens, and none while no
-menu is open. An item's `disabled` attribute is its view's `Enabled`. A
-check before a read of the item's label ends the test when the item is
-missing, as Firefox's getAttribute() on null does. Firefox's Tools menu is
-the app menu's More tools (head.open_tools_menu()), where an add-on's
-`tools_menu` items are to show (zakius/oganesson#98).
+in the open menus or in the add-on's submenu of the last one, which it
+opens, and none while no menu is open. An item's `disabled` attribute is its
+view's `Enabled`. A check before a read of the item's label ends the test
+when the item is missing, as Firefox's getAttribute() on null does.
+Firefox's Tools menu is the app menu's More tools (head.open_tools_menu()),
+a submenu of the app menu, so the add-on's submenu is a third menu there.
 """
 
 from firefox import head
@@ -61,19 +61,17 @@ class MenusRefreshTest(head.ContextMenuTest):
         return extension.await_message(f'{method}-result')
 
     def menu_item(self, label):
-        """The open menu's item labelled `label`, in the menu or in the
-        add-on's submenu, or None."""
+        """The item labelled `label` in the open menus or in the add-on's
+        submenu of the last one, which it opens, or None."""
         menus = self.browser.menus()
         if not menus:
             return None
-        items = [item for group in menus[0] for item in group]
-        if len(menus) > 1:
-            items += [item for group in menus[1] for item in group]
-        else:
-            submenu = [item for item in items if head.label_of(item) == 'Generated extension'
-                       and head.has_submenu(self, item)]
-            if submenu:
-                items += head.open_submenu(self, submenu[0]).items
+        items = [item for menu in menus for group in menu for item in group]
+        last = [item for group in menus[-1] for item in group]
+        submenu = [item for item in last if head.label_of(item) == 'Generated extension'
+                   and head.has_submenu(self, item)]
+        if submenu:
+            items += head.open_submenu(self, submenu[0]).items
         return next((item for item in items if head.label_of(item) == label), None)
 
     def expect_label(self, label, message):

@@ -1,0 +1,119 @@
+# Firefox add-ons' tools_menu items in the app menu's More tools, Firefox's Tools menu
+# (zakius/oganesson#98, dubna's webextensions/README.md):
+# src/chrome/browser/ui/toolbar/firefox_tools_menu_model.h, on dubna's firefox_tools_menu.h.
+# - app_menu_model.{h,cc}, BUILD.gn: ToolsMenuModel derives from FirefoxToolsMenuModel, which
+#   answers for the add-ons' items, and appends them last.
+# - app_menu.{h,cc}: More tools' model hears when it shows and hides (menus.onShown and
+#   onHidden), and is rebuilt after menus.refresh(), as Recent tabs is.
+--- a/chrome/browser/ui/toolbar/BUILD.gn
++++ b/chrome/browser/ui/toolbar/BUILD.gn
+@@ -54,6 +54,9 @@ source_set("toolbar") {
+       "reading_list_sub_menu_model.h",
+       "toolbar_pref_names.cc",
+       "toolbar_pref_names.h",
++
++      # oganesson: Firefox add-ons' items in More tools.
++      "firefox_tools_menu_model.h",
+     ]
+     public_deps += [
+       "//base",
+@@ -115,6 +118,9 @@ source_set("impl") {
+       "back_forward_menu_model.cc",
+       "bookmark_sub_menu_model.cc",
+       "reading_list_sub_menu_model.cc",
++
++      # oganesson: Firefox add-ons' items in More tools.
++      "firefox_tools_menu_model.cc",
+     ]
+ 
+     deps += [
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -877,8 +877,11 @@ void SkillsAndExtensionsMenuModel::Build() {
+ 
+ ToolsMenuModel::ToolsMenuModel(ui::SimpleMenuModel::Delegate* delegate,
+                                BrowserWindowInterface* browser)
+-    : SimpleMenuModel(delegate) {
++    : FirefoxToolsMenuModel(delegate) {
+   Build(browser);
++  // oganesson: Firefox add-ons' tools_menu items go last, as in Firefox's
++  // Tools menu (firefox_tools_menu_model.h).
++  AppendFirefoxItems(browser);
+ }
+ 
+ ToolsMenuModel::~ToolsMenuModel() = default;
+--- a/chrome/browser/ui/toolbar/app_menu_model.h
++++ b/chrome/browser/ui/toolbar/app_menu_model.h
+@@ -13,6 +13,7 @@
+ #include "build/build_config.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/ui/safety_hub/safety_hub_constants.h"
++#include "chrome/browser/ui/toolbar/firefox_tools_menu_model.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "components/user_education/common/menu/highlighting_simple_menu_model_delegate.h"
+ #include "ui/base/accelerators/accelerator.h"
+@@ -161,7 +162,9 @@ void SetCommandIcon(ui::SimpleMenuModel* model,
+                     int command_id,
+                     const gfx::VectorIcon& vector_icon);
+ 
+-class ToolsMenuModel : public ui::SimpleMenuModel {
++// oganesson: More tools has Firefox add-ons' tools_menu items
++// (firefox_tools_menu_model.h).
++class ToolsMenuModel : public FirefoxToolsMenuModel {
+  public:
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kPerformanceMenuItem);
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kChromeLabsMenuItem);
+--- a/chrome/browser/ui/views/toolbar/app_menu.cc
++++ b/chrome/browser/ui/views/toolbar/app_menu.cc
+@@ -1337,6 +1337,12 @@ bool AppMenu::GetAccelerator(int command_id,
+ }
+ 
+ void AppMenu::WillShowMenu(MenuItemView* menu) {
++  // oganesson: More tools' model hears when it shows and hides, for the
++  // Firefox add-ons' items in it (firefox_tools_menu_model.h).
++  if (menu->GetCommand() == AppMenuModel::kMoreToolsMenuPlaceholder) {
++    const Entry& entry = command_id_to_entry_.at(menu->GetCommand());
++    entry.first->GetSubmenuModelAt(entry.second)->MenuWillShow();
++  }
+   if (menu == saved_tab_groups_menu_) {
+     DEPRECATED_UMA_HISTOGRAM_MEDIUM_TIMES(
+         "WrenchMenu.TimeToAction.ShowSavedTabGroups",
+@@ -1369,6 +1375,11 @@ void AppMenu::WillShowMenu(MenuItemView* menu) {
+ }
+ 
+ void AppMenu::WillHideMenu(MenuItemView* menu) {
++  // oganesson: see WillShowMenu().
++  if (menu->GetCommand() == AppMenuModel::kMoreToolsMenuPlaceholder) {
++    const Entry& entry = command_id_to_entry_.at(menu->GetCommand());
++    entry.first->GetSubmenuModelAt(entry.second)->MenuWillClose();
++  }
+   // Turns off the fade out animation of the app menus if |feedback_menu_item_|
+   // or |screenshot_menu_item_| is selected. This excludes the app menu itself
+   // from the screenshot.
+@@ -1622,6 +1633,13 @@ void AppMenu::PopulateMenu(MenuItemView* parent, MenuModel* model) {
+         break;
+ #endif
+ 
++      // oganesson: a Firefox add-on's menus.refresh() rebuilds More tools, as
++      // Recent tabs rebuilds (firefox_tools_menu_model.h).
++      case AppMenuModel::kMoreToolsMenuPlaceholder:
++        more_tools_menu_model_delegate_ =
++            std::make_unique<RecentTabsMenuModelDelegate>(
++                this, model->GetSubmenuModelAt(i), item);
++        break;
+       case AppMenuModel::kRecentTabsMenuPlaceholder:
+         CHECK(!recent_tabs_menu_model_delegate_.get(),
+               base::NotFatalUntil::M162);
+--- a/chrome/browser/ui/views/toolbar/app_menu.h
++++ b/chrome/browser/ui/views/toolbar/app_menu.h
+@@ -231,6 +231,10 @@ class AppMenu final : public views::MenuDelegate,
+   std::unique_ptr<RecentTabsMenuModelDelegate>
+       other_device_tabs_menu_model_delegate_;
+ 
++  // oganesson: rebuilds More tools after a Firefox add-on's menus.refresh()
++  // (firefox_tools_menu_model.h).
++  std::unique_ptr<RecentTabsMenuModelDelegate> more_tools_menu_model_delegate_;
++
+   base::ScopedObservation<GlobalErrorService, GlobalErrorObserver>
+       global_error_observation_{this};
+ 
