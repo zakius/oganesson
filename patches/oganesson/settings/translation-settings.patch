@@ -50,14 +50,14 @@
  import '../controls/settings_toggle_button.js';
  import '../icons.html.js';
  import '../settings_page/settings_section.js';
-@@ -67,6 +69,7 @@ export class SettingsTranslatePageElement extends
-       showAddNeverTranslateDialog_: {type: Boolean},
-       addLanguagesDialogLanguages_: {type: Array},
-       translateEnabledPref_: {type: Object},
+@@ -62,6 +64,7 @@ export class SettingsTranslatePageElement extends
+       translateTarget_: {type: String},
+       alwaysTranslateLanguages_: {type: Array},
+       neverTranslateLanguages_: {type: Array},
 +      oganessonTranslateEnabledPref_: {type: Object},
-     };
-   }
  
+       showAddAlwaysTranslateDialog_: {type: Boolean},
+       showAddNeverTranslateDialog_: {type: Boolean},
 @@ -79,6 +82,8 @@ export class SettingsTranslatePageElement extends
        chrome.languageSettingsPrivate.Language[] = [];
    protected accessor translateEnabledPref_:
