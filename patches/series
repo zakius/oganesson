@@ -10,6 +10,7 @@ oganesson/settings/restore-autofill-page.patch
 oganesson/ui/passwords-app-menu.patch
 oganesson/ui/mouse-gestures-wiring.patch
 oganesson/ui/middle-click-new-tab.patch
+oganesson/ui/ntp-eager-render.patch
 oganesson/ui/vertical-tab-strip-clicks.patch
 ../dubna/patches/firefox-sync.patch
 oganesson/settings/firefox-sync-settings.patch
@@ -55,6 +56,10 @@ oganesson/core/policy-path.patch
 ../dubna/patches/browser-traffic.patch
 oganesson/core/browser-traffic.patch
 ../dubna/patches/ublock-lists.patch
+../dubna/patches/ublock-filter-data-writes.patch
+../dubna/patches/ublock-buffer-growth.patch
+../dubna/patches/unlimited-storage-quota.patch
+../dubna/patches/blocked-subframe-empty.patch
 oganesson/settings/browser-traffic-settings.patch
 oganesson/settings/setup-page.patch
 oganesson/settings/about-relaunch.patch

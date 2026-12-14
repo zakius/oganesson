@@ -466,6 +466,18 @@ class OmniboxSuggestionsTest(BrowserTest):
         self.assertEqual([group(r) for r in rows[1:7]], ['bookmarks'] * 6, rows)
         # Only the first row autofills.
         self.assertEqual([r for r in rows[1:] if r['url'].endswith('/')], [], rows)
+        # A bookmark added, renamed or removed after a query matches as it
+        # is now, inside words, which only oganesson's matching finds.
+        extension = self.browser.page('background.js')
+        url = json.dumps(f'http://wombat.localhost:{port}/burrow')
+        extension.eval(f"chrome.bookmarks.create({{title: 'Wombat', url: {url}}})")
+        self.assertIn('/burrow', self.urls(self.suggest('ombat')))
+        extension.eval(f"chrome.bookmarks.search({{url: {url}}})"
+                       ".then(([b]) => chrome.bookmarks.update(b.id, {title: 'Quokka'}))")
+        self.assertIn('/burrow', self.urls(self.suggest('uokka')))
+        extension.eval(f"chrome.bookmarks.search({{url: {url}}})"
+                       ".then(([b]) => chrome.bookmarks.remove(b.id))")
+        self.assertNotIn('/burrow', self.urls(self.suggest('uokka')))
 
 
 class OmniboxOrderMigrationTest(BrowserTest):
