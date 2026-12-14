@@ -8,6 +8,7 @@
 #include <array>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -17,10 +18,13 @@
 
 #include "base/i18n/case_conversion.h"
 #include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/supports_user_data.h"
 #include "base/values.h"
+#include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
 #include "components/omnibox/browser/autocomplete_input.h"
@@ -218,6 +222,61 @@ std::optional<int> BookmarkTier(const std::vector<std::u16string>& words,
   return words.size() == 1 && address.starts_with(words[0]) ? 0 : tier;
 }
 
+// Every bookmark's title and address (SiteText() and path), lowercased, in
+// the model's order. Kept on the model until it changes, so that a keystroke
+// doesn't lowercase every bookmark again: about 2 MB for 10,000 bookmarks.
+class LowercasedBookmarks : public base::SupportsUserData::Data,
+                            public bookmarks::BaseBookmarkModelObserver {
+ public:
+  struct Entry {
+    raw_ptr<const bookmarks::BookmarkNode> node;
+    std::u16string title;
+    std::u16string address;
+  };
+
+  static const std::vector<Entry>& Get(bookmarks::BookmarkModel& model) {
+    static const int kKey = 0;
+    auto* self = static_cast<LowercasedBookmarks*>(model.GetUserData(&kKey));
+    if (!self) {
+      auto owned = std::make_unique<LowercasedBookmarks>();
+      self = owned.get();
+      self->observation_.Observe(&model);
+      model.SetUserData(&kKey, std::move(owned));
+    }
+    if (!self->entries_) {
+      self->entries_.emplace();
+      ui::TreeNodeIterator<const bookmarks::BookmarkNode> it(
+          model.root_node());
+      while (it.has_next()) {
+        const bookmarks::BookmarkNode* node = it.Next();
+        if (node->is_url()) {
+          self->entries_->push_back(
+              {node, base::i18n::ToLower(node->GetTitle()),
+               base::i18n::ToLower(
+                   SiteText(node->url()) +
+                   base::UTF8ToUTF16(node->url().PathForRequest()))});
+        }
+      }
+    }
+    return *self->entries_;
+  }
+
+  // Any change but a favicon's, before a removed node is freed.
+  void BookmarkModelChanged() override { entries_.reset(); }
+
+  // The model's observer list goes before its user data.
+  void BookmarkModelBeingDeleted() override {
+    entries_.reset();
+    observation_.Reset();
+  }
+
+ private:
+  std::optional<std::vector<Entry>> entries_;
+  base::ScopedObservation<bookmarks::BookmarkModel,
+                          bookmarks::BookmarkModelObserver>
+      observation_{this};
+};
+
 // BookmarkProvider's matches, plus the bookmarks it misses: its index only
 // matches word starts, and it keeps 3. Every bookmark whose title or
 // address has each typed word anywhere counts, up to the dropdown's size.
@@ -225,13 +284,12 @@ std::optional<int> BookmarkTier(const std::vector<std::u16string>& words,
 // the most recently used, above the other rows (the default match aside),
 // so that the dropdown shows them all; otherwise BookmarkProvider's keep
 // Chromium's scores and the others come below them.
-// ponytail: scans every bookmark per update; an index if that gets slow.
 ACMatches BookmarkMatches(AutocompleteProviderClient& client,
                           const AutocompleteInput& input,
                           AutocompleteProvider& provider,
                           bool bookmarks_first) {
   ACMatches matches = provider.matches();
-  const bookmarks::BookmarkModel* model = client.GetBookmarkModel();
+  bookmarks::BookmarkModel* model = client.GetBookmarkModel();
   if (!model || !model->loaded() || input.IsZeroSuggest() ||
       input.in_keyword_mode()) {
     return matches;
@@ -253,17 +311,12 @@ ACMatches BookmarkMatches(AutocompleteProviderClient& client,
     raw_ptr<const bookmarks::BookmarkNode> node;
   };
   std::map<GURL, Found> by_url;
-  ui::TreeNodeIterator<const bookmarks::BookmarkNode> it(model->root_node());
-  while (it.has_next()) {
-    const bookmarks::BookmarkNode* node = it.Next();
-    if (!node->is_url() ||
-        (!scheme.empty() && node->url().scheme() != scheme)) {
+  for (const auto& bookmark : LowercasedBookmarks::Get(*model)) {
+    const bookmarks::BookmarkNode* node = bookmark.node;
+    if (!scheme.empty() && node->url().scheme() != scheme) {
       continue;
     }
-    const auto tier = BookmarkTier(
-        words, base::i18n::ToLower(node->GetTitle()),
-        base::i18n::ToLower(SiteText(node->url()) +
-                            base::UTF8ToUTF16(node->url().PathForRequest())));
+    const auto tier = BookmarkTier(words, bookmark.title, bookmark.address);
     if (!tier) {
       continue;
     }
