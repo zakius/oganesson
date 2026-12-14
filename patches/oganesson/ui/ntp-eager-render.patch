@@ -1,0 +1,42 @@
+--- a/chrome/browser/resources/new_tab_page/app.ts
++++ b/chrome/browser/resources/new_tab_page/app.ts
+@@ -2,7 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++import '/shared/customize_buttons/customize_buttons.js';
+ import '/strings.m.js';
++import 'chrome://resources/cr_components/most_visited/most_visited.js';
+ 
+ import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
+ import {GlifAnimationState, VoiceSearchAction as ComposeVoiceSearchAction} from 'chrome://resources/cr_components/composebox/common.js';
+@@ -411,7 +413,10 @@
+   protected accessor multiLineEnabled_: boolean =
+       loadTimeData.getBoolean('multiLineEnabled');
+   protected accessor modulesLoaded_: boolean = false;
+-  protected accessor lazyRender_: boolean = false;
++  // The shortcuts and the customize buttons, imported above, are all this
++  // page shows, so they render in the first pass rather than after an idle
++  // wait and lazy_load.js, which loads afterwards for the rest.
++  protected accessor lazyRender_: boolean = true;
+   protected accessor scrolledToTop_: boolean = true;
+   protected accessor wallpaperSearchButtonAnimationEnabled_: boolean =
+       loadTimeData.getBoolean('wallpaperSearchButtonAnimationEnabled');
+@@ -758,15 +763,8 @@
+ 
+   override firstUpdated() {
+     this.pageHandler_.onAppRendered(WindowProxy.getInstance().now());
+-    // Let the browser breathe and then render remaining elements.
+-    WindowProxy.getInstance().waitForLazyRender().then(async () => {
+-      // Wait for lazy_load.js to execute so that custom elements inside
+-      // `this.lazyRender_` (<ntp-customize-buttons>, <ntp-action-chips>,
+-      // <cr-most-visited>, <ntp-modules>, etc.) are registered and upgrade
+-      // synchronously when inserted into the DOM.
+-      await WindowProxy.getInstance().ensureLazyLoaded();
+-      this.lazyRender_ = true;
+-    });
++    WindowProxy.getInstance().waitForLazyRender().then(
++        () => WindowProxy.getInstance().ensureLazyLoaded());
+     this.printPerformance_();
+     performance.measure('app-creation', 'app-creation-start');
+ 
