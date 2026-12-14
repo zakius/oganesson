@@ -2,10 +2,9 @@
 browser/components/extensions/test/browser/browser_ext_menus_event_order.js.
 
 Firefox's Tools menu is, in this browser, the app menu's More tools
-(head.open_tools_menu()), where an add-on's `tools_menu` items are to show
-(zakius/oganesson#98). As in the menus port, a check before a click on the
-item it reads ends the test when the item is missing, as Firefox's click on
-a missing item does.
+(head.open_tools_menu()), where an add-on's `tools_menu` items show. As in
+the menus port, a check before a click on the item it reads ends the test
+when the item is missing, as Firefox's click on a missing item does.
 """
 
 from firefox import head

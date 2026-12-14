@@ -295,8 +295,8 @@ def open_action_context_menu(test, extension, kind):
 
 def open_tools_menu(test):
     """openToolsMenu(): this browser has no Tools menu, and an add-on's
-    `tools_menu` items go in the app menu's More tools (zakius/oganesson#98):
-    that submenu of the newest window, open."""
+    `tools_menu` items go last in the app menu's More tools: that submenu of
+    the newest window, open."""
     test.browser.click_view(window_view(test, 'BrowserAppMenuButton'))
     menu = first_menu(test)
     return open_submenu(test, menu.by_label('More tools')[0])

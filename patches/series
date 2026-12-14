@@ -81,6 +81,8 @@ oganesson/settings/containers-settings.patch
 oganesson/settings/privacy-opt-ins.patch
 oganesson/core/firefox-sidebar-action.patch
 oganesson/ui/firefox-page-action-button.patch
+oganesson/ui/firefox-bookmark-menus.patch
+oganesson/ui/firefox-tools-menu.patch
 oganesson/core/app-icon.patch
 oganesson/settings/app-icon-settings.patch
 oganesson/core/google-lens.patch
