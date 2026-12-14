@@ -135,3 +135,83 @@
  
 -export * from './new_tab_page.js';
 +import './new_tab_page.js';
+--- a/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h
++++ b/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h
+@@ -84,6 +84,10 @@
+ 
+   ~NewTabPageUI() override;
+ 
++  // content::WebUIController:
++  void WebUIRenderFrameCreated(
++      content::RenderFrameHost* render_frame_host) override;
++
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kRealboxContextualEntrypointElementId);
+ 
+   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
+@@ -163,6 +167,7 @@
+   // content::WebContentsObserver:
+   void DidStartNavigation(
+       content::NavigationHandle* navigation_handle) override;
++  void DidFirstVisuallyNonEmptyPaint() override;
+   void OnColorProviderChanged() override;
+ 
+   // Called when the NTP (re)loads. Sets mutable load time data.
+--- a/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/signin/identity_manager_factory.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/webui/cr_components/most_visited/most_visited_pref_observer.h"
+ #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips_metrics.h"
+ #include "chrome/browser/ui/webui/new_tab_page/core/new_tab_page_mojo_handlers.h"
+@@ -45,11 +46,15 @@
+ #include "components/signin/public/identity_manager/accounts_in_cookie_jar_info.h"
+ #include "components/signin/public/identity_manager/identity_manager.h"
+ #include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ #include "content/public/common/url_constants.h"
+ #include "services/network/public/mojom/content_security_policy.mojom.h"
+ #include "ui/base/resource/resource_bundle.h"
++#include "ui/color/color_provider.h"
+ #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
+ #include "ui/webui/webui_util.h"
+ #include "url/gurl.h"
+@@ -192,6 +197,32 @@
+ 
+ NewTabPageUI::~NewTabPageUI() = default;
+ 
++void NewTabPageUI::WebUIRenderFrameCreated(
++    content::RenderFrameHost* render_frame_host) {
++  // The browser's frame doesn't wait for this page's first frame, as it does
++  // by default (surface synchronization), so a new tab's strip shows at once.
++  // Until the page's frame comes, the content area shows the view's
++  // background color. ContentsWebView sets it to the contents background,
++  // which is this page's own (chrome_color_mixer.cc), but only once the tab
++  // is attached, after this; unset, it is white. So it is set here too.
++  content::RenderWidgetHostView* view = render_frame_host->GetView();
++  if (!view) {
++    return;
++  }
++  view->SetBackgroundColor(
++      web_contents()->GetColorProvider().GetColor(kColorWebContentsBackground));
++  view->SetForceSpecifiedDeadline(0u);
++}
++
++void NewTabPageUI::DidFirstVisuallyNonEmptyPaint() {
++  // Past the first paint, resizes and showing the tab again wait for the
++  // page's frame as usual.
++  if (content::RenderWidgetHostView* view =
++          web_contents()->GetRenderWidgetHostView()) {
++    view->SetForceSpecifiedDeadline(std::nullopt);
++  }
++}
++
+ // static
+ void NewTabPageUI::RegisterProfilePrefs(PrefRegistrySimple* registry) {
+   registry->RegisterTimePref(kPrevNavigationTimePrefName, base::Time());
