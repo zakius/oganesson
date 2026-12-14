@@ -21,14 +21,15 @@ click on the page action's button in the location bar
 runs on Linux, so its macOS branch (MacCtrl) is left out.
 
 The event page tasks: this browser has event pages without Firefox's pref
-extensions.eventPages.enabled. The event page stops after Chromium's idle
-time (terminate_background()). A Manifest V3 add-on's background scripts are
-an event page in Firefox.
+extensions.eventPages.enabled. The event page stops when idle
+(terminate_background()), after a second with EVENT_PAGE_ARGS, where
+Chromium's 15 seconds outlasted the wait on a loaded machine. A Manifest V3
+add-on's background scripts are an event page in Firefox.
 
 Left out: assertPersistentListeners(), which reads Gecko's primed listeners.
 """
 
-from extension_test_utils import JS, FirefoxTest
+from extension_test_utils import EVENT_PAGE_ARGS, JS, FirefoxTest
 from firefox import head
 
 # Firefox's map of the modifiers to OnClickData's names.
@@ -110,6 +111,7 @@ def await_click(extension):
 
 
 class BrowserActionClickTypesTest(FirefoxTest):
+    browser_args = (*FirefoxTest.browser_args, *EVENT_PAGE_ARGS)
 
     def assert_single_modifier(self, info, modifier, area):
         """assertSingleModifier(), on Linux."""
