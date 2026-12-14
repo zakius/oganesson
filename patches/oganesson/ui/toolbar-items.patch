@@ -262,15 +262,15 @@
      "//chrome/browser/ui/webui/side_panel/customize_chrome:mojo_bindings",
 --- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom
 +++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom
-@@ -44,6 +44,8 @@ enum ActionId {
+@@ -41,6 +41,8 @@ enum ActionId {
+   kCopyLink,
+   kTabSearch,
+   kSplitTab,
++  // oganesson: the address bar, which Customize toolbar shows or hides.
++  kLocationBar,
    kContextualTasks,
    kTtc,
    kShowTabsFromOtherDevices,
-+  // oganesson: the address bar, which Customize toolbar shows or hides.
-+  kLocationBar,
- };
- 
- // Unique identifiers for categories the actions can belong to.
 --- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
 +++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.cc
 @@ -21,6 +21,7 @@
