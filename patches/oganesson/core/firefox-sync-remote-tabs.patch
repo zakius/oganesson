@@ -161,12 +161,12 @@
  #include "chrome/grit/history_resources.h"
  #include "chrome/grit/history_resources_map.h"
  #include "components/critical_actions/core/browser/features.h"
-@@ -88,6 +89,8 @@ content::WebUIDataSource* CreateAndAddHistoryUIHTMLSource(Profile* profile) {
-       {"turnOnSyncPromo", IDS_HISTORY_TURN_ON_SYNC_PROMO},
-       {"turnOnSyncPromoDesc", IDS_HISTORY_TURN_ON_SYNC_PROMO_DESC},
+@@ -89,6 +90,8 @@ content::WebUIDataSource* CreateAndAddHistoryUIHTMLSource(Profile* profile) {
        {"turnOnSyncHistoryPromo", IDS_HISTORY_SYNC_HISTORY_PROMO},
-+      {"firefoxSyncTabsPromo", IDS_FIREFOX_SYNC_TABS_PROMO},
-+      {"firefoxSyncTabsPromoButton", IDS_FIREFOX_SYNC_TABS_PROMO_BUTTON},
        {"syncHistoryPromoBodySignedOut",
         IDS_RECENT_TABS_SYNC_HISTORY_PROMO_BODY_SIGNED_OUT},
++      {"firefoxSyncTabsPromo", IDS_FIREFOX_SYNC_TABS_PROMO},
++      {"firefoxSyncTabsPromoButton", IDS_FIREFOX_SYNC_TABS_PROMO_BUTTON},
        {"syncHistoryPromoBodyPendingSignIn",
+        IDS_RECENT_TABS_SYNC_HISTORY_PROMO_BODY_PENDING_SIGN_IN},
+       {"syncHistoryPromoBodyPendingSignInSyncHistoryOn",

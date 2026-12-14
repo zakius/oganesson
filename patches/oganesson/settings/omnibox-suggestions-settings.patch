@@ -20,12 +20,11 @@
  
 --- a/chrome/browser/resources/settings/search_page/search_page.html.ts
 +++ b/chrome/browser/resources/settings/search_page/search_page.html.ts
-@@ -44,7 +44,7 @@ export function getHtml(this: SettingsSearchPageElement) {
-         <div>${this.confirmationToastLabel_}</div>
-       </cr-toast>
+@@ -51,6 +51,7 @@ export function getHtml(this: SettingsSearchPageElement) {
      </div>
--    <settings-toggle-button id="searchSuggestToggle"
-+    <settings-toggle-button id="searchSuggestToggle" hidden
+     <settings-toggle-button id="searchSuggestToggle"
          class="hr"
++        hidden
          pref-key="search.suggest_enabled"
          label="$i18n{searchSuggestPref}"
+         sub-label="$i18n{searchSuggestPrefDesc}">
