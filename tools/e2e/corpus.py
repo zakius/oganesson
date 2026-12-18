@@ -108,10 +108,13 @@ from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, gecko_id, un
 # cdn.jsdelivr.net, with no catch: L3 in the score of 2026-12-11, L2 twice on
 # 2026-12-12, when the machine's resolver didn't find cdn.jsdelivr.net, its
 # "Failed to fetch" the smoke check's error.
+# 腾讯翻译's background asks transmart.qq.com as it starts, with no catch: L2
+# twice in the release run of 2026-12-18, its "Network Error" uncaught, and L3
+# in ten runs alone that day. With that host blocked it gives the same error.
 VARIES = {'firefox-webext@zenmate.com', 'client@anonymox.net',
           '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{74145f27-f039-47ce-a470-a662b129930a}',
           '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}',
-          '{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}'}
+          '{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}', '{386a2b8d-c7a2-457d-9882-983f17a4ad77}'}
 LEVELS = ('L0', 'L1', 'L2', 'L3')
 GROUP = 20
 # The manifest keys that Firefox reads (MDN's manifest.json keys that Firefox
