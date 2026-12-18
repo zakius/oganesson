@@ -479,6 +479,16 @@ class OmniboxSuggestionsTest(BrowserTest):
                        ".then(([b]) => chrome.bookmarks.remove(b.id))")
         self.assertNotIn('/burrow', self.urls(self.suggest('uokka')))
 
+    def test_9d_internal_pages(self):
+        """Internal pages show as oganesson://, typed as that or as chrome://,
+        and open."""
+        for typed in ('oganesson://sett', 'chrome://settings'):
+            rows = self.suggest(typed)
+            settings = [r for r in rows if r['url'] == 'chrome://settings/']
+            self.assertIn('oganesson://settings', [r['contents'] for r in settings], rows)
+            self.assertFalse([r for r in rows if 'helium:' in r['contents'] + r['url']], rows)
+        self.assertEqual(self.enter('oganesson://version'), 'chrome://version/')
+
 
 class OmniboxOrderMigrationTest(BrowserTest):
     """A profile with the old "Search suggestions ahead of history and
