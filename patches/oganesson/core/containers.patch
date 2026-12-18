@@ -10,6 +10,7 @@
 # - browser_tabstrip.cc: a new tab opens in the container Settings says (brave-core#40693).
 # - helium_flag_entries.h: no chrome://flags switch for Brave's containers, which Helium built in
 #   (docs/helium-patch-decisions.md): they would run over the partitions of ours.
+# - features.cc: those containers are off, for the same reason; Helium turned them on in 0.23.3.
 # - startup_tab.h, pinned_tab_codec.cc, startup_browser_creator_impl.cc: pinned tabs, which open
 #   at startup without the session when Settings says to open the new tab page, keep their
 #   container too: one in a container opens now, not deferred without it.
@@ -23,6 +24,18 @@
 # - host_zoom_map_impl.cc: containers share the default partition's zoom levels, as in Firefox;
 #   Chromium keeps one HostZoomMap per partition. Here and not in dubna's patch, because Helium's
 #   Brave containers change the same function.
+--- a/brave/components/containers/core/common/features.cc
++++ b/brave/components/containers/core/common/features.cc
+@@ -9,6 +9,8 @@ namespace containers::features {
+ 
+ // Enable Container Tabs. Allows users to open websites in contained tabs,
+ // keeping different identities separate within the same browser profile.
+-BASE_FEATURE(kContainers, base::FEATURE_ENABLED_BY_DEFAULT);
++// oganesson: off. These would run over the partitions of oganesson's own
++// containers (chrome/browser/containers).
++BASE_FEATURE(kContainers, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ }  // namespace containers::features
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
 @@ -470,6 +470,17 @@
@@ -209,9 +222,9 @@
  #include "chrome/browser/glic/glic_tab_restore_helper.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/session_restore.h"
-@@ -94,6 +95,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
-               *storage_partition_config);
-     }
+@@ -100,6 +101,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+             browser->GetProfile(), assign_site ? url : GURL(),
+             *storage_partition_config);
    }
 +  create_params.site_instance = containers::SiteInstanceToRestore(
 +      browser->GetProfile(), navigations, selected_navigation);
@@ -264,7 +277,7 @@
        params.browser->GetProfile(), initial_site_instance_for_new_contents);
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -47,6 +47,9 @@
+@@ -49,6 +49,9 @@
  #include "chrome/browser/ui/navigator/browser_navigator.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
  #include "chrome/browser/ui/startup/infobar_utils.h"
@@ -274,7 +287,7 @@
  #include "chrome/browser/ui/startup/startup_browser_creator.h"
  #include "chrome/browser/ui/startup/startup_infobar_observer.h"
  #include "chrome/browser/ui/startup/startup_tab.h"
-@@ -453,7 +456,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -455,7 +458,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
  
      // Pinned tabs from the startup-tab provider do not pass through the session
      // restore tab loader, so add background ones without loading them.
@@ -284,7 +297,7 @@
        chrome::AddDeferredTab(
            browser, tab.url, /*title=*/std::u16string(),
            browser->GetTabStripModel()->IndexOfFirstNonPinnedTab(),
-@@ -493,7 +497,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+@@ -495,7 +499,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
      }
  #endif  // BUILDFLAG(ENABLE_RLZ)
  
@@ -294,7 +307,7 @@
      first_tab = false;
    }
    if (!browser->GetTabStripModel()->GetActiveWebContents() &&
-@@ -842,6 +847,7 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
+@@ -846,6 +851,7 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
    // cookie/storage, unless this is a crash recovery.
    if (!is_post_crash_launch) {
      profile_->GetDefaultStoragePartition()->DeleteStaleSessionData();
@@ -373,7 +386,7 @@
  #include "chrome/browser/defaults.h"
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/browser_commands.h"
-@@ -686,7 +687,7 @@ void BrowserRootView::NavigateToDroppedUrls(
+@@ -697,7 +698,7 @@ void BrowserRootView::NavigateToDroppedUrls(
      }
      params.initiator_origin = event.data().GetRendererTaintedOrigin();
      params.window_action = NavigateParams::WindowAction::kShowWindow;

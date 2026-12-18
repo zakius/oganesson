@@ -13,8 +13,8 @@
 +    // oganesson: push messages are an opt-in.
 +    registry->RegisterBooleanPref(prefs::kHeliumWebPushEnabled, false);
      registry->RegisterStringPref(prefs::kHeliumPushServer, "");
-   }
- 
+     // oganesson: no request to Helium's connectivity check server.
+     registry->RegisterBooleanPref(prefs::kHeliumConnectivityCheckEnabled,
 --- a/components/helium_services/helium_services_helpers.cc
 +++ b/components/helium_services/helium_services_helpers.cc
 @@ -134,9 +134,31 @@ bool ShouldAccessUBlockAssets(const PrefService& prefs) {
@@ -44,14 +44,14 @@
 +}  // namespace
 +
  bool ShouldAccessPushService(const PrefService& prefs) {
--  return ShouldAccessServices(prefs) &&
+-  return ShouldAccessServices(prefs) && HasAcceptedSchema(prefs, 3) &&
 -         prefs.GetBoolean(prefs::kHeliumWebPushEnabled);
 +  return prefs.GetBoolean(prefs::kHeliumWebPushEnabled) &&
 +         PushServer(prefs).has_value();
  }
  
- GURL GetExtensionUpdateURL(const PrefService& prefs) {
-@@ -240,14 +262,7 @@ GURL GetPushServiceURL(const PrefService& prefs) {
+ bool ShouldAccessConnectivityCheck(const PrefService& prefs) {
+@@ -245,14 +267,7 @@ GURL GetPushServiceURL(const PrefService& prefs) {
      return GetDummyURL();
    }
  
@@ -66,17 +66,4 @@
 +  return *PushServer(prefs);
  }
  
- void ConfigurePrefChangeRegistrarFor(std::string_view pref_name,
---- a/components/push_messaging/push_messaging_features.cc
-+++ b/components/push_messaging/push_messaging_features.cc
-@@ -19,6 +19,9 @@ BASE_FEATURE(kPushMessagingGcmEndpointWebpushPath,
- 
- // TODO: bump the Helium services schema before enabling this by default.
- // See components/helium_services/schema.cc.
--BASE_FEATURE(kHeliumWebPush, base::FEATURE_DISABLED_BY_DEFAULT);
-+// oganesson: on, so push goes through the autopush driver, which stays idle
-+// until Browser traffic's push switch is on (helium::ShouldAccessPushService).
-+// oganesson has no Helium services schema to bump.
-+BASE_FEATURE(kHeliumWebPush, base::FEATURE_ENABLED_BY_DEFAULT);
- 
- }  // namespace features
+ GURL GetConnectivityCheckURL(const PrefService& prefs) {

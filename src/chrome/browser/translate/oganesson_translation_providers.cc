@@ -207,7 +207,7 @@ class GoogleProvider : public translate::TranslationProvider {
   bool IsAvailable() const override {
     return CurrentEngine() == Engine::kGoogle;
   }
-  bool IsOnDevice() const override { return false; }
+  bool SendsTextOffDevice() const override { return true; }
   // Unused: StartFrameSession starts this provider's sessions.
   std::unique_ptr<translate::TranslationSession> StartSession(
       const GURL& url) override {
@@ -561,7 +561,23 @@ class OnDeviceProvider : public translate::TranslationProvider {
     return CurrentEngine() == Engine::kOnDevice &&
            OnDeviceTranslationInstaller::GetInstance();
   }
-  bool IsOnDevice() const override { return true; }
+  bool SendsTextOffDevice() const override { return false; }
+  // Whether the pair still needs a download, which ConfirmDownload asks for:
+  // offline, it isn't offered then.
+  PairState GetPairState(const std::string& source_lang,
+                         const std::string& target_lang) const override {
+    const std::optional<std::set<LanguagePackKey>> required =
+        RequiredPacks(source_lang, target_lang);
+    if (!required) {
+      return PairState::kUnknown;
+    }
+    const OnDeviceTranslationInstaller* installer =
+        OnDeviceTranslationInstaller::GetInstance();
+    return installer && LibraryReady(*installer) &&
+                   MissingPacks(*installer, *required).empty()
+               ? PairState::kReady
+               : PairState::kNeedsSetup;
+  }
   std::unique_ptr<translate::TranslationSession> StartSession(
       const GURL& url) override {
     // One service for every page, as the Translator API has one per origin.

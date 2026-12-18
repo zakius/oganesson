@@ -18,6 +18,20 @@
  MAC_BUNDLE_ID=net.imput.helium
  MAC_CREATOR_CODE=Cr24
  MAC_TEAM_ID=S4Q33XPHB4
+--- a/chrome/browser/resources/tab_search/tab_search_item.ts
++++ b/chrome/browser/resources/tab_search/tab_search_item.ts
+@@ -216,8 +216,9 @@
+ 
+     // Show chrome:// if it's a chrome internal url
+     const protocol = new URL(normalizeURL(data.tab.url)).protocol;
+-    if (protocol === 'chrome:' || protocol === 'helium:') {
+-      this.$.secondaryTextInner.prepend(document.createTextNode('helium://'));
++    if (protocol === 'chrome:' || protocol === 'oganesson:') {
++      this.$.secondaryTextInner.prepend(
++          document.createTextNode('oganesson://'));
+     }
+   }
+ 
 --- a/components/extstore_fixups/chrome-webstore.js
 +++ b/components/extstore_fixups/chrome-webstore.js
 @@ -20,7 +20,7 @@
@@ -41,6 +55,46 @@
  const char kDevToolsScheme[] = "devtools";
  const char kChromeUIDefaultHost[] = "version";
  const char kViewSourceScheme[] = "view-source";
+--- a/components/url_formatter/url_formatter.cc
++++ b/components/url_formatter/url_formatter.cc
+@@ -628,7 +628,16 @@
+     std::u16string result = FormatUrlWithAdjustments(
+         url, format_types & ~kFormatReplaceChromeProtocol, unescape_rules,
+         new_parsed, prefix_end, adjustments);
+-    base::ReplaceFirstSubstringAfterOffset(&result, 0, u"chrome", u"helium");
++    base::ReplaceFirstSubstringAfterOffset(&result, 0, u"chrome", u"oganesson");
++    // "oganesson" is longer than "chrome" ("helium" isn't), so what follows the
++    // scheme moves. ElideUrl() cuts the string at these positions.
++    static constexpr int kMoved =
++        std::string_view("oganesson").size() - std::string_view("chrome").size();
++    new_parsed->scheme.len += kMoved;
++    AdjustAllComponentsButScheme(kMoved, new_parsed);
++    if (prefix_end) {
++      *prefix_end += kMoved;
++    }
+     return result;
+   }
+ 
+--- a/components/omnibox/browser/builtin_provider.cc
++++ b/components/omnibox/browser/builtin_provider.cc
+@@ -49,7 +49,7 @@
+   const size_t kAboutSchemeLength = strlen(url::kAboutScheme);
+   const std::u16string kAbout =
+       base::StrCat({url::kAboutScheme16, url::kStandardSchemeSeparator16});
+-  const std::u16string embedderAbout = u"helium://";
++  const std::u16string embedderAbout = u"oganesson://";
+ 
+   const int kUrl = ACMatchClassification::URL;
+   const int kMatch = kUrl | ACMatchClassification::MATCH;
+@@ -72,7 +72,7 @@
+     for (const std::u16string& url :
+          client_->GetBuiltinsToProvideAsUserTypes()) {
+       DCHECK(url.starts_with(u"chrome://"));
+-      AddBuiltinMatch(std::u16string(url).replace(0, 6, u"helium"),
++      AddBuiltinMatch(std::u16string(url).replace(0, 6, u"oganesson"),
+                       std::u16string(), styles);
+     }
+   } else {
 --- a/content/public/common/url_constants.h
 +++ b/content/public/common/url_constants.h
 @@ -19,7 +19,8 @@ namespace content {

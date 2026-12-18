@@ -2,7 +2,7 @@
 # renderer side, Readability distiller included. This puts it back without what needs Screen AI,
 # which isn't built: AXTreeDistiller's Screen2x path and the PDF OCR markers. Pages distill with
 # Readability (third_party/readability); PDFs, Google Docs and pages Readability can't parse
-# with the rules-based algorithm.
+# with the rules-based algorithm. Chromium's address bar chip for it is off.
 --- a/chrome/renderer/BUILD.gn
 +++ b/chrome/renderer/BUILD.gn
 @@ -348,6 +348,8 @@ static_library("renderer") {
@@ -344,3 +344,16 @@
  #endif  // !BUILDFLAG(IS_ANDROID)
  #if BUILDFLAG(ENABLE_GUEST_VIEW) && !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
    guest_view::SlimWebViewBindings::MaybeInstall(*render_frame());
+--- a/ui/accessibility/accessibility_features.cc
++++ b/ui/accessibility/accessibility_features.cc
+@@ -375,7 +375,9 @@ bool IsReadAnythingReadAloudPhraseHighlightingEnabled() {
+       ::features::kReadAnythingReadAloudPhraseHighlighting);
+ }
+ 
+-BASE_FEATURE(kReadAnythingOmniboxChip, base::FEATURE_ENABLED_BY_DEFAULT);
++// oganesson: off. The address bar doesn't suggest reading mode by itself; the
++// page context menu opens it.
++BASE_FEATURE(kReadAnythingOmniboxChip, base::FEATURE_DISABLED_BY_DEFAULT);
+ bool IsReadAnythingOmniboxChipEnabled() {
+   return base::FeatureList::IsEnabled(::features::kReadAnythingOmniboxChip);
+ }

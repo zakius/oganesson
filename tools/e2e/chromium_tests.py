@@ -97,18 +97,44 @@ FIXES = {
     await new Promise(resolve => wake = resolve);
   }
 """)],
-    # removeManaged expects bookmark 5 to be managed, which only Chromium's C++
-    # fixture makes it, and follows subtests that fail without that fixture.
-    # Stock Helium 158.0.8127.88 passed it in some baseline runs only. The
-    # test is left out.
-    'bookmarks': [('test.js', """    function removeManaged() {
-      const managedNode = expected[0].children[2];
-      const removingNode = managedNode.children[0];
-      const error = `Can't modify managed bookmarks.`;
-      chrome.bookmarks.remove(removingNode.id, fail(error));
-    },
+    # Chromium's C++ fixture makes a managed folder with two bookmarks; without it
+    # the first subtests failed, and what they still had under way changed the
+    # bookmarks while later ones ran: which of those passed was a race, in stock
+    # Helium too. The test now expects the bookmarks there are, and the subtests
+    # that use the managed ones are left out.
+    'bookmarks': [
+        ('test.js', """  chrome.test.runTests([
+    function getTree() {
+""", """  expected[0].children.pop();
+  const tests = [
+    function getTree() {
+"""),
+        ('test.js', """      chrome.bookmarks.get(
+          '5', pass(function(results) {
+            chrome.test.assertTrue(
+                compareNode(results[0], expected[0].children[2].children[0]));
+          }));
+""", ''),
+        ('test.js', """                                // Folder but not the managedNode.
+                                chrome.test.assertEq(2, results.length);
+""", """                                // Folder but not the managedNode.
+                                chrome.test.assertEq(0, results.length);
+"""),
+        ('test.js', """                4, results.length, 'Should have gotten all recent bookmarks');
+""", """                3, results.length, 'Should have gotten all recent bookmarks');
+"""),
+        ('test.js', """  ]);
+}
 
-""", '')],
+run();
+""", """  ];
+  const managed = ['createInManaged', 'moveToManaged', 'moveFromManaged', 'updateManaged',
+                   'removeManaged', 'removeManagedTree'];
+  chrome.test.runTests(tests.filter(test => !managed.includes(test.name)));
+}
+
+run();
+""")],
 }
 
 SHIM = """(() => {

@@ -33,3 +33,15 @@ ungoogled-chromium/fix-building-without-mdns-and-service-discovery.patch	Casting
 helium/core/containers/flag.patch	Its chrome://flags switch would turn on Brave's containers over the partitions of ours (docs/containers.md); the brave/containers/* patches stay, since helium/core/pins/persistent-pins-pref builds on pinned-tabs. Since Helium 0.22.7 the switch itself is in Helium's own helium_flag_entries.h (chromium/), which oganesson/core/containers.patch takes it out of, and this patch only adds its include
 helium/core/webrtc-default-handling-policy.patch	Do not want: hiding the local address from WebRTC by default breaks WebRTC within a network (zakius/tennessine#71); hiding is a privacy opt-in
 helium/windows/updater/helper.patch	The elevated updater for all-users installs requires an Authenticode signature, which oganesson's packages don't have: those installs update by hand (windows/late/updater.patch)
+helium/ui/containers/context-menu.patch	Helium's own containers, on since Helium 0.23.3, over the partitions of ours (docs/containers.md), which have their own menus
+helium/ui/containers/tab-menus.patch	Helium's own containers, on since Helium 0.23.3, over the partitions of ours (docs/containers.md), which have their own menus
+helium/ui/containers/tab-indicator.patch	Helium's own containers, on since Helium 0.23.3, over the partitions of ours (docs/containers.md), which have their own line on the tab
+helium/ui/containers/profile-menu.patch	Helium's own containers, on since Helium 0.23.3, over the partitions of ours (docs/containers.md), which have their own page action
+helium/ui/containers/icons.patch	Icons of the menus and the settings page of Helium's containers, which are dropped
+helium/settings/containers-page.patch	Helium's own containers, on since Helium 0.23.3, over the partitions of ours (docs/containers.md), which have their own Settings page
+helium/core/remove-reading-mode.patch	Reading mode stays (oganesson/core/reading-mode)
+helium/core/remove-unused-webui-configs.patch	Removes pages oganesson keeps: reading mode, and the side panels of the reading list and of history groups (disable-history-clusters is dropped)
+helium/core/remove-unused-paks.patch	The resources of the pages remove-unused-webui-configs removes
+helium/core/disable-page-preloading.patch	Preloading is off by default already and uBlock Origin keeps it off; this also makes an add-on's privacy.network.networkPredictionEnabled do nothing
+helium/settings/remove-unusable-settings.patch	Hides the preloading setting, which works without disable-page-preloading. Also removes the reset dialog's box for sending settings, which sends nothing here
+helium/core/spoof-chrome-google-voices.patch	Lists Google Chrome's network voices, which local ones then speak, because Helium says it is Google Chrome; oganesson doesn't (spoof-chrome-ua-brand is dropped)

@@ -24,7 +24,7 @@
 +
  source_set("browser_view") {
    sources = [
-     "browser_view.cc",
+     "../helium/zen_mode_controller.cc",
 @@ -765,6 +773,7 @@ source_set("browser_view") {
    public_deps = [ ":browser_view_header" ]
    deps = [

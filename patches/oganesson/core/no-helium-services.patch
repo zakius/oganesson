@@ -3,12 +3,14 @@
 # go component updates, the extension download proxy, Helium's spellcheck dictionary mirror and
 # uBO's asset mirror); bangs, whose list comes from those services; Helium's update checks (updates
 # come from the package repository); onboarding (a first run opens a normal window);
-# fingerprint noise; and crash reports, which would go to Helium's crash server. Store extensions update through ExtensionDownloader, as update_client's
-# checks are blocked. Where the extensions and dictionaries go (Google's servers, as in
-# Chromium, or the user's server) is browser traffic's (browser-traffic.patch).
+# fingerprint noise; crash reports, which would go to Helium's crash server; and the check for
+# network sign-in pages, which asks Helium's connectivity check server. Store extensions update
+# through ExtensionDownloader, as update_client's checks are blocked. Where the extensions and
+# dictionaries go (Google's servers, as in Chromium, or the user's server) is browser traffic's
+# (browser-traffic.patch).
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -1650,7 +1650,8 @@ void ChromeContentBrowserClient::RegisterProfilePrefs(
+@@ -1663,7 +1663,8 @@ void ChromeContentBrowserClient::RegisterProfilePrefs(
      user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(prefs::kDisable3DAPIs, false);
    registry->RegisterBooleanPref(prefs::kEnableHyperlinkAuditing, false);
@@ -37,7 +39,7 @@
    // TODO(crbug.com/482088398): Eliminate this constraint.
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
-@@ -1729,9 +1729,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1796,9 +1796,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    breadcrumbs::RegisterPrefs(registry);
    browser_shutdown::RegisterPrefs(registry);
    BrowserProcessImpl::RegisterPrefs(registry);
@@ -51,7 +53,7 @@
    chrome_for_testing::RegisterPrefs(registry);
 --- a/chrome/browser/ui/browser_ui_prefs.cc
 +++ b/chrome/browser/ui/browser_ui_prefs.cc
-@@ -270,14 +270,18 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -270,19 +270,24 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
    {
      registry->RegisterIntegerPref(prefs::kHeliumSchemaVersion, 0);
      registry->RegisterBooleanPref(prefs::kHeliumDisableSchemaAlerts, false);
@@ -74,6 +76,13 @@
      registry->RegisterBooleanPref(prefs::kHeliumUBlockAssetsEnabled, true);
      registry->RegisterBooleanPref(prefs::kHeliumWebPushEnabled, true);
      registry->RegisterStringPref(prefs::kHeliumPushServer, "");
++    // oganesson: no request to Helium's connectivity check server.
+     registry->RegisterBooleanPref(prefs::kHeliumConnectivityCheckEnabled,
+-                                  true);
++                                  false);
+   }
+ 
+   registry->RegisterBooleanPref(
 --- a/extensions/browser/pending_extension_manager.cc
 +++ b/extensions/browser/pending_extension_manager.cc
 @@ -236,10 +236,10 @@ std::list<std::string> PendingExtensionManager::GetPendingIdsForUpdateCheck() {
