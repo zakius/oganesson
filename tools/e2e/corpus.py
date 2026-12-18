@@ -427,6 +427,8 @@ def open_popups(browser, extensions):
     found = {}
     watcher = Session(browser._browser_ws())
     watcher.call('Target.setDiscoverTargets', discover=True)
+    open_before = {t['id'] for t in browser.targets()}
+    windows = len(browser.views('BrowserView'))
     for start in range(0, len(extensions), PINNED):
         batch = list(extensions)[start:start + PINNED]
         set_pinned(browser, batch, True)
@@ -436,6 +438,14 @@ def open_popups(browser, extensions):
         views = browser.wait_settled(lambda: [v for v in browser.views('ToolbarActionView')
                                               if v.visible] or None, what='the toolbar buttons')
         for view in views:
+            # Pages opened since the check began are closed: a window, such as
+            # the one that Hide My IP's popup opens, would take the click. It
+            # goes a little after its page.
+            for target in browser.targets():
+                if target['type'] == 'page' and target['id'] not in open_before:
+                    close(browser, types.SimpleNamespace(id=target['id']))
+            wait_for(lambda: len(browser.views('BrowserView')) <= windows,
+                     what='the windows that add-ons opened to close')
             before = {t['id'] for t in browser.targets()}
             closed_pages(watcher)
             watcher.events.clear()  # Only what opens from here on counts.

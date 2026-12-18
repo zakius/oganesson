@@ -81,6 +81,13 @@ ADDONS = {
     'broken-icon': ({**BACKGROUND_MV2, 'icons': {'48': 'icon.png'}}, 'self.started = true;',
                     'L0', {'icon.png': 'not a PNG'}),
     # The smoke check (L3): a popup, and content scripts on a site's page.
+    # As Hide My IP's does. Before the other popups, whose buttons' clicks the
+    # window must not take.
+    'popup-opens-window': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
+                           {'popup.html': '<!doctype html><script src=popup.js></script>',
+                            'popup.js': "chrome.windows.create({type: 'popup', url: 'window.html'},"
+                                        ' () => self.close());',
+                            'window.html': '<!doctype html><p>Window</p>'}),
     'popup-shows': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
                     {'popup.html': '<!doctype html><p>Popup</p>'}),
     'popup-throws': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L2',
