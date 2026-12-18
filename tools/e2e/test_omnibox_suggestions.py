@@ -487,6 +487,12 @@ class OmniboxSuggestionsTest(BrowserTest):
             settings = [r for r in rows if r['url'] == 'chrome://settings/']
             self.assertIn('oganesson://settings', [r['contents'] for r in settings], rows)
             self.assertFalse([r for r in rows if 'helium:' in r['contents'] + r['url']], rows)
+        # While the scheme itself is typed, a few common pages.
+        rows = self.suggest('oganess')
+        pages = [r for r in rows if r['provider'] == 'Builtin']
+        self.assertIn('chrome://settings/', [r['url'] for r in pages], rows)
+        self.assertEqual([r for r in pages if not r['contents'].startswith('oganesson://')], [],
+                         rows)
         self.assertEqual(self.enter('oganesson://version'), 'chrome://version/')
 
 

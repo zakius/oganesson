@@ -57,12 +57,21 @@
  const char kViewSourceScheme[] = "view-source";
 --- a/components/url_formatter/url_formatter.cc
 +++ b/components/url_formatter/url_formatter.cc
-@@ -628,7 +628,7 @@
+@@ -628,7 +628,16 @@
      std::u16string result = FormatUrlWithAdjustments(
          url, format_types & ~kFormatReplaceChromeProtocol, unescape_rules,
          new_parsed, prefix_end, adjustments);
 -    base::ReplaceFirstSubstringAfterOffset(&result, 0, u"chrome", u"helium");
 +    base::ReplaceFirstSubstringAfterOffset(&result, 0, u"chrome", u"oganesson");
++    // "oganesson" is longer than "chrome" ("helium" isn't), so what follows the
++    // scheme moves. ElideUrl() cuts the string at these positions.
++    static constexpr int kMoved =
++        std::string_view("oganesson").size() - std::string_view("chrome").size();
++    new_parsed->scheme.len += kMoved;
++    AdjustAllComponentsButScheme(kMoved, new_parsed);
++    if (prefix_end) {
++      *prefix_end += kMoved;
++    }
      return result;
    }
  
