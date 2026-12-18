@@ -5,7 +5,9 @@ the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 
 import hashlib
 import json
+import os
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -18,8 +20,8 @@ from pathlib import Path
 from extension_test_utils import JS, FirefoxTest
 from firefox import head
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
-                     extension_id, signature_root_arg, signing_root, unpack_xpi, wait_for,
-                     zipped)
+                     extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
+                     wait_for, zipped)
 from test_google_lens import png
 
 MENUS_PAGE = f'{head.BASE}context.html'
@@ -3951,6 +3953,72 @@ class FirefoxXpiInstallTest(BrowserTest):
         time.sleep(2)
         self.assertFalse([v for v in self.browser.views('MdTextButton', Text='Add extension')
                           if v.visible])
+
+
+class FirefoxXpiGarbageCollectionTest(BrowserTest):
+    """Chromium's extension garbage collector, 30 seconds after a profile's
+    extensions are ready, deletes the folders of unpacked add-ons that aren't
+    installed. A .xpi that unzips then still gets its install prompt, not
+    "Could not unzip extension for install.", as nervenschoner did in a corpus
+    run, or "appears to be corrupt", with its manifest gone. The test stops
+    the process that unzips until the collector's time is over."""
+
+    FILES = 20000
+
+    @classmethod
+    def setUpClass(cls):
+        files = xpi_add_on(UNSIGNED_GECKO_ID)
+        # So many that the test finds the process while it unzips.
+        files.update({f'files/{number}.txt': '' for number in range(cls.FILES)})
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/large.xpi': (200, {'Content-Type': 'application/x-xpinstall'}, zipped(files))})
+        super().setUpClass()
+        # The extensions are ready by now.
+        cls.ready = time.monotonic()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+
+    def log(self):
+        return self.browser.log_path.read_text(errors='replace')
+
+    def collected(self):
+        return 'Garbage collection for extensions' in self.log()
+
+    def unzipped(self):
+        """How many of the .xpi's files are unzipped."""
+        folders = (self.browser.profile / 'Default/UnpackedExtensions').glob('large_*/files')
+        return sum(len(os.listdir(folder)) for folder in folders)
+
+    def unzipper(self):
+        """The process of this browser that unzips, once files come from it."""
+        if not self.unzipped():
+            return None
+        ours = {process.pid for process in processes(str(self.browser.profile))}
+        unzippers = [process.pid for process in processes('unzip.mojom.Unzipper')
+                     if process.pid in ours]
+        # Two while the one that unzipped the manifest still exits.
+        return unzippers[0] if len(unzippers) == 1 else None
+
+    def test_unzips_while_it_collects(self):
+        self.browser.download(self.server.url('/'), '/large.xpi')
+        unzipper = wait_for(self.unzipper, timeout=30, what='the process that unzips')
+        os.kill(unzipper, signal.SIGSTOP)
+        try:
+            self.assertLess(self.unzipped(), self.FILES)
+            self.assertFalse(self.collected(), 'the collector ran before the unzip')
+            # The collector's time comes meanwhile, and it waits.
+            time.sleep(max(0, self.ready + 35 - time.monotonic()))
+            self.assertFalse(self.collected(), 'the collector ran during the unzip')
+        finally:
+            os.kill(unzipper, signal.SIGCONT)
+        wait_for(lambda: 'Extension error: ' in self.log() or
+                 [v for v in self.browser.views('MdTextButton', Text='Add extension')
+                  if v.visible], timeout=60, what='the install prompt')
+        self.assertNotIn('Extension error: ', self.log())
 
 
 class FirefoxXpiAskWhereToSaveTest(FirefoxXpiInstallTest):
