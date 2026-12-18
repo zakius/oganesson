@@ -43,5 +43,5 @@ helium/core/remove-reading-mode.patch	Reading mode stays (oganesson/core/reading
 helium/core/remove-unused-webui-configs.patch	Removes pages oganesson keeps: reading mode, and the side panels of the reading list and of history groups (disable-history-clusters is dropped)
 helium/core/remove-unused-paks.patch	The resources of the pages remove-unused-webui-configs removes
 helium/core/disable-page-preloading.patch	Preloading is off by default already and uBlock Origin keeps it off; this also makes an add-on's privacy.network.networkPredictionEnabled do nothing
-helium/settings/remove-unusable-settings.patch	Hides the preloading setting, which works without disable-page-preloading
+helium/settings/remove-unusable-settings.patch	Hides the preloading setting, which works without disable-page-preloading. Also removes the reset dialog's box for sending settings, which sends nothing here
 helium/core/spoof-chrome-google-voices.patch	Lists Google Chrome's network voices, which local ones then speak, because Helium says it is Google Chrome; oganesson doesn't (spoof-chrome-ua-brand is dropped)
