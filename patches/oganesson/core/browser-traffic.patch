@@ -300,7 +300,7 @@
  }
  
  bool ShouldAccessPushService(const PrefService& prefs) {
-@@ -156,6 +165,12 @@ GURL GetWebstoreSnippetURL(const PrefService& prefs, std::string_view id) {
+@@ -161,6 +170,12 @@ GURL GetWebstoreSnippetURL(const PrefService& prefs, std::string_view id) {
  
  GURL GetSpellcheckURL(const PrefService& prefs) {
      if (!ShouldAccessDictionaryService(prefs)) {
@@ -315,9 +315,9 @@
  
 --- a/components/helium_services/helium_services_helpers.h
 +++ b/components/helium_services/helium_services_helpers.h
-@@ -22,7 +22,7 @@ const char kHeliumDummyOrigin[] =
- 
- const char kHeliumDefaultPushServer[] = "wss://push.helium.computer/";
+@@ -25,7 +25,7 @@ const char kHeliumDefaultPushServer[] = "wss://push.helium.computer/";
+ const char kHeliumConnectivityCheckURL[] =
+     "http://heliumconnectivitycheck.com/connectivitycheck";
  
 -bool ShouldAccessServices(const PrefService& prefs);
 +COMPONENT_EXPORT(HELIUM) bool ShouldAccessServices(const PrefService& prefs);
@@ -449,7 +449,7 @@
    const raw_ref<PrefService> prefs_;
 --- a/components/search_engines/template_url_service.cc
 +++ b/components/search_engines/template_url_service.cc
-@@ -1736,8 +1736,19 @@ void TemplateURLService::LoadBangs() {
+@@ -1879,8 +1879,19 @@ void TemplateURLService::LoadBangs() {
                            weak_ptr_factory_.GetWeakPtr()));
  }
  
@@ -471,7 +471,7 @@
    }
 --- a/components/search_engines/template_url_service.h
 +++ b/components/search_engines/template_url_service.h
-@@ -552,6 +552,9 @@ class TemplateURLService final : public WebDataServiceConsumer,
+@@ -559,6 +559,9 @@ class TemplateURLService final : public WebDataServiceConsumer,
    void Load();
  
    void LoadBangs();
@@ -481,10 +481,10 @@
  
    // Registers a callback to be called when the service has loaded.
    //
-@@ -982,6 +985,8 @@ class TemplateURLService final : public WebDataServiceConsumer,
- 
-   std::unique_ptr<Bangs::BangManager> bang_manager_;
-   scoped_refptr<const Bangs::Catalogue> bang_catalogue_;
+@@ -1005,6 +1008,8 @@ class TemplateURLService final : public WebDataServiceConsumer,
+   // was installed.
+   std::vector<bool> bang_free_at_index_;
+   base::Time bangs_indexed_time_;
 +  // oganesson: RefreshBangs()' `done`, until the list it fetched comes.
 +  base::OnceCallback<void(bool)> bangs_refreshed_;
  
