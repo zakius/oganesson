@@ -18,6 +18,20 @@
  MAC_BUNDLE_ID=net.imput.helium
  MAC_CREATOR_CODE=Cr24
  MAC_TEAM_ID=S4Q33XPHB4
+--- a/chrome/browser/resources/tab_search/tab_search_item.ts
++++ b/chrome/browser/resources/tab_search/tab_search_item.ts
+@@ -216,8 +216,9 @@
+ 
+     // Show chrome:// if it's a chrome internal url
+     const protocol = new URL(normalizeURL(data.tab.url)).protocol;
+-    if (protocol === 'chrome:' || protocol === 'helium:') {
+-      this.$.secondaryTextInner.prepend(document.createTextNode('helium://'));
++    if (protocol === 'chrome:' || protocol === 'oganesson:') {
++      this.$.secondaryTextInner.prepend(
++          document.createTextNode('oganesson://'));
+     }
+   }
+ 
 --- a/components/extstore_fixups/chrome-webstore.js
 +++ b/components/extstore_fixups/chrome-webstore.js
 @@ -20,7 +20,7 @@
