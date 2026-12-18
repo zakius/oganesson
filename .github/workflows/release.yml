@@ -27,6 +27,7 @@ jobs:
         run: |
           : "${MAIN:?must be set in the .env of the runner}" "${BUILDS_LOCK:?must be set in the .env of the runner}"
           cd "$MAIN"
+          rm -f work/windows-build.pid  # of a job that ended without its last step
           git fetch -q origin main --tags
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$GITHUB_REF_NAME is not on main; tag a commit of main"
@@ -105,15 +106,18 @@ jobs:
           python3 tools/e2e/corpus.py
           cp dubna/webextensions/score/oganesson.json work/release-scores/
       # Windows builds while Linux packs and uploads, which leave most CPUs idle. Its own session,
-      # so the step's end doesn't stop it; the job's end does. Its log and exit code go to work/,
-      # for the Windows step to wait on.
+      # so the step's end doesn't stop it; the job's last step does. Its log, process group and exit
+      # code go to work/, for that step and for the Windows step to wait on.
       - name: Windows build, in the background
         if: steps.retry.outputs.windows != 'yes'
         run: |
           cd "$MAIN"
           rm -f work/windows-build.code
-          setsid nohup sh -c 'flock "$BUILDS_LOCK" ./oganesson.py build --windows; echo $? > work/windows-build.code' \
+          setsid nohup sh -c 'echo $$ > work/windows-build.pid
+              flock "$BUILDS_LOCK" ./oganesson.py build --windows
+              echo $? > work/windows-build.code' \
               > work/windows-build.log 2>&1 < /dev/null &
+          until [ -s work/windows-build.pid ]; do sleep 0.1; done
       - name: Linux packages
         if: steps.retry.outputs.linux != 'yes'
         run: |
@@ -158,7 +162,11 @@ jobs:
           cd "$MAIN"
           win="work/dl/windows/$VERSION-$RELEASE"
           if [ "${{ steps.retry.outputs.windows }}" != yes ]; then
-            timeout 3h sh -c 'until [ -f work/windows-build.code ]; do sleep 10; done'
+            # Most of a day: an update that changes a header of base/ rebuilds everything, hours with
+            # the CPUs builds get by day, after a wait for the builds lock.
+            # A build that was stopped leaves no exit code.
+            timeout 12h sh -c 'while kill -0 -- "-$(cat work/windows-build.pid)" 2>/dev/null; do
+                sleep 10; done' || echo "::error::the Windows build took longer than 12 hours"
             cat work/windows-build.log
             [ "$(cat work/windows-build.code)" = 0 ]
             python3 dubna/tools/release_receipt.py save windows "$win"/*-installer.exe \
@@ -185,3 +193,16 @@ jobs:
       # hook from moving dubna until the next release.
       - name: Scores out of the dubna submodule
         run: cd "$MAIN" && git -C dubna checkout -q -- webextensions/score
+      # The job's end kills what it started, so the Windows build would lose the builds lock while
+      # its container goes on, next to the next build. SIGTERM ends the container too.
+      - name: No Windows build left running
+        if: always()
+        timeout-minutes: 5
+        run: |
+          cd "$MAIN"
+          [ -f work/windows-build.pid ] || exit 0
+          group="$(cat work/windows-build.pid)"
+          rm work/windows-build.pid
+          [ ! -f work/windows-build.code ] || exit 0
+          kill -- "-$group" || exit 0  # already gone
+          while kill -0 -- "-$group" 2>/dev/null; do sleep 1; done
