@@ -46,9 +46,9 @@
      case IDC_TOGGLE_VERTICAL_TABS_COLLAPSE:
 +      // In zen mode it shows or hides the side chrome, as Helium's Ctrl+S did.
 +      if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
-+          browser_view && browser_view->IsZenModeEnabledForLayout() &&
++          browser_view && browser_view->zen_mode().IsEnabled() &&
 +          browser_view->ShouldDrawVerticalTabStrip()) {
-+        browser_view->ToggleZenModeSideChrome();
++        browser_view->zen_mode().ToggleSideChrome();
 +        break;
 +      }
  #if !BUILDFLAG(IS_MAC)
