@@ -32,7 +32,8 @@ L3  A smoke check passes, with no new uncaught error from the add-on: its
     opens on a real click with a web page active (a new page of the add-on
     that chrome.extension.getViews() counts as a popup, or else a new page
     of it in a tab, for an add-on that clears its popup at run time) and
-    shows something; and its content
+    shows something, or closes itself at once, as one that opens a page in a
+    tab instead does; and its content
     scripts, if it has some, run on a page they match. That page is the
     runner's own small page, in a tab of the add-on's own, at an https: URL
     made from the first https: or *: pattern of the first entry that runs
@@ -41,8 +42,8 @@ L3  A smoke check passes, with no new uncaught error from the add-on: its
     site's content scripts meet a page without the site's markup: the score
     errs low there. That the scripts ran is their isolated world in the
     page; a tab that left the page (another add-on may redirect or close
-    it) doesn't count, nor does a popup that closes itself at once. Whether a script changes the page isn't checked: nothing tells
-    which add-ons should. A page action's popup isn't checked, as the page
+    it) doesn't count. Whether a script changes the page isn't checked:
+    nothing tells which add-ons should. A page action's popup isn't checked, as the page
     action shows only where the add-on shows it. An add-on with neither
     reaches L3 at L2.
 
@@ -78,6 +79,7 @@ import sys
 import tempfile
 import time
 import types
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -86,8 +88,8 @@ os.environ.setdefault('OGANESSON_BINARY',
                       str(ROOT / 'work/helium-linux/build/src/out/Release/oganesson'))
 os.environ.setdefault('TMPDIR', str(ROOT / 'work/tmp'))
 # pylint: disable=wrong-import-position
-from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, gecko_id, unpack_xpi,
-                     wait_for)
+from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, Session, gecko_id,
+                     unpack_xpi, wait_for)
 
 # Add-ons whose level depends on their own servers' timing, alone too, so
 # a run can't tell a drop from luck: a drop is printed but doesn't fail the
@@ -300,13 +302,16 @@ def content_url(manifest):
     return None
 
 
-def has_popup(manifest):
-    """Whether the add-on's toolbar button has a popup in its manifest."""
+def popup_url(extension, manifest):
+    """The URL of the toolbar popup in the `manifest` of the add-on
+    `extension`, or None without one."""
     for key in ('browser_action', 'action'):
         action = manifest.get(key)
         if isinstance(action, dict) and action.get('default_popup'):
-            return True
-    return False
+            # urljoin() joins only the schemes it knows.
+            url = urllib.parse.urljoin(f'https://{extension}/', action['default_popup'])
+            return url.replace('https:', 'chrome-extension:', 1)
+    return None
 
 
 def serve(browser, url):
@@ -400,13 +405,30 @@ def shows_something(target):
         popup.close()
 
 
+def closed_pages(watcher):
+    """The URLs, without fragments, that pages which opened and closed again
+    had, among the events of `watcher`, a browser session that discovers
+    targets."""
+    watcher.call('Browser.getVersion')  # Any call reads the events so far.
+    urls, closed = {}, set()
+    for event in watcher.events:
+        info = event['params'].get('targetInfo')
+        if info and info['type'] == 'page':
+            urls.setdefault(info['targetId'], set()).add(info['url'].split('#')[0])
+        elif event['method'] == 'Target.targetDestroyed':
+            closed |= urls.get(event['params']['targetId'], set())
+    return closed
+
+
 def open_popups(browser, extensions):
-    """Clicks the toolbar buttons of the add-ons `extensions`, whose actions
-    have popups, and returns {extension: None, or why its popup failed} for
+    """Clicks the toolbar buttons of the add-ons `extensions` {extension: the
+    URL of its popup in its manifest}, and returns {extension: None, or why its popup failed} for
     the popups that opened."""
     found = {}
+    watcher = Session(browser._browser_ws())
+    watcher.call('Target.setDiscoverTargets', discover=True)
     for start in range(0, len(extensions), PINNED):
-        batch = extensions[start:start + PINNED]
+        batch = list(extensions)[start:start + PINNED]
         set_pinned(browser, batch, True)
         # Which button is which shows only by the popup a click opens: the
         # tooltips are the add-ons' titles, which only the browser has
@@ -415,6 +437,8 @@ def open_popups(browser, extensions):
                                               if v.visible] or None, what='the toolbar buttons')
         for view in views:
             before = {t['id'] for t in browser.targets()}
+            closed_pages(watcher)
+            watcher.events.clear()  # Only what opens from here on counts.
             browser.click_view(view)
             # A new page of an add-on of the batch that is its popup, not
             # another page that an add-on opened meanwhile.
@@ -430,7 +454,13 @@ def open_popups(browser, extensions):
                         checked[target['id']] = is_popup(target)
                     if checked[target['id']]:
                         return target
-                return None
+                # One that closed itself before it could be asked has shown
+                # what it meant to (shows_something()): LanguageTool's opens
+                # its welcome page in a tab and closes after 10 ms. Only the
+                # manifest's popup: an add-on may open and close other pages.
+                closed = closed_pages(watcher)
+                return next(({'id': None, 'url': extensions[e]} for e in batch
+                             if e not in found and extensions[e].split('#')[0] in closed), None)
 
             try:
                 target = wait_for(popup, timeout=POPUP, what='a popup')
@@ -447,9 +477,13 @@ def open_popups(browser, extensions):
                 if not target:
                     continue
             extension = target['url'].split('/')[2]
+            if not target['id']:
+                found[extension] = None
+                continue
             found[extension] = shows_something(target)
             close(browser, types.SimpleNamespace(id=target['id']))
         set_pinned(browser, batch, False)
+    watcher.close()
     return found
 
 
@@ -471,7 +505,8 @@ def smoke_check(browser, extensions, manifests):
                     tabs[item] = serve(browser, url)
                 except (OSError, AssertionError, RuntimeError):
                     pass  # Another add-on closed it: it doesn't tell.
-        popups = [extensions[i] for i in extensions if has_popup(manifests[i])]
+        popups = {e: popup_url(e, manifests[i]) for i, e in extensions.items()
+                  if popup_url(e, manifests[i])}
         opened = open_popups(browser, popups) if popups else {}
         for item, extension in extensions.items():
             if extension in popups:
