@@ -6,6 +6,7 @@ browser trusts, as AMO signs its add-ons (zakius/dubna#219)."""
 
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -87,6 +88,10 @@ ADDONS = {
                       'popup.js': 'browser.notAnApi.call();'}),
     'popup-empty': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L2',
                     {'popup.html': '<!doctype html><body>'}),
+    # As LanguageTool's does at first.
+    'popup-closes': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
+                     {'popup.html': '<!doctype html><script src=popup.js></script>',
+                      'popup.js': 'setTimeout(() => self.close(), 10);'}),
     'content-runs': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L3',
                      {'content.js': 'document.body.dataset.ran = location.host;'}),
     'content-throws': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L2',
@@ -133,6 +138,29 @@ class CorpusTest(unittest.TestCase):
         self.assertIn("reading 'remove'", results['content-throws'][1])
         self.assertIn('because it appears to be corrupt', results['no-gecko-id'][1])
         self.assertIn("Could not decode image: 'icon.png'", results['broken-icon'][1])
+
+    def test_popup_url(self):
+        for popup in ('popup/a.html?b', '/popup/a.html?b', './popup/a.html?b'):
+            self.assertEqual(corpus.popup_url('id', {'action': {'default_popup': popup}}),
+                             'chrome-extension://id/popup/a.html?b')
+        self.assertIsNone(corpus.popup_url('id', {'browser_action': {}, 'action': None}))
+
+    def test_closed_pages(self):
+        def event(name, target, url, kind='page'):
+            return {'method': f'Target.target{name}',
+                    'params': {'targetInfo': {'targetId': target, 'type': kind, 'url': url}}}
+
+        def destroyed(target):
+            return {'method': 'Target.targetDestroyed', 'params': {'targetId': target}}
+
+        watcher = types.SimpleNamespace(call=lambda method: None, events=[
+            # A popup gets its URL after it opens, and may change it.
+            event('Created', 'popup', ''), event('InfoChanged', 'popup', 'a:popup.html'),
+            event('InfoChanged', 'popup', 'a:popup.html#/home'), destroyed('popup'),
+            event('Created', 'open', 'a:open.html'),
+            event('Created', 'worker', 'a:worker.js', 'service_worker'), destroyed('worker'),
+            destroyed('opened before')])
+        self.assertEqual(corpus.closed_pages(watcher), {'', 'a:popup.html'})
 
     def test_content_url(self):
         for scripts, url in (
