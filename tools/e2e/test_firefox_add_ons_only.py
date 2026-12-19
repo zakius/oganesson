@@ -164,7 +164,8 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
         page = self.browser.new_tab(self.server.url('/page.html'))
         for folder, expected in ((self.firefox, 'function'), (self.chrome, 'undefined')):
             attribute = json.dumps(f'dump-{extension_id(folder)}')
-            found = wait_for(lambda: page.eval(f'document.documentElement.getAttribute({attribute})'),
+            # A page that is still loading can be without its root element.
+            found = wait_for(lambda: page.eval(f'document.documentElement?.getAttribute({attribute})'),
                              what=f"{folder.name}'s content script")
             self.assertEqual(found, expected, folder.name)
         self.assertEqual(page.eval('typeof dump'), 'undefined')
