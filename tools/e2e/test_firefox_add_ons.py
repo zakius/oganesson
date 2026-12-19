@@ -4,6 +4,7 @@ each on the same small Manifest V2 add-on, as most of AMO's are. An add-on in
 the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 
 import hashlib
+import http.server
 import json
 import os
 import shutil
@@ -3098,6 +3099,163 @@ class FirefoxProxyBypassTest(BrowserTest):
         self.assertTrue(proxied.endswith('</title>proxied'), proxied)
         self.assertEqual(self.proxy.headers['/page']['Host'], 'proxied.test')
         self.assertEqual(self.proxy.requests, ['/page'])
+
+
+PROXY_AUTHORIZATION_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxy authorization test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-auth@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['proxy', 'webRequest', '<all_urls>'],
+    }),
+    # The test sets self.answers, the proxy of each host.
+    'background.js': """
+        self.answers = {};
+        self.errors = [];
+        self.sent = [];
+        browser.proxy.onRequest.addListener(
+            details => self.answers[new URL(details.url).hostname] || {type: 'direct'},
+            {urls: ['<all_urls>']});
+        browser.proxy.onError.addListener(error => self.errors.push(error.message));
+        browser.webRequest.onSendHeaders.addListener(
+            details => self.sent.push(...details.requestHeaders.map(h => h.name.toLowerCase())),
+            {urls: ['http://*.test/*']}, ['requestHeaders']);
+        self.started = true;
+    """,
+}
+
+
+class RecordingProxy:
+    """An HTTP proxy that keeps its connections open, and records each
+    request's target, Proxy-Authorization (or None) and connection (the
+    browser's port). It refuses each CONNECT."""
+
+    def __init__(self):
+        self.requests = []
+        requests = self.requests
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def reply(self, status):
+                if self.headers.get('User-Agent', '').startswith('Mozilla/'):
+                    requests.append((self.path, self.headers.get('Proxy-Authorization'),
+                                     self.client_address[1]))
+                self.send_response(status)
+                self.send_header('Content-Length', '7')
+                self.end_headers()
+                self.wfile.write(b'proxied')
+
+            def do_GET(self):
+                self.reply(200)
+
+            def do_CONNECT(self):
+                self.reply(502)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+class FirefoxProxyAuthorizationTest(BrowserTest):
+    """proxyAuthorizationHeader of a proxy.onRequest answer: the proxy it is
+    given for gets it as Proxy-Authorization, for http: and on CONNECT, and
+    no other proxy of the list, origin server, webRequest listener or NetLog
+    does. A connection made with one header serves no request with another."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server({'/page': (200, {'Content-Type': 'text/plain'}, b'direct')})
+        cls.proxy = RecordingProxy()
+        with socket.socket() as closed:
+            closed.bind(('127.0.0.1', 0))
+            cls.closed_port = closed.getsockname()[1]
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-auth-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_AUTHORIZATION_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.net_log = cls.folder / 'net.json'
+        cls.browser_args = (f'--load-extension={cls.unpacked}', f'--log-net-log={cls.net_log}',
+                            f'--host-resolver-rules=MAP origin.test 127.0.0.1:{cls.server.port}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_proxy_authorization_header(self):
+        live = {'type': 'http', 'host': '127.0.0.1', 'port': self.proxy.port}
+        dead = {**live, 'port': self.closed_port, 'proxyAuthorizationHeader': 'Basic dead-secret'}
+        one = {**live, 'proxyAuthorizationHeader': 'Basic one-secret'}
+        two = {**live, 'proxyAuthorizationHeader': 'Basic two-secret'}
+        answers = {
+            'one.test': one, 'two.test': two, 'none.test': live, 'tunnel.test': one,
+            'next.test': [dead, live], 'origin.test': [dead, {'type': 'direct'}],
+            'broken.test': {**live, 'proxyAuthorizationHeader': 'Basic x\r\nInjected: 1'},
+        }
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval(f'self.answers = {json.dumps(answers)}, 0')
+
+            def fetch(url):
+                return background.eval(f'{PROXY_FETCH}({json.dumps(url)})')
+
+            for host in ('one', 'two', 'none', 'next'):
+                self.assertEqual(fetch(f'http://{host}.test/page'), 'proxied', host)
+            # The connection of one.test's header is still open.
+            self.assertEqual(fetch('http://one.test/again'), 'proxied')
+            self.assertEqual(fetch('https://tunnel.test/page'), 'failed: TypeError')
+            self.assertEqual(fetch('http://origin.test/page'), 'direct')
+            self.assertEqual(fetch('http://broken.test/page'), 'failed: TypeError')
+            wait_for(lambda: background.eval('self.errors.length'), what='proxy.onError')
+            errors = background.eval('self.errors')
+            sent = background.eval('self.sent')
+
+            # The browser writes its NetLog in batches: more requests push
+            # the first ones out.
+            def logged():
+                fetch('http://none.test/more')
+                return 'Proxy-Authorization: [' in self.net_log.read_text(errors='replace')
+
+            wait_for(logged, what='the header in the NetLog')
+        finally:
+            background.close()
+        got = {}
+        for target, header, connection in self.proxy.requests:
+            got.setdefault(target, (header, connection))
+        self.assertEqual({target: header for target, (header, _) in got.items()}, {
+            'http://one.test/page': 'Basic one-secret',
+            'http://two.test/page': 'Basic two-secret',
+            'http://none.test/page': None,
+            'http://next.test/page': None,
+            'http://one.test/again': 'Basic one-secret',
+            'tunnel.test:443': 'Basic one-secret',
+            'http://none.test/more': None,
+        })
+        headers = {}
+        for _, header, connection in self.proxy.requests:
+            headers.setdefault(connection, set()).add(header)
+        self.assertTrue(all(len(each) == 1 for each in headers.values()), self.proxy.requests)
+        self.assertNotIn('Proxy-Authorization', self.server.headers['/page'])
+        self.assertIn('user-agent', sent)
+        self.assertNotIn('proxy-authorization', sent)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('ProxyInfoData: Invalid proxy server authorization header', errors[0])
+        self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
 
 
 GECKO_ID = 'gecko-id@oganesson.test'
