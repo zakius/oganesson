@@ -98,7 +98,7 @@ class UpdatePromptTest(BrowserTest):
         a, b, c = (self.server.url(p + query) for p in ('/a', '/b', '/c'))
         tab = self.browser.new_tab(a)
         wait_for(lambda: tab.eval('document.title') == 'a', what='page a')
-        tab.eval(f'location.href = {b!r}')
+        tab.call('Page.navigate', url=b)
         # Loaded, not only started: the session saves a tab's committed pages,
         # and the Update chip may come at once.
         wait_for(lambda: self.browser.page(b).eval('document.title') == 'b', what='page b')
@@ -128,6 +128,6 @@ class UpdatePromptTest(BrowserTest):
                    for t in self.browser.targets()
                    if t['type'] == 'page' and t['url'] in (b, c)}
         self.assertEqual(len(windows), 2, 'the two windows')
-        restored.eval('history.back()')
+        restored.back()
         wait_for(lambda: restored.eval('location.href') == a, what='back to page a')
         self.assertEqual(self.update_chips(), [], 'an update chip after the relaunch')

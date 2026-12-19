@@ -506,6 +506,16 @@ class Page(Session):
                                  f'{details.get("exception", {}).get("description", details)}')
         return result['result'].get('value')
 
+    def back(self, steps=1):
+        """Starts going back `steps` entries, from the browser process. An
+        evaluation without its reply yet fails when a navigation commits in
+        another frame host, so `history.back()` in eval() sometimes fails."""
+        history = self.call('Page.getNavigationHistory')
+        index = history['currentIndex'] - steps
+        if index < 0:
+            raise AssertionError(f'no entry {steps} back in {history}')
+        self.call('Page.navigateToHistoryEntry', entryId=history['entries'][index]['id'])
+
     def click(self, selector, button='left'):
         """A trusted mouse click at the centre of the first match of `selector`."""
         box = self.eval(f'(() => {{ const r = document.querySelector({json.dumps(selector)})'
