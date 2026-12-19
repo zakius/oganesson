@@ -283,7 +283,7 @@ class ContainersTest(BrowserTest):
             page.call('Page.bringToFront')
             wait_for(lambda: page.eval('document.readyState') == 'complete',
                      timeout=60, what='the browser page to load')
-            page.eval('history.back()')
+            page.back()
             wait_for(lambda: page.eval('location.pathname') == '/page', what='Back')
             self.assertEqual(self.cookie(page), 'in=work')
             page.call('Page.navigate', url='chrome://version')

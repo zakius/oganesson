@@ -128,6 +128,6 @@ class UpdatePromptTest(BrowserTest):
                    for t in self.browser.targets()
                    if t['type'] == 'page' and t['url'] in (b, c)}
         self.assertEqual(len(windows), 2, 'the two windows')
-        restored.eval('history.back()')
+        restored.back()
         wait_for(lambda: restored.eval('location.href') == a, what='back to page a')
         self.assertEqual(self.update_chips(), [], 'an update chip after the relaunch')

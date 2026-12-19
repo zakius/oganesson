@@ -407,7 +407,7 @@ class GesturesTest(BrowserTest):
         # The stroke keeps the pointer past the window's edge.
         a, b = self.server.url('/a'), self.server.url('/b')
         page = self.visit(a, b)
-        page.eval('history.back()')
+        page.back()
         wait_for(lambda: page.eval('location.href') == a, what='back to /a')
         self.painted(page)
         x, y = self.center()

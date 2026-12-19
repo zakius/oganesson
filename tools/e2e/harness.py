@@ -506,6 +506,14 @@ class Page(Session):
                                  f'{details.get("exception", {}).get("description", details)}')
         return result['result'].get('value')
 
+    def back(self):
+        """Starts going back one entry, from the browser process. DevTools
+        drops the reply of an evaluation that is running when a navigation
+        starts, so `history.back()` in eval() sometimes fails."""
+        history = self.call('Page.getNavigationHistory')
+        entry = history['entries'][history['currentIndex'] - 1]
+        self.call('Page.navigateToHistoryEntry', entryId=entry['id'])
+
     def click(self, selector, button='left'):
         """A trusted mouse click at the centre of the first match of `selector`."""
         box = self.eval(f'(() => {{ const r = document.querySelector({json.dumps(selector)})'
