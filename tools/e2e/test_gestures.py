@@ -205,7 +205,7 @@ class GesturesTest(BrowserTest):
         page = self.visit(a, b)
         page.call('Page.navigate', url=c)
         wait_for(lambda: page.eval('document.title') == 'Split', what=c)
-        page.eval('history.go(-2)')
+        page.back(2)
         wait_for(lambda: page.eval('location.href') == a, what='back to /a')
         self.painted(page)
         x, y = self.center()
