@@ -238,17 +238,20 @@ class ProxyTest(FirefoxTest):
 class ProxyServer:
     """A local proxy that records each request that reaches it, in
     `requests`: ('http', url) for an HTTP request for a URL, which it answers
-    with `answer` (status, headers, body); ('connect', host:port) for a
-    CONNECT, which it refuses with `connect_status`; and ('socks4' or
+    with `answer` (status, headers, body), or with what `answer` returns for
+    the request's headers (a dict, its names in lower case); ('connect',
+    host:port) for a CONNECT, which it refuses with `connect_status` and
+    `connect_headers`; and ('socks4' or
     'socks', host:port, username) for a SOCKS 4 or 5 connection, after which
     it answers the HTTP request in it with "OK", as Firefox's SocksTestServer
     does. With `username` and `password`, a SOCKS 5 client must give them;
     `credentials` lists those given."""
 
     def __init__(self, answer=(200, {'Content-Type': 'text/plain'}, b''), connect_status=404,
-                 username=None, password=None):
+                 username=None, password=None, connect_headers=None):
         self.answer = answer
         self.connect_status = connect_status
+        self.connect_headers = connect_headers or {}
         self.username = username
         self.password = password
         self.requests = []
@@ -303,11 +306,17 @@ class ProxyServer:
         method, target, _ = head.split('\r\n', 1)[0].split(' ', 2)
         if method == 'CONNECT':
             self.requests.append(('connect', target))
+            extra = ''.join(f'{k}: {v}\r\n' for k, v in self.connect_headers.items())
             connection.sendall(f'HTTP/1.1 {self.connect_status} Proxy not found\r\n'
-                               'Content-Length: 0\r\n\r\n'.encode())
+                               f'{extra}Content-Length: 0\r\n\r\n'.encode())
             return
         self.requests.append(('http', target))
-        status, headers, body = self.answer
+        if callable(self.answer):
+            lines = (line.partition(':') for line in head.split('\r\n')[1:] if line)
+            answer = self.answer({name.lower(): value.strip() for name, _, value in lines})
+        else:
+            answer = self.answer
+        status, headers, body = answer
         reply = f'HTTP/1.1 {status} OK\r\n' + ''.join(f'{k}: {v}\r\n' for k, v in headers.items())
         connection.sendall(f'{reply}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
 
