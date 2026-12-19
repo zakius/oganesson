@@ -330,23 +330,23 @@
    AppManagementPageHandlerBase(
 --- a/chrome/browser/web_applications/BUILD.gn
 +++ b/chrome/browser/web_applications/BUILD.gn
-@@ -323,6 +323,8 @@ source_set("web_applications") {
-     "scope_extension_info.h",
-     "url_pattern_with_regex_matcher.cc",
+@@ -325,6 +325,8 @@ source_set("web_applications") {
      "url_pattern_with_regex_matcher.h",
-+    "user_app_start_url.cc",
-+    "user_app_start_url.h",
      "user_display_mode.cc",
      "user_display_mode.h",
++    "user_app_start_url.cc",
++    "user_app_start_url.h",
      "user_uninstalled_preinstalled_web_app_prefs.cc",
-@@ -589,6 +591,7 @@ source_set("web_applications") {
-     "//components/site_engagement/core/mojom:mojo_bindings",
-     "//components/sync",
-     "//components/ukm",
+     "user_uninstalled_preinstalled_web_app_prefs.h",
+     "visited_manifest_manager.cc",
+@@ -613,6 +615,7 @@ source_set("web_applications") {
+     "//ui/base/idle",
+     "//ui/events/devices",
+     "//url",
 +    "//chrome/browser/app_links",
-     "//components/user_manager",
-     "//components/web_package",
-     "//components/webapps/browser",
+   ]
+ 
+   if (is_chrome_branded) {
 --- a/chrome/browser/web_applications/web_app_registrar.cc
 +++ b/chrome/browser/web_applications/web_app_registrar.cc
 @@ -42,6 +42,7 @@
