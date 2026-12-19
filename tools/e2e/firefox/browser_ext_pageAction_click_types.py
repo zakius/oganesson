@@ -13,10 +13,10 @@ real click on the add-on's toolbar button. Firefox's metaKey is the Super
 key; the test runs on Linux, so its macOS branch (MacCtrl) is left out.
 
 The event page tasks: this browser has event pages without Firefox's pref
-extensions.eventPages.enabled. The event page stops after Chromium's idle
-time (terminate_background()), longer than the test's steps take, as
-Firefox's: a stop between the clicks would start the background again, and
-its "ready" message would be one more than Firefox's test awaits.
+extensions.eventPages.enabled. The event page stops after Firefox's idle time
+(terminate_background()), longer than the test's steps take: a stop between
+the clicks would start the background again, and its "ready" message would be
+one more than Firefox's test awaits.
 
 Left out:
 - assertPersistentListeners(), which reads Gecko's primed listeners.

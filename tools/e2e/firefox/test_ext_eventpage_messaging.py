@@ -3,7 +3,7 @@ toolkit/components/extensions/test/xpcshell/test_ext_eventpage_messaging.js.
 
 The add-ons' code is Firefox's, as it is. Firefox's pref
 extensions.background.idle.timeout of a second is EVENT_PAGE_ARGS here: an
-idle event page gets runtime.onSuspend after a second, and stops a second
+idle event page gets runtime.onSuspend after 10 seconds, and stops 5 seconds
 later unless something cancels the suspend. Firefox's content page
 (ExtensionTestUtils.loadContentPage()) is a tab.
 
