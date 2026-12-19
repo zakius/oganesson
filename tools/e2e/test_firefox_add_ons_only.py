@@ -24,7 +24,9 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'scripting', 'browserSettings', 'contextualIdentities', 'https://example.com/*']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
-            'permissions': PERMISSIONS}
+            'permissions': PERMISSIONS,
+            'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
+                                 'js': ['content.js']}]}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
 MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'i18n.getPreferredSystemLanguages',
@@ -47,12 +49,19 @@ CALLS = {
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
 }
-# Result properties that only a Firefox add-on gets.
+# Result properties and globals that only a Firefox add-on gets.
 RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
+    'dump': "typeof dump === 'function'",
+    'dump in a worker': """await new Promise(resolve => {
+        new Worker('worker.js').onmessage = event => resolve(event.data === 'function');
+    })""",
 }
+WORKER = 'postMessage(typeof dump);'
+# Tells the page whether this extension's content script has dump().
+CONTENT = "document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);"
 # Written out as functions: an extension page's CSP has no eval.
 PROBE = """
 const calls = {%s};
@@ -103,6 +112,8 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             folder.mkdir()
             (folder / 'manifest.json').write_text(json.dumps(manifest))
             (folder / 'probe.js').write_text(PROBE)
+            (folder / 'worker.js').write_text(WORKER)
+            (folder / 'content.js').write_text(CONTENT)
         cert, key, packed_key = (cls.folder / name for name in
                                  ('cert.pem', 'key.pem', 'packed-key.pem'))
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -123,7 +134,8 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
                   f'</gupdate>').encode()
         cls.server = Server({UPDATE_PATH: (200, {'Content-Type': 'text/xml'}, update),
                              '/packed.crx': (200, {'Content-Type': 'application/x-chrome-extension'},
-                                             (cls.folder / 'packed.crx').read_bytes())},
+                                             (cls.folder / 'packed.crx').read_bytes()),
+                             '/page.html': (200, {'Content-Type': 'text/html'}, b'<p>page</p>')},
                             tls=(str(cert), str(key)))
         cls.browser_args = (f'--load-extension={cls.chrome},{cls.firefox}',
                             f'--host-resolver-rules=MAP {UPDATE_HOST} 127.0.0.1:{cls.server.port}',
@@ -146,6 +158,19 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
 
     def test_chrome_extension(self):
         self.assertEqual(self.probe(extension_id(self.chrome)), CHROMIUM)
+
+    def test_dump_in_a_web_page(self):
+        page = self.browser.new_tab(self.server.url('/page.html'))
+        for folder, expected in ((self.firefox, 'function'), (self.chrome, 'undefined')):
+            attribute = json.dumps(f'dump-{extension_id(folder)}')
+            found = wait_for(lambda: page.eval(f'document.documentElement.getAttribute({attribute})'),
+                             what=f"{folder.name}'s content script")
+            self.assertEqual(found, expected, folder.name)
+        self.assertEqual(page.eval('typeof dump'), 'undefined')
+        self.assertEqual(page.eval(f'''new Promise(resolve => {{
+            const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
+            new Worker(script).onmessage = event => resolve(event.data);
+        }})'''), 'undefined')
 
     def test_crx_with_a_gecko_key(self):
         self.browser.quit()
