@@ -58,17 +58,19 @@
    METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
  
   public:
-@@ -122,6 +123,13 @@ class VerticalTabStripRegionView final
-   void OnMouseEntered(const ui::MouseEvent& event) override;
-   void OnMouseMoved(const ui::MouseEvent& event) override;
-   void OnMouseExited(const ui::MouseEvent& event) override;
-+  // Middle-clicking the empty strip opens a new tab, as in Firefox.
+@@ -111,6 +112,15 @@ class VerticalTabStripRegionView final
+   views::ProposedLayout CalculateProposedLayout(
+       const views::SizeBounds& size_bounds) const override;
+ 
++  // views::View: middle-clicking the empty strip opens a new tab, as in
++  // Firefox.
 +  bool OnMousePressed(const ui::MouseEvent& event) override;
 +
 +  // views::ViewTargeterDelegate: the padding between the window edge and
 +  // the tabs belongs to what is beside it, so the edge is clickable.
 +  views::View* TargetForRect(views::View* root,
 +                             const gfx::Rect& rect) override;
- 
-   std::unique_ptr<ExpandOnHoverLock> GetExpandOnHoverLock(
-       ExpandOnHoverLockType lock_type) override;
++
+   // views::View:
+   void AddedToWidget() override;
+   void RemovedFromWidget() override;

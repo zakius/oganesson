@@ -8,14 +8,14 @@
  #include "chrome/browser/extensions/settings_api_helpers.h"
  #include "chrome/browser/glic/glic_pref_names.h"
  #include "chrome/browser/metrics/profile_pref_names.h"
-@@ -1507,6 +1508,7 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
-   // Dictation / Voice typing prefs
-   (*s_allowlist)[prefs::kVoiceTypingHotkey] = settings_api::PrefType::kString;
- 
+@@ -214,6 +215,7 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
+     return *s_allowlist;
+   }
+   s_allowlist = new PrefsUtil::TypedPrefMap();
 +  AddOganessonPrefsToAllowlist(*s_allowlist);
-   return *s_allowlist;
- }
  
+   // Helium layout
+   (*s_allowlist)[::prefs::kHeliumLayout] = settings_api::PrefType::kNumber;
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -66,6 +66,7 @@
@@ -135,11 +135,11 @@
  #include "chrome/browser/ui/webui/settings/omnibox_everywhere_settings_handler.h"
  #include "chrome/browser/ui/webui/settings/on_startup_handler.h"
  #include "chrome/browser/ui/webui/settings/password_manager_handler.h"
-@@ -511,6 +512,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
- #endif
- 
-   AddLocalizedStrings(html_source, profile, web_ui->GetWebContents());
-+  AddOganessonSettings(web_ui, html_source, profile);
+@@ -514,6 +515,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
    AddSecurityData(html_source);
  
    ManagedUIHandler::Initialize(web_ui, html_source);
++  AddOganessonSettings(web_ui, html_source, profile);
+ 
+   content::URLDataSource::Add(
+       profile, std::make_unique<FaviconSource>(
