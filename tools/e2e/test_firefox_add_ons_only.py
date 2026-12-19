@@ -54,6 +54,7 @@ RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
+    'Port.error': "'error' in chrome.runtime.connect()",
     'dump': "typeof dump === 'function'",
     'dump in a worker': """await new Promise(resolve => {
         new Worker('worker.js').onmessage = event => resolve(event.data === 'function');
