@@ -78,6 +78,7 @@ Lines are the lines a patch adds or changes, includes counted. Shared, in `dubna
 | `content/browser/web_contents/web_contents_impl.cc` | 17 | A window opened without an opener gets a new default SiteInstance: no upstream hook gives it a partition. A tab's sessionStorage for sessions: the public `NavigationController` gives only the default partition's. |
 | `chrome/browser/sessions/session_service_base.cc`, `components/sessions/content/content_platform_specific_tab_data.cc` | 6 | Sessions and closed tabs keep a container tab's sessionStorage. |
 | `content/browser/renderer_host/navigation_entry_impl.cc` | 11 | The partition a page committed in, which the session handler saves. The public `NavigationEntry` doesn't tell its SiteInstance. |
+| `content/browser/browsing_instance.cc` | 9 | A container tab's blank page gets its site at once, so the next page the tab loads stays in the container. Helium's Brave containers patch does the same here, so ours only acts in tennessine. |
 | `components/permissions/permission_util.cc` | 7 | Notifications: Chromium blocks them in a partition that isn't the site's own. |
 | `content/browser/notifications/notification_id_generator.h`, `.cc`, `content/browser/storage_partition_impl.cc` | 17 | A container's persistent notification has the container's partition in its id. |
 | `content/browser/notifications/notification_event_dispatcher_impl.cc` | 7 | A click on that notification, or its close, goes to the container's service worker: Chromium looks for the worker in the site's own partition. |

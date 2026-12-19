@@ -92,6 +92,10 @@ The model is my own code in dubna (`components/browser_traffic`), not a copy of 
 
 ## Notes on carried patches
 
+- Helium 0.23.4, 2026-12-18:
+  - `helium/core/sync/provider/sync-client`: Helium's own sync can now run Chromium's sync engine on a provider's vault. Inert: without the provider feature, which is off, there is no coordinator and the sync client says it has no custom backend. `helium/settings/private-sync-page`, which binds it to a Settings page, is dropped.
+  - `helium/core/sync/provider/sync-internals`: `chrome://sync-internals` leaves out the Google account's details. Carried.
+  - `brave/containers/core`: a container tab's blank page keeps its container, the change dubna's `containers.patch` made for ours. Ours stays for tennessine, which doesn't carry Brave's.
 - Helium 0.23.3, carried as Helium ships them, 2026-12-18:
   - Resource cleanups that remove pages and images, which this build doesn't show except for three icons of the payment methods page (`oganesson/core/hooks` bundles them again): `helium/core/remove-unused-ntp-resources`, `remove-google-account-webui`, `remove-google-promotional-resources`, `remove-unused-interstitials`, `remove-unused-illustrations`, `remove-dead-webui`, `remove-google-updater-policies`, `helium/ui/remove-webui-chrome-logo`. `remove-unused-webui-configs` and `remove-unused-paks` are dropped: they also remove reading mode and the side panels of the reading list and of history groups. With them dropped, the pages and resources of features that are off (Glic, Lens, Compose, contextual tasks, the WebUI toolbar and omnibox), which Helium's older patches removed until 0.23.1, are built in again. They add size; the features stay off.
   - `helium/core/disable-webui-omnibox`: the address bar's suggestions stay native, not a web page.

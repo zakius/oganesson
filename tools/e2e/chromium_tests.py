@@ -20,14 +20,14 @@ Many tests need more than that: Chromium's C++ test fixture (policies, a
 second extension, chrome.test.sendMessage() replies, other test data). Stock
 Helium of the same Chromium version sorts them out:
 
-- --baseline runs every test (or --only's) in stock Helium (HELIUM_BINARY: the helium
-  binary of the helium-linux release that linux/helium-linux pins) and writes
-  dubna's webextensions/chromium-tests.json: each test's result there, and
-  "expected", what passed in each of BASELINE_RUNS runs: the names of its
-  runTests() tests, or "*" for a test that passed without them. What passed
-  only some of the time, such as a test that races an event, is "flaky": it
-  fails the baseline (exit 1) until FIXES removes its race or its entry has a
-  "reason".
+- --baseline runs every test (or --only's) in stock Helium without its uBlock
+  Origin (HELIUM_BINARY: the helium binary of the helium-linux release that
+  linux/helium-linux pins) and writes dubna's webextensions/chromium-tests.json:
+  each test's result there, and "expected", what passed in each of BASELINE_RUNS
+  runs: the names of its runTests() tests, or "*" for a test that passed without
+  them. What passed only some of the time, such as a test that races an event, is
+  "flaky": it fails the baseline (exit 1) until FIXES removes its race or its
+  entry has a "reason".
   Run it again when Chromium moves.
 - A run without it checks oganesson (OGANESSON_BINARY, by default the release
   build in work/): what passed in stock Helium has to pass. A test where it
@@ -64,7 +64,8 @@ NAMESPACES = ['bindings', 'bookmarks', 'browser_action', 'content_scripts', 'con
               'cookies', 'events', 'executescript', 'extension_action', 'i18n', 'messaging',
               'page_action', 'permissions', 'preference', 'privacy', 'proxy', 'runtime',
               'scripting', 'storage', 'tabs', 'web_navigation', 'web_request', 'windows']
-# How many times --baseline runs a test that passes: what passes each time counts.
+# How many times --baseline runs a test that passes, or that the last baseline has
+# as passing or flaky: what passes each time counts.
 BASELINE_RUNS = 3
 # A test's longest run, from its browser's start to its end.
 TIMEOUT = 60
@@ -72,6 +73,13 @@ DOWN = 3
 os.environ.setdefault('OGANESSON_BINARY',
                       str(ROOT / 'work/helium-linux/build/src/out/Release/oganesson'))
 os.environ.setdefault('TMPDIR', str(ROOT / 'work/tmp'))
+
+# --baseline's profile: stock Helium without its uBlock Origin. On a profile's first
+# start uBlock restarts itself while the tests already run, and stock Helium then
+# loses a page's script that uBlock was holding, so what passed was a race
+# (tabs/backForwardCache/on_updated waited for ever). oganesson keeps such requests
+# (test_ubo_restart.py), and its check runs with uBlock on, as a user runs it.
+UBO_OFF = {'extensions': {'settings': {'blockjmkbacgjkknlgpkjjiijinjdanf': {'disable_reasons': [1]}}}}
 
 # Chromium's tests that race on their own, in stock Helium too, with the edit
 # (file, old text, new text) that removes the race. A test that turns out
@@ -273,7 +281,7 @@ def prepare(source, target, port, page, fixes=()):
     (target / 'manifest.json').write_text(json.dumps(manifest))
 
 
-def run_test(name, api_test, port):
+def run_test(name, api_test, port, prefs=None):
     """The test's result, 'pass' or 'fail: <message>' or why it didn't end,
     and the names of its runTests() tests that passed."""
     from harness import Browser, Page, extension_id, wait_for  # pylint: disable=import-outside-toplevel
@@ -290,7 +298,7 @@ def run_test(name, api_test, port):
         # content_scripts/ tests.
         browser = Browser(args=('--test-type', f'--load-extension={folder}',
                                 f'--host-resolver-rules=MAP * 127.0.0.1:{port}',
-                                'about:blank'))
+                                'about:blank'), prefs=prefs)
         extension = extension_id(folder)
         if page_path:
             browser.new_tab(f'chrome-extension://{extension}/{page_path}')
@@ -376,19 +384,26 @@ def main():
     lock = hold_builds_lock()  # noqa: F841 (held until exit)
     server = serve(api_test)
     start = time.monotonic()
+    old = json.loads(listing.read_text())['tests'] if args.baseline and listing.is_file() else {}
+    prefs = UBO_OFF if args.baseline else None
     try:
         with ThreadPoolExecutor(args.jobs) as pool:
             def run_all(tests):
                 return dict(zip(tests, pool.map(
-                    lambda name: run_test(name, api_test, server.port), tests)))
+                    lambda name: run_test(name, api_test, server.port, prefs), tests)))
             results = run_all(names)
             if args.baseline:
                 # A test whose result depends on timing would stop releases at random:
-                # only what passes every time counts, and the rest is "flaky".
+                # only what passes every time counts, and the rest is "flaky". What the
+                # last baseline has as passing or flaky runs again even when its first
+                # run failed: otherwise it would leave the list without a word.
                 for name in names:
                     results[name]['ever'] = set(expected(results[name]))
+                rerun = [name for name in names
+                         if results[name]['ever'] or old.get(name, {}).get('expected')
+                         or old.get(name, {}).get('flaky')]
                 for _ in range(BASELINE_RUNS - 1):
-                    again = run_all([name for name in names if results[name]['ever']])
+                    again = run_all(rerun)
                     for name, run in again.items():
                         results[name]['ever'] |= set(expected(run))
                         results[name]['passing'] = sorted(
@@ -399,7 +414,6 @@ def main():
         server.stop()
     minutes = (time.monotonic() - start) / 60
     if args.baseline:
-        old = json.loads(listing.read_text())['tests'] if listing.is_file() else {}
         tests = dict(old) if args.only else {}
         for name, run in results.items():
             tests[name] = {'helium': run['result'], 'expected': expected(run)}

@@ -25,7 +25,7 @@ helium/core/spoof-chrome-ua-brand.patch	Do not want
 helium/core/unbreak-chromium-link.patch	Do not want
 helium/core/disable-password-manager.patch	Do not want
 helium/settings/omnibox-suggestions-settings.patch	Its Address bar section duplicates oganesson's Address bar suggestions (docs/omnibox.md); needs helium/core/omnibox-suggestions
-helium/settings/sync-setup-contract.patch	Do not want
+helium/settings/private-sync-page.patch	Only binds Helium's own sync to a Settings page: Firefox Sync takes its place, and its provider feature is off. Builds on containers-page, which is dropped
 helium/ui/bangs-ui.patch	needs `add-native-bangs`
 helium/ui/helium-noise-page-info.patch	Do not want
 helium/ui/remove-autofill-link-to-password-manager.patch	Do not want: the password manager stays
