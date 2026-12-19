@@ -3,14 +3,14 @@
 # per-tab controller in TabFeatures that shows the container's icon.
 --- a/chrome/browser/ui/actions/chrome_action_id.h
 +++ b/chrome/browser/ui/actions/chrome_action_id.h
-@@ -398,6 +398,7 @@
+@@ -399,6 +399,7 @@
+   E(kActionGlicTogglePin, IDC_GLIC_TOGGLE_PIN) \
+   E(kActionOpenGlic, IDC_OPEN_GLIC) \
+   E(kActionShowAiOverlayDialog) \
++  E(kActionShowContainer) \
    E(kActionAutofillPayment) \
    E(kActionWalletReminderNotice) \
    E(kActionGmailOtpOptIn) \
-+  E(kActionShowContainer) \
-   E(kActionTtcToolbar) \
- 
- #define SUBMENU_ACTION_IDS                                                     \
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -24,6 +24,7 @@
@@ -33,14 +33,14 @@
  void BrowserActions::InitializeChromeMenuActions() {
 --- a/chrome/browser/ui/page_action/action_ids.h
 +++ b/chrome/browser/ui/page_action/action_ids.h
-@@ -56,6 +56,7 @@ inline constexpr auto kActionIds = std::to_array<actions::ActionId>({
+@@ -53,6 +53,7 @@ inline constexpr auto kActionIds = std::to_array<actions::ActionId>({
+     kActionFederation,
+     kActionAutofillPayment,
+     kActionShowPaymentsChurnedUsersBubble,
++    kActionShowContainer,
      kActionFakePageActionForDebug,
      kActionWalletReminderNotice,
      kActionGmailOtpOptIn,
-+    kActionShowContainer,
- 
-     // Add any new page actions before this line to ensure that the bookmark
-     // star is always the right-most page action.
 --- a/chrome/browser/ui/page_action/page_action_icon_type.h
 +++ b/chrome/browser/ui/page_action/page_action_icon_type.h
 @@ -63,7 +63,8 @@ enum class PageActionIconType {
@@ -55,8 +55,19 @@
  
 --- a/chrome/browser/ui/page_action/page_action_properties_provider.cc
 +++ b/chrome/browser/ui/page_action/page_action_properties_provider.cc
-@@ -350,6 +350,14 @@ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
-             .element_identifier = kPageActionGmailOtpOptInElementId,
+@@ -15,6 +15,10 @@
+ #include "ui/actions/action_id.h"
+ 
+ namespace {
++// The containers page action's identifier: every page action needs a unique
++// one.
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kContainerPageActionElementId);
++
+ // LINT.IfChange(kPageActionProperties)
+ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
+     actions::ActionId,
+@@ -337,6 +341,15 @@ constexpr auto kPageActionProperties = base::MakeFixedFlatMap<
+             .element_identifier = kPageActionWalletReminderNoticeElementId,
          },
      },
 +    {
@@ -65,11 +76,12 @@
 +            .histogram_name = "Container",
 +            .is_ephemeral = false,
 +            .type = PageActionIconType::kContainer,
++            .element_identifier = kContainerPageActionElementId,
 +        },
 +    },
- });
- // LINT.ThenChange(//components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom:PageActionId,//chrome/browser/ui/page_action/action_ids.h:kActionIds)
- 
+     {
+         kActionGmailOtpOptIn,
+         {
 --- a/chrome/browser/ui/tabs/public/tab_features.h
 +++ b/chrome/browser/ui/tabs/public/tab_features.h
 @@ -181,6 +181,10 @@ namespace client_hints {
