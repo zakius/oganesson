@@ -7,12 +7,10 @@ extensions.eventPages.enabled is on by default here: a Manifest V2 add-on's
 scripts, run as Chromium's event pages. Firefox's idle timeout
 (extensions.background.idle.timeout, 0 for the file and 500 ms for some
 tasks) is EVENT_PAGE_ARGS here: an idle event page gets runtime.onSuspend
-after a second, and stops a second later. Firefox's
-extensions.webextensions.runtime.timeout, how long it waits for a promise that
-an onSuspend listener returns, is Chromium's --event-page-suspending-time,
-which doesn't wait for the promise: test_07's class gives it 5 seconds, so
-that the task's steps fit in it, where Firefox's 1 second is enough in its
-one process. test_08 runs in a browser with Chromium's own times, as its
+after 10 seconds, and stops 5 seconds later. Those 5 seconds, Chromium's own,
+stand for Firefox's extensions.webextensions.runtime.timeout, how long it
+waits for a promise that an onSuspend listener returns; Chromium doesn't wait
+for the promise. test_08 runs in a browser with Firefox's idle time, as its
 add-on's page has to stay up until the task unloads it. Firefox's
 promiseExtensionEvent(extension, "shutdown-background-script") is
 terminate_background(), which waits for the event page to stop.
@@ -22,8 +20,8 @@ Firefox's ExtensionPreferencesManager.setSetting(extension.id,
 without running the add-on's code. Here another add-on sets it with
 browserSettings.allowPopupsForUserEvents.set() (setting_setter()): the add-on
 itself can't, since that runs its code, in its event page or in one of its
-pages, whose open tab keeps Chromium's event page alive, which is what the
-tasks watch. Firefox's value "click" (the events that may open pop-ups, its
+pages, whose API calls start the event page's idle time again, which is what
+the tasks watch. Firefox's value "click" (the events that may open pop-ups, its
 default) is the API's true.
 
 Left out, as Gecko internals: AddonTestUtils' setup of Gecko's add-on
@@ -414,11 +412,10 @@ class EventPageIdleTest(EventPageTest):
 
 class EventPageSuspendCanceledTest(EventPageTest):
     """test_07, whose steps run while the event page suspends: Firefox's
-    runtime.timeout of 1000 ms is this browser's suspending time, here
-    5 seconds, for the steps to fit."""
+    runtime.timeout of 1000 ms is Chromium's suspending time here,
+    5 seconds."""
 
-    browser_args = (*EventPageTest.browser_args, '--event-page-idle-time=1000',
-                    '--event-page-suspending-time=5000')
+    browser_args = (*EventPageTest.browser_args, *EVENT_PAGE_ARGS)
 
     def test_07_eventpage_runtime_onSuspend_canceled(self):
         extension = self.load_extension(
@@ -463,7 +460,7 @@ class EventPageSuspendCanceledTest(EventPageTest):
 
 
 class EventPageShutdownTest(EventPageTest):
-    """test_08, with Chromium's own idle time: the add-on's event page has
+    """test_08, with Firefox's idle time, 30 seconds: the add-on's event page has
     to run until the task unloads the add-on, as Firefox's does."""
 
     def test_08_terminateBackground_after_extension_hasShutdown(self):

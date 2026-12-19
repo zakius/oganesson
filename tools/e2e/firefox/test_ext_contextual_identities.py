@@ -26,7 +26,7 @@ first wrapper then leaves the add-on to the second, which removes it.
 test_contextualIdentity_event_page needs EVENT_PAGE_ARGS, and its restart of
 the add-on manager is a restart of the browser. After the restart, Firefox's
 event page waits for an event; this browser starts it as it loads the add-on,
-so the port awaits its "ready". Its event page stops after a second without
+so the port awaits its "ready". Its event page stops after 15 seconds without
 events, where Firefox's waits 30 seconds, so an event may start it again: the
 port takes that "ready" too (await_event()).
 
@@ -69,7 +69,7 @@ class ContextualIdentitiesTest(FirefoxTest):
 
     def await_event(self, extension, name):
         """awaitMessage(name) for a message of the event page's listener.
-        With EVENT_PAGE_ARGS the page stops after a second without events,
+        With EVENT_PAGE_ARGS the page stops after 15 seconds without events,
         where Firefox's waits 30, so it may have stopped between the test's
         steps, and the event started it again: its "ready" came first."""
         value = extension.await_message(name)

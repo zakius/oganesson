@@ -234,9 +234,9 @@ class MenusEventPageTest(EventPageTest):
 class MenusEventPageIdReuseTest(EventPageTest):
     """The last task, in a browser of its own: its add-on's event page has
     to stay up until the task stops it, as Firefox's does, and
-    EVENT_PAGE_ARGS stops an idle one after a second, before a slow run's
-    message reaches it. Chromium's own idle time (10 s, and 5 s to suspend)
-    is shorter than terminate_background()'s wait."""
+    EVENT_PAGE_ARGS may stop an idle one before a slow run's message reaches
+    it. Firefox's idle time (30 s, and 5 s to suspend) is shorter than
+    terminate_background()'s wait."""
 
     def test_05_menu_create_id_reuse(self):
         since = self.log_size()
