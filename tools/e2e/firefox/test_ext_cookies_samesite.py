@@ -2,16 +2,11 @@
 toolkit/components/extensions/test/xpcshell/test_ext_cookies_samesite.js.
 
 The add-on's code is Firefox's, as it is. Firefox's test turns off two of its
-cookie rules with prefs, because its test server has no HTTPS. This browser has
-no setting for either. network.cookie.sameSite.laxByDefault off: Chromium
-treats a cookie without SameSite as Lax too, but the cookies API gives its
-sameSite as "unspecified", as the test expects. network.cookie.sameSite.
-noneRequiresSecure off: Chromium always refuses a SameSite=None cookie that
-isn't Secure, as Firefox does by default. So test4 isn't set, and the
-add-on's background stops where it reads test4's sameSite: the checks after it
-(getAll, and set() with each sameSite, whose "no_restriction" Chromium refuses
-by the same rule) don't run. The port fails by that rule, not on a missing part
-of the API."""
+cookie rules with prefs, because its test server has no HTTPS:
+network.cookie.sameSite.laxByDefault and noneRequiresSecure. One content setting
+of this browser turns off both, legacy_cookie_access, allowed for every site: a
+cookie without SameSite isn't treated as Lax, and a SameSite=None cookie needn't
+be Secure."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -105,6 +100,7 @@ class CookiesSameSiteTest(FirefoxTest):
     hosts = ('example.org',)
     routes = {'/sameSiteCookiesApiTest': (200, {'Content-Type': 'text/html; charset=utf-8'},
                                           b'<!DOCTYPE html><html></html>')}
+    prefs = {'profile': {'default_content_setting_values': {'legacy_cookie_access': 1}}}  # Allow.
 
     def test_01_samesite_cookies(self):
         extension = self.load_extension(
