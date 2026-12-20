@@ -35,6 +35,11 @@ export class FirefoxBookmarkMenu {
   // Gets the items for a menu of `bookmarks`, which shows once they are in
   // it. A menu of several bookmarks has none: Firefox's is for one.
   async open(bookmarks: BookmarksTreeNode[]): Promise<void> {
+    if (bookmarks.length !== 1) {
+      // No openFirefoxMenu() ends the last menu in the browser, and its
+      // close may come after this menu shows.
+      this.api_.closeFirefoxMenu();
+    }
     this.opening_++;
     const items = bookmarks.length === 1 ?
         (await this.api_.openFirefoxMenu(bookmarks[0]!.id)).items :
