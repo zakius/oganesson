@@ -183,6 +183,12 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
                'Missing host permission for the tab',
                'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
+# The same for one add-on, as its text is too common to let off for all.
+# LibRedirect's popup reads the service of the active tab's page without
+# checking that there is one, so it throws in every browser on a page of no
+# service it knows, such as the runner's, and the runner misses it only when
+# the popup closes first.
+OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'"}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
@@ -211,9 +217,11 @@ def counts(message, extension, manifest):
     other_page = OTHER_ADD_ON_PAGE.search(message)
     native = 'nativeMessaging' in (manifest.get('permissions') or []) + (
         manifest.get('optional_permissions') or [])
+    own = OWN_ERRORS.get(gecko_id(manifest))
     return ('Uncaught' in message and not any(text in message for text in RACES + FIREFOX_TOO)
             and not (other_page and other_page[1] != extension)
-            and not (native and NATIVE_PORT_GONE in message))
+            and not (native and NATIVE_PORT_GONE in message)
+            and not (own and own in message))
 
 
 def feature_file(path):
