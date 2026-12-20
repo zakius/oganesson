@@ -188,7 +188,12 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
 # checking that there is one, so it throws in every browser on a page of no
 # service it knows, such as the runner's, and the runner misses it only when
 # the popup closes first.
-OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'"}
+# Steamcito's cart script waits for its exchange rates from Steam's store,
+# then reads the cart's markup without checking that the page has it, so it
+# throws on the runner's page in every browser; whether that falls inside the
+# smoke check depends on how fast Steam answers.
+OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
+              '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'"}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
