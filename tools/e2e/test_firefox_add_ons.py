@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1444,6 +1445,53 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
             }'''))
         extension.startup()
         self.assertEqual(extension.await_message('left'), ['site', 'sub'])
+        extension.unload()
+
+
+class FirefoxNativeMessagingErrorsTest(FirefoxTest):
+    """Native messaging's errors (dubna#352) that Firefox's
+    test_ext_native_messaging.js doesn't check: sendNativeMessage() to an
+    application that exits without a reply or replies with too big a message,
+    and a name that Chromium doesn't take and Firefox does."""
+
+    APPS = {
+        'exits': 'import sys; sys.exit(0)',
+        'too_big': 'import struct, sys\n'
+                   'sys.stdout.buffer.write(struct.pack("@I", 1024 * 1024 + 1))\n'
+                   'sys.stdout.buffer.flush()\n'
+                   'sys.stdin.read()',
+    }
+
+    def test_errors(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['nativeMessaging'],
+                      'browser_specific_settings': {'gecko': {'id': 'native@example.com'}}},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async () => {
+                const errors = {};
+                for (const name of ["exits", "too_big", "Not.Installed"]) {
+                  errors[name] = await browser.runtime.sendNativeMessage(name, {}).then(
+                    () => null, error => error.message);
+                }
+                browser.test.sendMessage("errors", errors);
+              });
+            }"""))
+        extension.startup()
+        folder = self.browser.profile / 'NativeMessagingHosts'
+        for name, script in self.APPS.items():
+            path = folder / f'{name}.py'
+            path.write_text(f'#!{sys.executable}\n{script}\n')
+            path.chmod(0o755)
+            (folder / f'{name}.json').write_text(json.dumps(
+                {'name': name, 'description': name, 'path': str(path), 'type': 'stdio',
+                 'allowed_origins': [f'chrome-extension://{extension.id}/']}))
+        extension.send_message('send')
+        self.assertEqual(extension.await_message('errors'), {
+            'exits': 'An unexpected error occurred',
+            'too_big': 'Native application tried to send a message of 1048577 bytes, '
+                       'which exceeds the limit of 1048576 bytes.',
+            'Not.Installed': 'No such native application Not.Installed',
+        })
         extension.unload()
 
 

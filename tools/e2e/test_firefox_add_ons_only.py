@@ -21,7 +21,8 @@ from harness import BINARY, BrowserTest, Server, extension_id, wait_for
 from test_webstore_updates import UPDATE_HOST, UPDATE_PATH, extension_id as key_id
 
 PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy', 'storage',
-               'scripting', 'browserSettings', 'contextualIdentities', 'https://example.com/*']
+               'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
+               'https://example.com/*']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS,
@@ -48,13 +49,27 @@ CALLS = {
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
+    'runtime.sendNativeMessage string':
+        "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
 }
-# Result properties and globals that only a Firefox add-on gets.
+# Result properties, globals and error texts that only a Firefox add-on gets.
 RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
     'Port.error': "'error' in chrome.runtime.connect()",
+    'postMessage() on a disconnected port': """(() => {
+        const port = chrome.runtime.connect();
+        port.disconnect();
+        try {
+          port.postMessage(1);
+        } catch (error) {
+          return error.message === 'Attempt to postMessage on disconnected port';
+        }
+    })()""",
+    'No such native application': """await new Promise(resolve =>
+        chrome.runtime.sendNativeMessage('missing', {}, () => resolve(
+            chrome.runtime.lastError.message === 'No such native application missing')))""",
     'dump': "typeof dump === 'function'",
     'dump in a worker': """await new Promise(resolve => {
         new Worker('worker.js').onmessage = event => resolve(event.data === 'function');

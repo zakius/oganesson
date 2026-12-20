@@ -180,12 +180,12 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
-# afterwards throws, in Firefox too ("Attempt to postMessage on disconnected
-# port"), and how often depends on timing: Plasma Integration posts its
-# settings once storage answers, before or after the disconnect. Only an
-# add-on with the nativeMessaging permission is let off, since for any other
-# port a disconnect this early is the browser's fault.
-NATIVE_PORT_GONE = 'Attempting to use a disconnected port object'
+# afterwards throws, in Firefox too, with the same text, and how often depends
+# on timing: Plasma Integration posts its settings once storage answers, before
+# or after the disconnect. Only an add-on with the nativeMessaging permission
+# is let off, since for any other port a disconnect this early is the browser's
+# fault.
+NATIVE_PORT_GONE = 'Attempt to postMessage on disconnected port'
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
 # The smoke check's page for content scripts that run on every site, and the
