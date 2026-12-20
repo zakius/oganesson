@@ -14,8 +14,10 @@ Another key system, or chrome://media-internals, doesn't prompt.
 """
 
 import json
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -202,6 +204,53 @@ class ProxyTest(TrafficTest):
         _, state = self.traffic_state()
         self.assertTrue(all(row['idle'] for row in state['rows'] if row['hasProxy']))
         self.assertTrue(state['needsServer'])
+
+
+class ListsUpdateTest(TrafficTest):
+    """uBlock Origin updates its lists through the user's server
+    (dubna/patches/ublock-empty-updates.patch)."""
+
+    def test_only_a_list_with_content_counts_as_updated(self):
+        """One list's address answers, the other's refuses the connection:
+        uBlock reloads its lists only when one was updated."""
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            dead = f'http://127.0.0.1:{unused.getsockname()[1]}/list.txt'
+            # uBlock bundles both, so it starts with its own copies, due for an update.
+            def entry(url, name):
+                return {'content': 'filters', 'group': 'ads', 'title': name, 'updateAfter': 5,
+                        'contentURL': [url, f'assets/thirdparties/easylist/{name}.txt']}
+            catalog = {'assets.json': {'content': 'internal', 'updateAfter': 13,
+                                       'contentURL': [self.own.url('/ubo/assets.json')]},
+                       'easylist': entry(self.own.url('/list.txt'), 'easylist'),
+                       'easyprivacy': entry(dead, 'easyprivacy')}
+            self.own.routes['/ubo/assets.json'] = (200, {'Content-Type': 'text/plain'},
+                                                   json.dumps(catalog).encode())
+            # uBlock also starts an update by itself soon after its start. The list
+            # waits for the listener below, so no update ends unheard.
+            listening = threading.Event()
+
+            def easylist(_):
+                listening.wait(20)
+                return 200, {'Content-Type': 'text/plain'}, b'! Title: EasyList\n||ads.example^\n'
+            self.own.routes['/list.txt'] = easylist
+            self.restart_with({'server': self.own.url('/'),
+                               **{row: {'route': 1} for row in ROWS}})
+            ubo = self.browser.ubo_background()
+            ubo.eval("""void (self.updated = new Promise(done => {
+                self.updates = new BroadcastChannel('uBO');
+                self.updates.onmessage = ({data}) => {
+                    // An update that found nothing to fetch reports no list.
+                    if (data.what === 'assetsUpdated' && data.assetKeys.includes('easylist')) {
+                        done(data.assetKeys);
+                    }
+                };
+            }))""")
+            listening.set()
+            ubo.eval('void µBlock.scheduleAssetUpdater({now: true, fetchDelay: 100, auto: true})')
+            updated = ubo.eval('self.updated')
+            ubo.close()
+        self.assertNotIn('easyprivacy', updated)
 
 
 class DrmTest(TrafficTest):

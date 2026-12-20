@@ -36,6 +36,7 @@ oganesson/core/webrequest-extension-reload.patch
 oganesson/core/prefs-editor.patch
 oganesson/ui/menu-item-title-devtools.patch
 ../dubna/patches/no-saved-history.patch
+../dubna/patches/predictor-learning.patch
 ../dubna/patches/firefox-sync-remote-tabs.patch
 oganesson/settings/no-saved-history-settings.patch
 oganesson/core/firefox-sync-remote-tabs.patch
@@ -58,6 +59,7 @@ oganesson/core/browser-traffic.patch
 ../dubna/patches/ublock-lists.patch
 ../dubna/patches/ublock-filter-data-writes.patch
 ../dubna/patches/ublock-buffer-growth.patch
+../dubna/patches/ublock-empty-updates.patch
 ../dubna/patches/unlimited-storage-quota.patch
 ../dubna/patches/blocked-subframe-empty.patch
 oganesson/settings/browser-traffic-settings.patch
