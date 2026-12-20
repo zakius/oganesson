@@ -1,0 +1,290 @@
+--- a/chrome/browser/resources/side_panel/bookmarks/bookmarks_api_proxy.ts
++++ b/chrome/browser/resources/side_panel/bookmarks/bookmarks_api_proxy.ts
+@@ -8,6 +8,7 @@
+ import type {ActionSource, SortOrder, ViewType} from './bookmarks.mojom-webui.js';
+ import {BookmarksPageCallbackRouter, BookmarksPageHandlerFactory, BookmarksPageHandlerRemote} from './bookmarks.mojom-webui.js';
+ import type {BookmarksTreeNode} from './bookmarks.mojom-webui.js';
++import type {FirefoxMenuItem} from './bookmarks.mojom-webui.js';
+ 
+ let instance: BookmarksApiProxy|null = null;
+ 
+@@ -51,6 +52,12 @@
+   contextMenuAddToBookmarksBar(id: string, source: ActionSource): void;
+   contextMenuRemoveFromBookmarksBar(id: string, source: ActionSource): void;
+   contextMenuDelete(ids: string[], source: ActionSource): void;
++
++  // Firefox add-ons (oganesson): see firefox_bookmark_menu.ts.
++  openFirefoxMenu(id: string): Promise<{items: FirefoxMenuItem[]}>;
++  executeFirefoxMenuItem(commandId: number, clickModifiers: ClickModifiers):
++      void;
++  closeFirefoxMenu(): void;
+ }
+ 
+ export class BookmarksApiProxyImpl implements BookmarksApiProxy {
+@@ -186,6 +193,18 @@
+     return this.handler.getAllBookmarks();
+   }
+ 
++  openFirefoxMenu(id: string) {
++    return this.handler.openFirefoxMenu(id);
++  }
++
++  executeFirefoxMenuItem(commandId: number, clickModifiers: ClickModifiers) {
++    this.handler.executeFirefoxMenuItem(commandId, clickModifiers);
++  }
++
++  closeFirefoxMenu() {
++    this.handler.closeFirefoxMenu();
++  }
++
+   static getInstance(): BookmarksApiProxy {
+     return instance || (instance = new BookmarksApiProxyImpl());
+   }
+--- a/chrome/browser/resources/side_panel/bookmarks/BUILD.gn
++++ b/chrome/browser/resources/side_panel/bookmarks/BUILD.gn
+@@ -88,4 +88,7 @@
+ 
+   webui_context_type = "trusted"
+   generate_code_cache = enable_webui_generate_code_cache
++
++  # Firefox add-ons (oganesson): their bookmark items.
++  ts_files += [ "firefox_bookmark_menu.ts" ]
+ }
+--- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.css
++++ b/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.css
+@@ -19,3 +19,10 @@
+ .dropdown-item {
+   justify-content: space-between;
+ }
++
++/* Firefox add-ons (oganesson): a checked item's mark. */
++.dropdown-item cr-icon {
++  flex-shrink: 0;
++  height: 16px;
++  width: 16px;
++}
+--- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.html.ts
++++ b/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.html.ts
+@@ -9,7 +9,7 @@
+ export function getHtml(this: PowerBookmarksContextMenuElement) {
+   return html`<!--_html_template_start_-->
+ <cr-action-menu id="menu" auto-close-on-focusout
+-    @mousedown="${this.onMousedown_}">
++    @mousedown="${this.onMousedown_}" @close="${this.onMenuClose_}">
+   ${this.getMenuItemsForBookmarks_().map(item => html`
+     ${!this.showDivider_(item) ? html`
+       <button class="dropdown-item" data-id="${item.id}"
+@@ -20,6 +20,7 @@
+       <hr>
+     `}
+   `)}
++  ${this.firefoxMenu_.render()}
+ </cr-action-menu>
+ <!--_html_template_end_-->`;
+ }
+--- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.ts
++++ b/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.ts
+@@ -19,6 +19,7 @@
+ import type {BookmarksTreeNode} from './bookmarks.mojom-webui.js';
+ import type {BookmarksApiProxy} from './bookmarks_api_proxy.js';
+ import {BookmarksApiProxyImpl} from './bookmarks_api_proxy.js';
++import {FirefoxBookmarkMenu} from './firefox_bookmark_menu.js';
+ import {getCss} from './power_bookmarks_context_menu.css.js';
+ import {getHtml} from './power_bookmarks_context_menu.html.js';
+ import {editingDisabledByPolicy} from './power_bookmarks_service.js';
+@@ -83,6 +84,9 @@
+   private accessor priceTrackingEligible_: boolean = false;
+   private accessor isInSplitView_: boolean = false;
+   private accessor offTheRecordCount_: number = 0;
++  // Firefox add-ons (oganesson): their items, at the menu's end.
++  protected readonly firefoxMenu_: FirefoxBookmarkMenu =
++      new FirefoxBookmarkMenu(this);
+ 
+   showAt(
+       target: HTMLElement, bookmarks: BookmarksTreeNode[],
+@@ -94,7 +98,7 @@
+     this.priceTrackingEligible_ = priceTrackingEligible;
+     this.isInSplitView_ = isInSplitView;
+     this.offTheRecordCount_ = offTheRecordCount;
+-    this.updateComplete.then(() => {
++    this.firefoxMenu_.open(bookmarks).then(() => {
+       this.$.menu.showAt(target);
+       onShown();
+     });
+@@ -113,7 +117,7 @@
+     const doc = document.scrollingElement!;
+     const minX = doc.scrollLeft + menuMargin;
+     const maxX = doc.scrollLeft + doc.clientWidth - menuMargin;
+-    this.updateComplete.then(() => {
++    this.firefoxMenu_.open(bookmarks).then(() => {
+       this.$.menu.showAtPosition({
+         top: event.clientY,
+         left: event.clientX,
+@@ -381,6 +385,11 @@
+     this.$.menu.close();
+   }
+ 
++  // Firefox add-ons (oganesson): see firefox_bookmark_menu.ts.
++  protected onMenuClose_() {
++    this.firefoxMenu_.onClosed(this.$.menu.open);
++  }
++
+   protected onMenuItemClick_(event: Event) {
+     event.preventDefault();
+     event.stopPropagation();
+--- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
++++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
+@@ -64,6 +64,16 @@
+   bool unmodifiable;
+ };
+ 
++// Firefox add-ons (oganesson): an entry of their items in the context menu
++// (firefox_bookmark_page_menu.h). A separator has nothing else set.
++struct FirefoxMenuItem {
++  int32 command_id;
++  string label;
++  bool enabled;
++  bool checked;
++  bool separator;
++};
++
+ // Used by the Read Later WebUI page (for the side panel) to bootstrap
+ // bidirectional communication.
+ // Also initializes the `page` remote that allows communication from the browser
+@@ -197,6 +207,17 @@
+   // The `id` of those nodes and the `parent_id` of their direct descendants are
+   // a fixed string ID reprensenting the merged view nodes.
+   GetAllBookmarks() => (array<BookmarksTreeNode> nodes);
++
++  // Firefox add-ons (oganesson): the context menu of the bookmark or folder
++  // `side_panel_id` opens, with these items of theirs.
++  OpenFirefoxMenu(string side_panel_id) => (array<FirefoxMenuItem> items);
++
++  // Firefox add-ons (oganesson): a click on an item of the open menu.
++  ExecuteFirefoxMenuItem(int32 command_id,
++                         ui.mojom.ClickModifiers click_modifiers);
++
++  // Firefox add-ons (oganesson): the context menu closed.
++  CloseFirefoxMenu();
+ };
+ 
+ // Called from C++ to TS. (Browser -> Renderer)
+@@ -219,4 +240,7 @@
+ 
+   // Send the new information of the bookmark.
+   OnBookmarkNodeChanged(string id, string new_title, string new_url);
++
++  // Firefox add-ons (oganesson): an add-on changed its items in the open menu.
++  OnFirefoxMenuItemsChanged(array<FirefoxMenuItem> items);
+ };
+--- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
++++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.cc
+@@ -72,6 +72,9 @@
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+ 
++// Firefox add-ons (oganesson)
++#include "chrome/browser/ui/webui/side_panel/bookmarks/firefox_bookmark_page_menu.h"
++
+ class BookmarksPageHandler::BookmarkContextMenu
+     : public ui::SimpleMenuModel,
+       public ui::SimpleMenuModel::Delegate,
+@@ -957,6 +960,43 @@
+                                node->is_url() ? node->url().spec() : "");
+ }
+ 
++void BookmarksPageHandler::OpenFirefoxMenu(const std::string& side_panel_id,
++                                           OpenFirefoxMenuCallback callback) {
++  // The last menu's onHidden goes before this one's onShown.
++  firefox_menu_.reset();
++  const std::vector<int64_t> node_ids = GetBookmarkIDsFromSidePanelIDs(
++      *bookmark_merged_surface_, {side_panel_id});
++  // A permanent folder that the account has too is two nodes: either is it.
++  const bookmarks::BookmarkNode* node =
++      node_ids.empty()
++          ? nullptr
++          : bookmarks::GetBookmarkNodeByID(
++                bookmark_merged_surface_->bookmark_model(), node_ids.front());
++  if (!node) {
++    std::move(callback).Run({});
++    return;
++  }
++  // `page_` outlives `firefox_menu_`.
++  firefox_menu_ = std::make_unique<FirefoxBookmarkPageMenu>(
++      browser_window_interface_->GetProfile(), *node,
++      base::BindRepeating(
++          &side_panel::mojom::BookmarksPage::OnFirefoxMenuItemsChanged,
++          base::Unretained(page_.get())));
++  std::move(callback).Run(firefox_menu_->GetItems());
++}
++
++void BookmarksPageHandler::ExecuteFirefoxMenuItem(
++    int32_t command_id,
++    ui::mojom::ClickModifiersPtr click_modifiers) {
++  if (firefox_menu_) {
++    firefox_menu_->Execute(command_id, *click_modifiers);
++  }
++}
++
++void BookmarksPageHandler::CloseFirefoxMenu() {
++  firefox_menu_.reset();
++}
++
+ std::string GetFolderSidePanelIDForTesting(
+     const BookmarkParentFolder& folder) {
+   return GetFolderSidePanelID(folder);
+--- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.h
++++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_page_handler.h
+@@ -18,6 +18,7 @@
+ class BookmarksSidePanelUI;
+ class BookmarkMergedSurfaceService;
+ class BrowserWindowInterface;
++class FirefoxBookmarkPageMenu;
+ 
+ namespace content {
+ class WebUI;
+@@ -91,6 +92,13 @@
+                        side_panel::mojom::ActionSource source) override;
+   void ShowUI() override;
+   void GetAllBookmarks(GetAllBookmarksCallback callback) override;
++  // Firefox add-ons (oganesson): see firefox_bookmark_page_menu.h.
++  void OpenFirefoxMenu(const std::string& side_panel_id,
++                       OpenFirefoxMenuCallback callback) override;
++  void ExecuteFirefoxMenuItem(
++      int32_t command_id,
++      ui::mojom::ClickModifiersPtr click_modifiers) override;
++  void CloseFirefoxMenu() override;
+ 
+   // BookmarkMergedSurfaceServiceObserver:
+   void BookmarkMergedSurfaceServiceLoaded() override;
+@@ -142,6 +150,10 @@
+   // this case.
+   GetAllBookmarksCallback get_all_bookmarks_callback_;
+ 
++  // Firefox add-ons (oganesson): their items in the open context menu, which
++  // send their changes to `page_`.
++  std::unique_ptr<FirefoxBookmarkPageMenu> firefox_menu_;
++
+   base::ScopedObservation<BookmarkMergedSurfaceService,
+                           BookmarkMergedSurfaceServiceObserver>
+       scoped_bookmark_merged_service_observation_{this};
+--- a/chrome/browser/ui/webui/side_panel/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/webui/side_panel/bookmarks/BUILD.gn
+@@ -79,6 +79,17 @@
+     "//components/undo",
+     "//ui/webui",
+   ]
++
++  # Firefox add-ons (oganesson): their bookmark items.
++  sources += [
++    "firefox_bookmark_page_menu.cc",
++    "firefox_bookmark_page_menu.h",
++  ]
++  deps += [
++    "//ui/events",
++    "//ui/gfx",
++    "//ui/menus",
++  ]
+ }
+ 
+ source_set("unit_tests") {
