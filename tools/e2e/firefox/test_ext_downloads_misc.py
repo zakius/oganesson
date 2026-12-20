@@ -10,10 +10,16 @@ of the browser's own temporary HOME (the class's prefs).
 Where Firefox's test reads its Downloads module, this port uses the add-on:
 waitForProgress() polls downloads.search() for bytesReceived, after the
 download started, and clearDownloads() is downloads.erase(). The partial file
-is this browser's .crdownload, for Firefox's .part. A route of the test server
+is this browser's, "Unconfirmed <number>.crdownload" for an .html file, for
+Firefox's <name>.part. A route of the test server
 doesn't see the query, so the download that streams has a path of its own
 (stream.html) for Firefox's "&stream=1". The icons of getFileIcon() load in the
 add-on's background page, for Firefox's windowless browser.
+
+The server's stalled responses have X-Content-Type-Options: nosniff. Without
+it, Chromium waits for more of the text to tell its type, and download()
+settles only once the response starts, where Firefox's does at once
+(test_ext_downloads_search.py's test_02_inprogress has that check).
 
 Left out: the console's NotAllowedError in
 test_file_removeFile_permission_failure, the text of a Gecko exception, and
@@ -222,7 +228,7 @@ class DownloadsMiscTest(FirefoxTest):
     def interruptible(headers):
         """Firefox's handleRequest(): a simple GET stalls after a part of the
         data, and a resumed download (a GET with a Range header) completes."""
-        text = {'Content-Type': 'text/plain'}
+        text = {'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff'}
         if headers.get('Range'):
             start = end = None
             matches = re.match(r'^\s*bytes=(\d+)?-(\d+)?\s*$', headers['Range'])
@@ -294,9 +300,9 @@ class DownloadsMiscTest(FirefoxTest):
             return found and test(found[0]['bytesReceived']) and found[0]['bytesReceived']
         return wait_for(progress, timeout=30, interval=0.1, what='the download to progress')
 
-    def wait_for_created_part_file(self, base_filename='interruptible.html'):
-        part_file = self.download_dir / f'{base_filename}.crdownload'
-        wait_for(part_file.exists, what=f'{part_file} to be created')
+    def wait_for_created_part_file(self):
+        wait_for(lambda: list(self.download_dir.glob('*.crdownload')),
+                 what='the partial file to be created')
 
     def download(self, options):
         """downloads.download(), which has to succeed: the download's ID."""
@@ -404,7 +410,7 @@ class DownloadsMiscTest(FirefoxTest):
     def test_04_pauseresume(self):
         filename = 'pauseresume.html'
         download_id = self.start_interruptible(filename)
-        self.wait_for_created_part_file(filename)
+        self.wait_for_created_part_file()
 
         self.check_success('pause', download_id)
         self.wait_for_events('got onChanged event corresponding to pause',
@@ -517,7 +523,7 @@ class DownloadsMiscTest(FirefoxTest):
     def test_09_removal_of_incomplete_download(self):
         filename = 'remove-incomplete.html'
         download_id = self.start_interruptible(filename)
-        self.wait_for_created_part_file(filename)
+        self.wait_for_created_part_file()
 
         self.check_success('pause', download_id)
         self.wait_for_events('got onChanged event corresponding to pause',

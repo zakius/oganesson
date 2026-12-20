@@ -284,9 +284,11 @@ TEST_API = r'''(() => {
 '''
 TEST_API_FILE = 'fxtest-api.js'
 TEST_API = TEST_API.replace('%FILE%', TEST_API_FILE)
-# A test class's browser_args for a quick terminate_background(): an idle
-# event page stops after a second, where Chromium's stops after 15.
-EVENT_PAGE_ARGS = ('--event-page-idle-time=1000', '--event-page-suspending-time=1000')
+# A test class's browser_args for a quicker terminate_background(): an idle
+# event page gets runtime.onSuspend after 10 seconds, where Firefox's 30 are
+# the default (dubna's firefox_event_page.h), and stops 5 seconds later. A
+# shorter time would stop the page before a slow run's message reaches it.
+EVENT_PAGE_ARGS = ('--firefox-event-page-idle-time=10000',)
 # Firefox's ExtensionTestUtils.normalizeManifest() takes the manifest over
 # this one (ExtensionXPCShellUtils.sys.mjs).
 BASE_MANIFEST = {
@@ -525,12 +527,12 @@ class Extension:
                 and event['params']['context'].get('auxData', {}).get('type') == 'isolated']
 
     def terminate_background(self):
-        """terminateBackground(): the event page goes idle and stops, quickly
-        with the test class's EVENT_PAGE_ARGS."""
+        """terminateBackground(): the event page goes idle and stops, after
+        35 seconds, or 15 with the test class's EVENT_PAGE_ARGS."""
         prefix = f'chrome-extension://{self.id}/'
         wait_for(lambda: not any(t['url'].startswith(prefix) and t['type'] == 'background_page'
                                  for t in self.test.browser.targets()),
-                 timeout=30, what='the event page to stop')
+                 timeout=60, what='the event page to stop')
 
     def wakeup_background(self):
         """wakeupBackground(): the stopped event page starts again, as an

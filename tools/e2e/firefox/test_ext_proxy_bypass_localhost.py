@@ -9,9 +9,8 @@ settings' exceptions, is the bypass list of this browser's proxy pref (a
 fixed proxy that nothing reaches), which the browser reads at its start: that
 part of Firefox's task is test_02, in a browser of its own. There, before the
 bypassed host, the add-on proxies example.org, which isn't on the list, as
-Firefox's task first shows that it proxies example.com; the control counts the
-requests that reach the proxy, not `proxyInfo` in webRequest's details. Left out: the
-checks with network.proxy.allow_hijacking_localhost on, a Gecko pref that
+Firefox's task first shows that it proxies example.com. Left out: the checks
+with network.proxy.allow_hijacking_localhost on, a Gecko pref that
 lets add-ons proxy localhost, which this browser never does (its default is
 Firefox's)."""
 
@@ -99,14 +98,12 @@ class ProxyBypassBase(ProxyTest):
 
     def check_page(self, extension, url, completed, proxied, message):
         """Loads `url` in a tab (loadContentPage()), and checks the add-on's
-        requestCompleted (unless `completed` is None) and the requests the
-        proxy and the server got."""
+        requestCompleted and the requests the proxy and the server got."""
         proxy_count = self.proxy_count()
         server_count = self.server_count()
         content_page = self.browser.new_tab(url)
         result = extension.await_message('requestCompleted')
-        if completed is not None:
-            self.equal(result, completed, 'requestCompleted')
+        self.equal(result, completed, 'requestCompleted')
         if proxied:
             self.equal(self.proxy_count(), proxy_count + 1, message)
             self.equal(self.server_count(), server_count, 'No extra direct requests')
@@ -150,7 +147,7 @@ class ProxyBypassListTest(ProxyBypassBase):
 
         # The add-on's proxy applies in this browser: a host that isn't on
         # the bypass list goes through it.
-        self.check_page(extension, f'http://example.org:{self.server.port}/', None,
+        self.check_page(extension, f'http://example.org:{self.server.port}/', 'proxied',
                         True, 'A host off the bypass list is proxied')
 
         # Now check that the pref is respected by addon requests too.

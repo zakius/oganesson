@@ -9,6 +9,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import corpus
 from harness import amo_signed, signature_root_arg, zipped
@@ -188,6 +189,17 @@ class CorpusTest(unittest.TestCase):
             with self.subTest(url):
                 self.assertEqual(corpus.content_url({'content_scripts': scripts}), url)
 
+    def test_hand_tests(self):
+        levels = {'pouch': ('L3', None), 'broken': ('L2', 'no popup'), 'other': ('L3', None)}
+        items = [{'id': name} for name in levels]
+        xpis = [Path(f'{name}.xpi') for name in levels]
+        with (mock.patch.object(corpus, 'run_safely', lambda *_: dict(levels)),
+              mock.patch.object(corpus, 'HAND_TESTS', {'pouch': 'test_a', 'broken': 'test_b'}),
+              mock.patch.object(corpus, 'hand_test', return_value=('L4', None)) as hand_test):
+            results = corpus.run_with_hand_tests(items, xpis, Path('work'))
+        self.assertEqual(results, {**levels, 'pouch': ('L4', None)})
+        hand_test.assert_called_once_with('test_a', Path('pouch.xpi'))
+
     def test_rerun_goes_no_higher_than_the_score(self):
         # zakius/oganesson#168: a rerun's level above the score is an outlier.
         before = {'level': 'L2', 'error': 'no popup'}
@@ -199,3 +211,15 @@ class CorpusTest(unittest.TestCase):
                 ((None, 'a'), (None, 'b'), (None, 'a'))):
             with self.subTest(first=first, again=again):
                 self.assertEqual(corpus.after_rerun(first, again, before), result)
+
+
+class CountsTest(unittest.TestCase):
+    def test_own_error(self):
+        # LibRedirect's own error, let off for LibRedirect alone.
+        error = ("Uncaught (in promise) TypeError: Cannot read properties of undefined "
+                 "(reading 'service')")
+        for gecko, counted in (('7esoorv3@alefvanoon.anonaddy.me', False),
+                               ('other@corpus.test', True)):
+            manifest = {'browser_specific_settings': {'gecko': {'id': gecko}}}
+            self.assertEqual(corpus.counts(error, 'a' * 32, manifest), counted)
+            self.assertTrue(corpus.counts('Uncaught TypeError: x', 'a' * 32, manifest))

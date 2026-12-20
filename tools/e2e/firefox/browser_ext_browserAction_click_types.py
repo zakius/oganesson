@@ -22,9 +22,8 @@ runs on Linux, so its macOS branch (MacCtrl) is left out.
 
 The event page tasks: this browser has event pages without Firefox's pref
 extensions.eventPages.enabled. The event page stops when idle
-(terminate_background()), after a second with EVENT_PAGE_ARGS, where
-Chromium's 15 seconds outlasted the wait on a loaded machine. A Manifest V3
-add-on's background scripts are an event page in Firefox.
+(terminate_background()), sooner with EVENT_PAGE_ARGS. A Manifest V3 add-on's
+background scripts are an event page in Firefox.
 
 Left out: assertPersistentListeners(), which reads Gecko's primed listeners.
 """

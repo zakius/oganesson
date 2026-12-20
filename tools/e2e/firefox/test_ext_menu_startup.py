@@ -15,10 +15,10 @@ again, and its event page starts with the browser, where Firefox's waits for
 an event. After a restart the port awaits what those send, then stops the
 page. Firefox's extension.upgrade() is upgrade(): the add-on's folder gets the
 new manifest, and chrome://extensions reloads it. terminateBackground() waits
-for Chromium's own idle time, as MenusEventPageIdReuseTest's does: a shorter
-one would stop the page before a slow run's message reaches it. For the
-same reason the tasks whose add-on only answers messages wake its page
-before each one (send()), which Firefox's 30 s idle time doesn't need.
+for Firefox's own idle time, as MenusEventPageIdReuseTest's does: a shorter
+one could stop the page before a slow run's message reaches it. For the same
+reason the tasks whose add-on only answers messages wake its page before each
+one (send()).
 
 Left out: everything that reads Gecko's menus store on disk
 (expectExtensionMenus()'s checkSaved, _hasStoredExtensionData(), the
