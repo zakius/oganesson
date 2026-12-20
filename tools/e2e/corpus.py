@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The WebExtensions climb's corpus runner (dubna's webextensions/README.md):
-the level each add-on of dubna's webextensions/corpus.json reaches in
-oganesson.
+the level each add-on of dubna's webextensions/corpus.json, and of
+corpus-extra.json beside it, reaches in oganesson.
 
   corpus.py [--only ID[,ID...]] [--dubna DIR] [--cache DIR] [--jobs N]
 
@@ -46,6 +46,8 @@ L3  A smoke check passes, with no new uncaught error from the add-on: its
     nothing tells which add-ons should. A page action's popup isn't checked, as the page
     action shows only where the add-on shows it. An add-on with neither
     reaches L3 at L2.
+L4  The test written by hand for the add-on (HAND_TESTS) passes, on the same
+    .xpi. An add-on without one stays at L3.
 
 A full run writes <dubna>/webextensions/score/oganesson.json: the date, the
 browser's version, how many add-ons reach each level (or a higher one), and
@@ -90,6 +92,7 @@ os.environ.setdefault('TMPDIR', str(ROOT / 'work/tmp'))
 # pylint: disable=wrong-import-position
 from harness import (BINARY, DEVELOPER_MODE, Browser, Page, Server, Session, gecko_id,
                      unpack_xpi, wait_for)
+from run import failed_tests
 
 # Add-ons whose level depends on their own servers' timing, alone too, so
 # a run can't tell a drop from luck: a drop is printed but doesn't fail the
@@ -117,7 +120,9 @@ VARIES = {'firefox-webext@zenmate.com', 'client@anonymox.net',
           '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{74145f27-f039-47ce-a470-a662b129930a}',
           '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}',
           '{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}', '{386a2b8d-c7a2-457d-9882-983f17a4ad77}'}
-LEVELS = ('L0', 'L1', 'L2', 'L3')
+LEVELS = ('L0', 'L1', 'L2', 'L3', 'L4')
+# The add-ons with a test written by hand (L4), each with its module here.
+HAND_TESTS = {'pouch@smartrss': 'test_pouch'}
 GROUP = 20
 # The manifest keys that Firefox reads (MDN's manifest.json keys that Firefox
 # supports, and experiment_apis from Firefox's schemas), less its metadata,
@@ -797,6 +802,29 @@ def run_safely(items, xpis, work):
     return results
 
 
+def hand_test(module, xpi):
+    """The level and error of an add-on at L3 whose test is `module`, run on
+    its .xpi at `xpi`."""
+    done = subprocess.run([sys.executable, '-m', 'unittest', '-v', module],
+                          cwd=Path(__file__).parent,
+                          env={**os.environ, 'OGANESSON_E2E_XPI': str(xpi.resolve())},
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    if done.returncode == 0:
+        return 'L4', None
+    print(done.stdout, file=sys.stderr, flush=True)
+    failed = ', '.join(failed_tests(done.stdout)) or f'exit {done.returncode}'
+    return 'L3', f'its test failed: {failed}'[:ERROR_LENGTH]
+
+
+def run_with_hand_tests(items, xpis, work):
+    """run_safely(), then the hand-written tests of the add-ons at L3."""
+    results = run_safely(items, xpis, work)
+    for item, xpi in zip(items, xpis):
+        if item['id'] in HAND_TESTS and results[item['id']][0] == 'L3':
+            results[item['id']] = hand_test(HAND_TESTS[item['id']], xpi)
+    return results
+
+
 def version():
     out = subprocess.run([str(BINARY), '--version'], capture_output=True, text=True, check=False)
     return out.stdout.strip()
@@ -825,23 +853,23 @@ def after_rerun(first, again, before):
 
 
 def run_all(corpus, xpis, work, jobs, report):
-    """run_safely() for each group of the corpus, `jobs` groups at once:
+    """run_with_hand_tests() for each group of the corpus, `jobs` groups at once:
     {id: (level, error)}. With `report`, prints the counts after each group,
     in the corpus's order."""
     starts = range(0, len(corpus), GROUP)
     results = {}
     with ThreadPoolExecutor(jobs) as pool:
-        groups = pool.map(lambda start: run_safely(corpus[start:start + GROUP],
-                                                   xpis[start:start + GROUP],
-                                                   work / str(start)), starts)
+        groups = pool.map(lambda start: run_with_hand_tests(corpus[start:start + GROUP],
+                                                            xpis[start:start + GROUP],
+                                                            work / str(start)), starts)
         try:
             for group in groups:
                 results.update(group)
                 if report:
                     l2 = sum(1 for r in results.values() if at_least(r[0], 'L2'))
-                    l3 = sum(1 for r in results.values() if r[0] == 'L3')
+                    l3 = sum(1 for r in results.values() if at_least(r[0], 'L3'))
                     print(f'{len(results)} of {len(corpus)} add-ons, {l2} at L2 or higher, '
-                          f'{l3} at L3', flush=True)
+                          f'{l3} at L3 or higher', flush=True)
         except BaseException:
             # An interrupt reaches this thread alone: start no more groups.
             # The running ones end by themselves, a few minutes at most.
@@ -867,7 +895,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--only', help='the Gecko IDs of the add-ons to run, comma-separated')
     parser.add_argument('--dubna', type=Path, default=ROOT / 'dubna',
-                        help='the dubna checkout: its corpus.json, and the score it gets')
+                        help='the dubna checkout: its corpus, and the score it gets')
     parser.add_argument('--cache', type=Path, default=Path.home() / '.cache/dubna-amo-corpus',
                         help='the .xpi files of amo_corpus.py fetch')
     parser.add_argument('-j', '--jobs', type=int, default=max(1, min(8, os.cpu_count() // 4)),
@@ -875,7 +903,8 @@ def main():
     args = parser.parse_args()
     if not BINARY.is_file():
         sys.exit(f'no browser binary at {BINARY}; run ./oganesson.py build --release')
-    corpus = json.loads((args.dubna / 'webextensions/corpus.json').read_text())
+    corpus = [item for name in ('corpus.json', 'corpus-extra.json')
+              for item in json.loads((args.dubna / 'webextensions' / name).read_text())]
     score_path = args.dubna / 'webextensions/score/oganesson.json'
     if args.only:
         only = set(args.only.split(','))
