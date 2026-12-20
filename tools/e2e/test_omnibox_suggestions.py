@@ -13,7 +13,8 @@ in the order. Enter on a URL still navigates and Enter on a word still
 searches, also with history off. While history isn't saved, history and
 past searches are off and their switches greyed out, and come back as they
 were when it is saved again. A profile with the old "Search suggestions
-ahead" switch on gets searches first.
+ahead" switch on gets searches first. Internal pages' addresses in messages
+are the address bar's oganesson:// ones.
 """
 
 import json
@@ -514,6 +515,22 @@ class OmniboxOrderMigrationTest(BrowserTest):
                 f'chrome.settingsPrivate.getPref({json.dumps(ORDER)}).then(p => p.value)')
         wait_for(lambda: order() != GROUPS, what='the migrated order')
         self.assertEqual(order(), ['searches', 'bookmarks', 'history', 'open_tabs'])
+
+
+class AddressInMessageTest(BrowserTest):
+    """A message that names an internal page gives the address that opens here
+    (tools/branding.py), with a link that works: the notice in place of an
+    internal debugging page, which are off by default."""
+
+    def test_debug_pages_notice(self):
+        page = self.browser.new_tab('chrome://omnibox')
+        link = wait_for(lambda: page.eval("document.querySelector('a')?.textContent"),
+                        what='the notice')
+        self.assertEqual(link, 'oganesson://chrome-urls')
+        self.assertNotIn('helium://', page.eval('document.body.innerText'))
+        page.eval("document.querySelector('a').click()")
+        wait_for(lambda: any(t['url'].startswith('chrome://chrome-urls')
+                             for t in self.browser.targets()), what='chrome://chrome-urls')
 
 
 if __name__ == '__main__':

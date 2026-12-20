@@ -3,15 +3,18 @@
 
 Runs after Helium's name_substitution.py (Chrome -> Helium) and i18n_apply.py,
 over the same .grd/.grdp/.xtb files. Only the whole word "Helium" in <message>
-text changes. Phrases that name the upstream project or its hosted services
-(KEEP) stay. Flag names and descriptions, helium:// URLs, helium.* prefs and
-code identifiers are not in these files, or are lowercase, so they stay too.
+text changes, and helium:// addresses, which don't open here: a page's address
+becomes oganesson://, as the address bar shows it, and a link's target
+chrome://, as in Chromium, since some pages' own code handles only that. Phrases
+that name the upstream project or its hosted services (KEEP) stay. Flag names
+and descriptions, helium.* prefs and code identifiers are not in these files, or
+are lowercase, so they stay too.
 
 A changed message gets a new grit fingerprint, so its .xtb translations are
 re-keyed to keep applying. Their text is renamed too, except where the English
 message also had a KEEP phrase: word order differs between languages, so the
 two uses of "Helium" can't be told apart there, and the translation keeps
-"Helium" throughout.
+"Helium" throughout (its addresses still change).
 
 Usage: branding.py SRC_TREE [--dry-run]
 """
@@ -34,6 +37,7 @@ NAME = 'oganesson'
 KEEP = re.compile(r'Helium (?:services|servers|Partner|open source project)'
                   r'|development of Helium|verified by Helium')
 PATTERN = re.compile(rf'({KEEP.pattern})|\bHelium\b')
+LINK_TARGET = re.compile(r'(href=["\'])helium://')
 # name_substitution.py protects &#36; the same way: ElementTree would decode
 # it into a bare $, which grit reads as a placeholder.
 DOLLAR = '!!dollar-sign-literal!!'
@@ -44,15 +48,18 @@ FP_MAP = {}
 MIXED = set()
 
 
-def rename(elem):
-    """Renames the product in elem's text and its children's; True if changed."""
+def rename(elem, product=True):
+    """Renames the addresses in elem's text and its children's, and the
+    product too if PRODUCT; True if changed."""
     changed = False
     for node in elem.iter():
         for attr in ('text', 'tail'):
             old = getattr(node, attr)
             if not old or (node is elem and attr == 'tail'):
                 continue
-            new = PATTERN.sub(lambda m: m.group(1) or NAME, old)
+            new = LINK_TARGET.sub(r'\1chrome://', old).replace('helium://', f'{NAME}://')
+            if product:
+                new = PATTERN.sub(lambda m: m.group(1) or NAME, new)
             if new != old:
                 setattr(node, attr, new)
                 changed = True
@@ -74,7 +81,7 @@ def save(path, root, declaration):
 
 def do_grd(args):
     path, dry_run = args
-    if 'Helium' not in path.read_text(encoding='utf-8'):
+    if not re.search('Helium|helium://', path.read_text(encoding='utf-8')):
         return {}, set(), [], []
     root, declaration = load(path)
     fp_map, mixed, changes, kept = {}, set(), [], []
@@ -101,8 +108,7 @@ def do_xtb(args):
         old_fp = translation.get('id')
         if old_fp in FP_MAP:
             translation.set('id', FP_MAP[old_fp])
-            if old_fp not in MIXED:
-                rename(translation)
+            rename(translation, product=old_fp not in MIXED)
             count += 1
     if count and not dry_run:
         save(path, root, declaration)
