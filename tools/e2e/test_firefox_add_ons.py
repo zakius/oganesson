@@ -23,6 +23,7 @@ from firefox import head
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
+from test_browser_traffic import certificate
 from test_google_lens import png
 
 MENUS_PAGE = f'{head.BASE}context.html'
@@ -799,6 +800,134 @@ class FirefoxWebRequestEventPageTest(BrowserTest):
             background.close()
             self.browser.close_target(page)
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+WEB_REQUEST_ERRORS_MANIFEST = {
+    'manifest_version': 2,
+    'name': 'webRequest errors test extension',
+    'version': '1',
+    'background': {'scripts': ['background.js']},
+    'permissions': ['webRequest', 'webRequestBlocking', 'webNavigation', '<all_urls>'],
+}
+WEB_REQUEST_ERRORS_BACKGROUND = """
+    self.errors = {};
+    self.navigationErrors = {};
+    chrome.webRequest.onErrorOccurred.addListener(details => {
+        self.errors[details.url] = details.error;
+    }, {urls: ['<all_urls>']});
+    chrome.webNavigation.onErrorOccurred.addListener(details => {
+        self.navigationErrors[details.url] = details.error;
+    });
+"""
+# In the Firefox add-on alone: the Chrome extension hears of what it cancels.
+WEB_REQUEST_ERRORS_CANCEL = """
+    chrome.webRequest.onBeforeRequest.addListener(
+        () => ({cancel: true}), {urls: ['*://*/blocked']}, ['blocking']);
+"""
+
+
+class FirefoxWebRequestErrorsTest(BrowserTest):
+    """onErrorOccurred's error in webRequest: a Firefox add-on gets Gecko's
+    name for it, or Gecko's sentence for a certificate, and a Chrome extension
+    that hears of the same request gets Chromium's name. webNavigation's error
+    is Chromium's for both."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-web-request-errors-'))
+        gecko = {'browser_specific_settings': {'gecko': {'id': 'errors@oganesson.test'}}}
+        cls.firefox, cls.chrome = cls.folder / 'firefox', cls.folder / 'chrome'
+        for folder, manifest, background in (
+                (cls.firefox, {**WEB_REQUEST_ERRORS_MANIFEST, **gecko},
+                 WEB_REQUEST_ERRORS_BACKGROUND + WEB_REQUEST_ERRORS_CANCEL),
+                (cls.chrome, WEB_REQUEST_ERRORS_MANIFEST, WEB_REQUEST_ERRORS_BACKGROUND)):
+            folder.mkdir()
+            (folder / 'manifest.json').write_text(json.dumps(manifest))
+            (folder / 'background.js').write_text(background + 'self.started = true;')
+        cls.aborted = threading.Event()
+
+        def slow(_headers):
+            def body():
+                yield b'start'
+                cls.aborted.wait(30)
+            return 200, {'Content-Type': 'text/plain'}, body()
+
+        cls.server = Server({'/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html>page'),
+                             '/slow': slow})
+        cls.secure = Server({}, tls=certificate(cls.folder, 'localhost'))
+        with socket.socket() as closed:
+            closed.bind(('127.0.0.1', 0))
+            cls.closed_port = closed.getsockname()[1]
+        cls.browser_args = (f'--load-extension={cls.firefox},{cls.chrome}',
+                            '--host-resolver-rules=MAP missing.test ~NOTFOUND')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.aborted.set()
+        cls.server.stop()
+        cls.secure.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_error_names(self):
+        # url: (Gecko's, Chromium's). Chromium has two for a response that the
+        # page aborts, whichever process notices first.
+        expected = {
+            self.server.url('/blocked'): ('NS_ERROR_ABORT', 'net::ERR_BLOCKED_BY_CLIENT'),
+            self.server.url('/slow'): ('NS_BINDING_ABORTED', None),
+            f'http://127.0.0.1:{self.closed_port}/': ('NS_ERROR_CONNECTION_REFUSED',
+                                                      'net::ERR_CONNECTION_REFUSED'),
+            'http://missing.test/': ('NS_ERROR_UNKNOWN_HOST', 'net::ERR_NAME_NOT_RESOLVED'),
+            f'https://localhost:{self.secure.port}/': (
+                'Peer\u2019s Certificate issuer is not recognized.',
+                'net::ERR_CERT_AUTHORITY_INVALID'),
+        }
+        slow = self.server.url('/slow')
+        backgrounds = [self.browser.extension_background(extension_id(folder))
+                       for folder in (self.firefox, self.chrome)]
+
+        def errors(background):
+            return {url: error for url, error in background.eval('self.errors').items()
+                    if url in expected}
+
+        try:
+            for background in backgrounds:
+                wait_for(lambda: background.eval('self.started === true'),
+                         what='the background script')
+            page = self.browser.new_tab(self.server.url('/page'))
+            wait_for(lambda: page.eval("document.body?.innerText == 'page'"), what='the page')
+            page.eval(f"""
+                self.controller = new AbortController();
+                for (const url of {json.dumps(list(expected))}) {{
+                    fetch(url, {{mode: 'no-cors', signal: controller.signal}})
+                        .then(() => {{ self.responded = url; }}, () => {{}});
+                }}
+                0""")
+            # The others fail by themselves, before the page aborts the last.
+            wait_for(lambda: page.eval('self.responded') == slow
+                     and set(errors(backgrounds[0])) == set(expected) - {slow},
+                     what='the failed requests')
+            page.eval('controller.abort(), 0')
+            for background, names in zip(backgrounds, zip(*expected.values())):
+                wait_for(lambda: set(errors(background)) == set(expected), what='the errors')
+                found, wanted = errors(background), dict(zip(expected, names))
+                if wanted[slow] is None:
+                    self.assertIn(found[slow], ('net::ERR_ABORTED', 'net::ERR_FAILED'))
+                    wanted[slow] = found[slow]
+                self.assertEqual(found, wanted)
+
+            refused = f'http://127.0.0.1:{self.closed_port}/navigation'
+            page.eval(f'location.href = {json.dumps(refused)}, 0')
+            for background in backgrounds:
+                wait_for(lambda: background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
+                         what='webNavigation.onErrorOccurred')
+                self.assertEqual(
+                    background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
+                    'net::ERR_CONNECTION_REFUSED')
+        finally:
+            for background in backgrounds:
+                background.close()
 
 
 SCRIPTING_ADD_ON = {
