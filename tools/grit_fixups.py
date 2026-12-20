@@ -6,7 +6,8 @@ regenerated rather than patched, so our .grdp files need no hunk there.
 
 resource_ids.spec reserves a number of resource IDs ("META" sizes) for each .grd generated at build
 time. A WebUI folder our src/ adds TypeScript files to gets one more ID per file: each compiles to
-one bundled .js file.
+one bundled .js file. The folder is the nearest one with such a .grd: settings/ for
+settings/privacy_page/, but side_panel/bookmarks/ for its own files.
 
 Usage: tools/grit_fixups.py SRC_DIR
 """
@@ -18,10 +19,14 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = 'tools/gritsettings/resource_ids.spec'
 
 
+def grd_key(folder):
+    return f'"<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/{folder}/resources.grd"'
+
+
 def bump_sizes(spec, counts):
     """spec with each folder's "includes" size raised by its count of our files."""
     for folder, count in sorted(counts.items()):
-        key = re.escape(f'"<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/{folder}/resources.grd"')
+        key = re.escape(grd_key(folder))
         spec, found = re.subn('(' + key + r': \{\s*"META": \{"sizes": \{"includes": \[)(\d+)',
                               lambda m: m[1] + str(int(m[2]) + count), spec)
         if not found:
@@ -29,10 +34,18 @@ def bump_sizes(spec, counts):
     return spec
 
 
-def our_resource_counts():
-    """Our TypeScript files per top folder of chrome/browser/resources."""
+def our_resource_counts(spec):
+    """Our TypeScript files per folder of chrome/browser/resources that spec has a .grd for."""
     resources = ROOT / 'src/chrome/browser/resources'
-    return Counter(p.relative_to(resources).parts[0] for p in resources.rglob('*.ts'))
+    counts = Counter()
+    for path in resources.rglob('*.ts'):
+        parts = path.relative_to(resources).parent.parts
+        folders = ['/'.join(parts[:n]) for n in range(len(parts), 0, -1)]
+        found = [folder for folder in folders if grd_key(folder) in spec]
+        if not found:
+            sys.exit(f'grit_fixups: no generated resources.grd for {path} in {SPEC}')
+        counts[found[0]] += 1
+    return counts
 
 
 def main():
@@ -44,7 +57,8 @@ def main():
                               capture_output=True, text=True).stdout
         (src / name).write_text(deps)
     spec = src / SPEC
-    spec.write_text(bump_sizes(spec.read_text(), our_resource_counts()))
+    text = spec.read_text()
+    spec.write_text(bump_sizes(text, our_resource_counts(text)))
 
 
 if __name__ == '__main__':
