@@ -4,6 +4,11 @@ greyed out, and back on when it is; with download history off, a download
 isn't in the History database after quitting, while one from before is.
 While browsing history isn't saved, a closed tab can still be reopened, as
 long as the switch that keeps closed tabs in memory is on.
+
+Chromium's predictors (dubna/patches/predictor-learning.patch) write down the
+sites visited and the text typed to get there only with page preloading on and
+history saved. With either off, nothing is added and what is there goes at the
+next start.
 """
 
 import json
@@ -11,6 +16,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from harness import BrowserTest, Server, wait_for
@@ -144,6 +150,143 @@ class HistorySavingTest(BrowserTest):
         self.assertFalse(self.close_and_reopen(), 'kept nowhere')
         self.toggle(page, 'keepClosedTabs')
         self.toggle(page, 'browsingHistory')
+
+
+class PredictorLearningTest(BrowserTest):
+    """Steps run in order and build on each other: what the first one learns
+    is there for the second to delete."""
+
+    # Preloading on (NetworkPredictionOptions::kStandard), once uBlock Origin,
+    # which turns it off by default, lets it.
+    prefs = {'net': {'network_prediction_options': 0}}
+    wait_ubo = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server({f'/{name}': (200, {'Content-Type': 'text/html'},
+                                          f'<title>{name}</title>'.encode())
+                             for name in ('linked', 'typed')})
+        # Each step has a host of its own, named as the predictors keep it.
+        cls.browser_args = (f'--host-resolver-rules=MAP *.localhost:80 127.0.0.1:{cls.server.port}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+
+    def set_preloading(self, on):
+        ubo = self.browser.ubo_background()
+        ubo.eval(f"µBlock.changeUserSettings('prefetchingDisabled', {json.dumps(not on)})")
+        ubo.close()
+        wait_for(lambda: (self.pref('net.network_prediction_options') == 0) == on,
+                 what=f'preloading {on}')
+
+    def pref(self, name):
+        prefs = self.browser.profile_prefs()
+        for key in name.split('.'):
+            prefs = prefs.get(key, {})
+        return prefs.get('value')
+
+    def visit(self, host):
+        """Opens a page of `host`, then another by typing its address. The
+        profile's first page starts loading the predictors, which record
+        nothing until that is done, so the second waits for it."""
+        page = self.browser.new_tab(f'http://{host}/linked')
+        wait_for(lambda: page.eval("document.title == 'linked'"
+                                   " && document.readyState == 'complete'"), what='the page')
+        self.in_memory()
+        self.browser.key('ctrl+l')
+        self.browser.xdotool('type', '--delay', '40', f'{host}/typed')
+        self.browser.wait_view('OmniboxResultView')
+        self.browser.key('Return')
+        wait_for(lambda: page.eval("document.title == 'typed'"
+                                   " && document.readyState == 'complete'"), what='the typed page')
+        self.browser.close_target(page)
+
+    def in_memory(self):
+        """What the predictors hold, from chrome://predictors: the hosts
+        visited, and the addresses typed."""
+        page = self.browser.new_tab('chrome://predictors')
+        wait_for(lambda: page.eval("document.readyState == 'complete'"), what='chrome://predictors')
+        ask = ("import('chrome://resources/js/cr.js')"
+               ".then(cr => cr.sendWithPromise('request{}PredictorDb'))")
+        # Without its key, a predictor is still loading.
+        def rows(predictor, key):
+            return wait_for(lambda: (answer := page.eval(ask.format(predictor))).get(key) is not None
+                            and answer, what=predictor)[key]
+        hosts = {row['main_frame_host'] for row in rows('ResourcePrefetch', 'origin_db')}
+        typed = {row['url'] for row in rows('AutocompleteAction', 'db')}
+        self.browser.close_target(page)
+        return hosts, typed
+
+    def wait_learned(self, host):
+        def learned():
+            hosts, typed = self.in_memory()
+            return host in hosts and f'http://{host}/typed' in typed
+        wait_for(learned, interval=0.5, what=f'{host} in the predictors')
+
+    def on_disk(self):
+        """The rows of every table of the predictors' database that has any,
+        but the one with the schema's version. Read from a copy: the browser
+        keeps the file locked."""
+        with tempfile.TemporaryDirectory() as folder:
+            for path in (self.browser.profile / 'Default').glob('Network Action Predictor*'):
+                shutil.copy(path, folder)
+            with closing(sqlite3.connect(Path(folder) / 'Network Action Predictor')) as db:
+                tables = [name for name, in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")]
+                self.assertIn('resource_prefetch_predictor_host_redirect', tables)
+                self.assertIn('network_action_predictor', tables)
+                rows = {table: [str(row) for row in db.execute(f'SELECT * FROM "{table}"')]
+                        for table in tables}
+        return {table: found for table, found in rows.items()
+                if found and table != 'resource_prefetch_predictor_metadata'}
+
+    def set_history_saving(self, saved):
+        page = self.browser.new_tab('chrome://settings/privacy')
+        wait_for(lambda: page.eval("typeof chrome.settingsPrivate") == 'object', what='settings')
+        page.eval(f"chrome.settingsPrivate.setPref('history.saving_disabled', {json.dumps(not saved)})")
+        self.browser.close_target(page)
+        wait_for(lambda: self.pref('history.saving_disabled') == (not saved), what='the pref')
+
+    def test_1_learns_with_preloading_on_and_history_saved(self):
+        self.set_preloading(True)
+        self.visit('learned.localhost')
+        self.wait_learned('learned.localhost')
+        # Written 30 s after the first change.
+        def written():
+            try:
+                rows = self.on_disk()
+            except sqlite3.DatabaseError:  # copied in the middle of a write
+                return False
+            return ('learned.localhost' in str(rows.get('resource_prefetch_predictor_host_redirect'))
+                    and 'learned.localhost' in str(rows.get('network_action_predictor')))
+        wait_for(written, timeout=60, interval=1, what='the rows on disk')
+
+    def check_nothing_kept(self, host):
+        """After a restart, what was learned before is gone, and a visit to
+        `host` adds nothing."""
+        self.browser.quit()
+        self.browser.start()
+        self.visit(host)
+        self.assertEqual(self.in_memory(), (set(), set()))
+        self.browser.quit()
+        rows = self.on_disk()
+        self.browser.start()
+        self.assertEqual(rows, {})
+
+    def test_2_nothing_with_history_not_saved(self):
+        self.set_history_saving(False)
+        self.assertEqual(self.pref('net.network_prediction_options'), 0)
+        self.check_nothing_kept('unsaved.localhost')
+
+    def test_3_nothing_with_preloading_off(self):
+        self.set_history_saving(True)
+        self.visit('again.localhost')
+        self.wait_learned('again.localhost')
+        self.set_preloading(False)
+        self.check_nothing_kept('off.localhost')
 
 
 if __name__ == '__main__':
