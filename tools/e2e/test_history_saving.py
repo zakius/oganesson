@@ -298,9 +298,9 @@ class PredictorLearningTest(HistoryPrefs, BrowserTest):
 
 
 
-class ShortcutsTest(HistoryPrefs, BrowserTest):
-    """Steps run in order: what the first one saves is there for the second to
-    delete."""
+class AddressBarShortcutsTest(HistoryPrefs, BrowserTest):
+    """Steps run in order and in one browser: what the first one saves is there
+    for the second to delete."""
 
     @classmethod
     def setUpClass(cls):
@@ -324,36 +324,58 @@ class ShortcutsTest(HistoryPrefs, BrowserTest):
         self.browser.close_target(page)
 
     def on_disk(self):
-        """The addresses in the Shortcuts database. Read from a copy: the
-        browser keeps the file locked."""
+        """The addresses in the Shortcuts database, or None when the copy
+        caught a write half done. Read from a copy: the browser keeps the file
+        locked."""
         with tempfile.TemporaryDirectory() as folder:
             for path in (self.browser.profile / 'Default').glob('Shortcuts*'):
                 shutil.copy(path, folder)
-            with closing(sqlite3.connect(Path(folder) / 'Shortcuts')) as db:
-                return {url for url, in db.execute('SELECT url FROM omni_box_shortcuts')}
+            try:
+                with closing(sqlite3.connect(Path(folder) / 'Shortcuts')) as db:
+                    return {url for url, in db.execute('SELECT url FROM omni_box_shortcuts')}
+            except sqlite3.DatabaseError:
+                return None
+
+    def save(self, host):
+        """Types `host`'s address until its shortcut is on disk: after a start,
+        the address bar drops shortcuts until it has loaded its database. The
+        database's writes run in order, so any write before this one is on
+        disk too."""
+        url = f'http://{host}/typed'
+        def saved():
+            self.type_address(host)
+            try:
+                return wait_for(lambda: url in (self.on_disk() or ()), timeout=5, interval=0.5,
+                                what=url)
+            except AssertionError:
+                return False
+        wait_for(saved, timeout=60, interval=0, what=f'the shortcut to {url} on disk')
 
     def test_1_saved_with_history_saved(self):
-        self.type_address('saved.localhost')
-        def written():
-            try:
-                return 'http://saved.localhost/typed' in self.on_disk()
-            except sqlite3.DatabaseError:  # copied in the middle of a write
-                return False
-        wait_for(written, timeout=30, interval=1, what='the shortcut on disk')
+        self.save('saved.localhost')
 
     def test_2_nothing_with_history_not_saved(self):
         self.set_history_saving(False)
         self.type_address('unsaved.localhost')
-        # What test_1 saved goes once the address bar loads its shortcuts
-        # after a start.
+        # A shortcut saved with history back on is written after any the
+        # unsaved page might have written.
+        self.set_history_saving(True)
+        self.save('marker.localhost')
+        self.assertEqual(self.on_disk(), {'http://saved.localhost/typed',
+                                          'http://marker.localhost/typed'})
+
+        # At the next start with history not saved, the stored ones go once
+        # the address bar has loaded them, and nothing new is written.
+        self.set_history_saving(False)
         self.browser.quit()
         self.browser.start()
         self.type_address('later.localhost')
+        wait_for(lambda: self.on_disk() == set(), timeout=30, interval=0.5,
+                 what='the stored shortcuts deleted')
         self.browser.quit()
         rows = self.on_disk()
         self.browser.start()
         self.assertEqual(rows, set())
-
 
 if __name__ == '__main__':
     unittest.main()
