@@ -8,7 +8,9 @@ long as the switch that keeps closed tabs in memory is on.
 Chromium's predictors (dubna/patches/predictor-learning.patch) write down the
 sites visited and the text typed to get there only with page preloading on and
 history saved. With either off, nothing is added and what is there goes at the
-next start.
+next start. The address bar's shortcuts (the text typed and the address it
+opened) are history too: written only while history is saved, and gone at the
+next start when it isn't.
 """
 
 import json
@@ -152,7 +154,25 @@ class HistorySavingTest(BrowserTest):
         self.toggle(page, 'browsingHistory')
 
 
-class PredictorLearningTest(BrowserTest):
+class HistoryPrefs:
+    """For a BrowserTest: reads the profile's prefs, and turns the saving of
+    history on and off as Settings does."""
+
+    def pref(self, name):
+        prefs = self.browser.profile_prefs()
+        for key in name.split('.'):
+            prefs = prefs.get(key, {})
+        return prefs.get('value')
+
+    def set_history_saving(self, saved):
+        page = self.browser.new_tab('chrome://settings/privacy')
+        wait_for(lambda: page.eval("typeof chrome.settingsPrivate") == 'object', what='settings')
+        page.eval(f"chrome.settingsPrivate.setPref('history.saving_disabled', {json.dumps(not saved)})")
+        self.browser.close_target(page)
+        wait_for(lambda: self.pref('history.saving_disabled') == (not saved), what='the pref')
+
+
+class PredictorLearningTest(HistoryPrefs, BrowserTest):
     """Steps run in order and build on each other: what the first one learns
     is there for the second to delete."""
 
@@ -182,11 +202,6 @@ class PredictorLearningTest(BrowserTest):
         wait_for(lambda: (self.pref('net.network_prediction_options') == 0) == on,
                  what=f'preloading {on}')
 
-    def pref(self, name):
-        prefs = self.browser.profile_prefs()
-        for key in name.split('.'):
-            prefs = prefs.get(key, {})
-        return prefs.get('value')
 
     def visit(self, host):
         """Opens a page of `host`, then another by typing its address. The
@@ -243,13 +258,6 @@ class PredictorLearningTest(BrowserTest):
         return {table: found for table, found in rows.items()
                 if found and table != 'resource_prefetch_predictor_metadata'}
 
-    def set_history_saving(self, saved):
-        page = self.browser.new_tab('chrome://settings/privacy')
-        wait_for(lambda: page.eval("typeof chrome.settingsPrivate") == 'object', what='settings')
-        page.eval(f"chrome.settingsPrivate.setPref('history.saving_disabled', {json.dumps(not saved)})")
-        self.browser.close_target(page)
-        wait_for(lambda: self.pref('history.saving_disabled') == (not saved), what='the pref')
-
     def test_1_learns_with_preloading_on_and_history_saved(self):
         self.set_preloading(True)
         self.visit('learned.localhost')
@@ -288,6 +296,88 @@ class PredictorLearningTest(BrowserTest):
         self.set_preloading(False)
         self.check_nothing_kept('off.localhost')
 
+
+
+class AddressBarShortcutsTest(HistoryPrefs, BrowserTest):
+    """Steps run in order and in one browser: what the first one saves is there
+    for the second to delete."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server({'/typed': (200, {'Content-Type': 'text/html'}, b'<title>typed</title>')})
+        cls.browser_args = (f'--host-resolver-rules=MAP *.localhost:80 127.0.0.1:{cls.server.port}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+
+    def type_address(self, host):
+        page = self.browser.new_tab('about:blank')
+        self.browser.key('ctrl+l')
+        self.browser.xdotool('type', '--delay', '40', f'{host}/typed')
+        self.browser.wait_view('OmniboxResultView')
+        self.browser.key('Return')
+        wait_for(lambda: page.eval("document.title == 'typed'"
+                                   " && document.readyState == 'complete'"), what='the typed page')
+        self.browser.close_target(page)
+
+    def on_disk(self):
+        """The addresses in the Shortcuts database, or None when the copy
+        caught a write half done. Read from a copy: the browser keeps the file
+        locked."""
+        with tempfile.TemporaryDirectory() as folder:
+            for path in (self.browser.profile / 'Default').glob('Shortcuts*'):
+                shutil.copy(path, folder)
+            try:
+                with closing(sqlite3.connect(Path(folder) / 'Shortcuts')) as db:
+                    return {url for url, in db.execute('SELECT url FROM omni_box_shortcuts')}
+            except sqlite3.DatabaseError:
+                return None
+
+    def save(self, host):
+        """Types `host`'s address until its shortcut is on disk: after a start,
+        the address bar drops shortcuts until it has loaded its database. The
+        database's writes run in order, so any write before this one is on
+        disk too."""
+        url = f'http://{host}/typed'
+        def saved():
+            self.type_address(host)
+            try:
+                return wait_for(lambda: url in (self.on_disk() or ()), timeout=5, interval=0.5,
+                                what=url)
+            except AssertionError:
+                return False
+        wait_for(saved, timeout=60, interval=0, what=f'the shortcut to {url} on disk')
+
+    def test_1_saved_with_history_saved(self):
+        self.save('saved.localhost')
+
+    def test_2_nothing_with_history_not_saved(self):
+        self.set_history_saving(False)
+        self.type_address('unsaved.localhost')
+        # A shortcut saved with history back on is written after any the
+        # unsaved page might have written.
+        self.set_history_saving(True)
+        self.save('marker.localhost')
+        # Polled: a copy can catch the marker's write half done.
+        expected = {'http://saved.localhost/typed', 'http://marker.localhost/typed'}
+        wait_for(lambda: self.on_disk() == expected, timeout=10, interval=0.5,
+                 what=f'exactly {expected} on disk')
+
+        # At the next start with history not saved, the stored ones go once
+        # the address bar has loaded them.
+        self.set_history_saving(False)
+        self.browser.quit()
+        self.browser.start()
+        self.type_address('later.localhost')
+        wait_for(lambda: self.on_disk() == set(), timeout=30, interval=0.5,
+                 what='the stored shortcuts deleted')
+        self.browser.quit()
+        rows = self.on_disk()
+        self.browser.start()
+        self.assertEqual(rows, set())
 
 if __name__ == '__main__':
     unittest.main()
