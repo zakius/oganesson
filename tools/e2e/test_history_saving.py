@@ -361,11 +361,13 @@ class AddressBarShortcutsTest(HistoryPrefs, BrowserTest):
         # unsaved page might have written.
         self.set_history_saving(True)
         self.save('marker.localhost')
-        self.assertEqual(self.on_disk(), {'http://saved.localhost/typed',
-                                          'http://marker.localhost/typed'})
+        # Polled: a copy can catch the marker's write half done.
+        expected = {'http://saved.localhost/typed', 'http://marker.localhost/typed'}
+        wait_for(lambda: self.on_disk() == expected, timeout=10, interval=0.5,
+                 what=f'exactly {expected} on disk')
 
         # At the next start with history not saved, the stored ones go once
-        # the address bar has loaded them, and nothing new is written.
+        # the address bar has loaded them.
         self.set_history_saving(False)
         self.browser.quit()
         self.browser.start()
