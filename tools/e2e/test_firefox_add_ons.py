@@ -599,6 +599,97 @@ class FirefoxLocaleFolderPackTest(unittest.TestCase):
         self.assertTrue((self.folder / 'add-on.crx').is_file(),
                         f'no .crx, exit {packed.returncode}: {packed.stdout}{packed.stderr}')
 
+
+def tag_folders_add_on(name, default_locale, folders, gecko=True):
+    """An add-on with a greeting in each of its `folders` {folder: text}."""
+    manifest = {
+        'manifest_version': 2,
+        'name': '__MSG_name__',
+        'version': '1',
+        'default_locale': default_locale,
+        'background': {'scripts': ['background.js']},
+    }
+    if gecko:
+        manifest['browser_specific_settings'] = {
+            'gecko': {'id': f'firefox-tag-folders-{name}@oganesson.test'}}
+    return {
+        'manifest.json': json.dumps(manifest),
+        'background.js': 'self.started = true;',
+        **{f'_locales/{folder}/messages.json': json.dumps(
+            {'name': {'message': f'{name}: {text}'}, 'greeting': {'message': text}})
+           for folder, text in folders.items()},
+    }
+
+
+class FirefoxLanguageTagFoldersTest(BrowserTest):
+    """Locale folders of any locale named as their language tag, in a pt-BR
+    browser (dubna#248): a Firefox add-on, unpacked or from a .xpi, with
+    `_locales/pt-BR` or `pt-br` speaks Portuguese, and one whose
+    default_locale has the other separator than its folder loads. Chromium
+    ignores the first and refuses the second, and so does this browser for a
+    Chrome extension."""
+
+    ADD_ONS = {
+        'tag': tag_folders_add_on('tag', 'en', {'en': 'Hello', 'pt-BR': 'Olá'}),
+        'lower-case': tag_folders_add_on('lower-case', 'en', {'en': 'Hello', 'pt-br': 'Olá'}),
+        'default-tag': tag_folders_add_on('default-tag', 'en_US', {'en-US': 'Hello'}),
+        'default-icu': tag_folders_add_on('default-icu', 'en-US', {'en_US': 'Hello'}),
+        'chrome': tag_folders_add_on('chrome', 'en', {'en': 'Hello', 'pt-BR': 'Olá'}, gecko=False),
+    }
+    # Refused, so not on the command line: the browser would start with its error.
+    CHROME_DEFAULT = tag_folders_add_on('chrome-default', 'en_US', {'en-US': 'Hello'}, gecko=False)
+    debugging_pipe = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-tag-folders-'))
+        for name, files in {**cls.ADD_ONS, 'chrome-default': cls.CHROME_DEFAULT}.items():
+            for file, text in files.items():
+                (cls.folder / name / file).parent.mkdir(parents=True, exist_ok=True)
+                (cls.folder / name / file).write_text(text, encoding='utf-8')
+        folders = ','.join(str(cls.folder / name) for name in cls.ADD_ONS)
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/add-on.xpi': (200, {'Content-Type': 'application/x-xpinstall'}, zipped(
+                tag_folders_add_on('installed', 'en_GB', {'en-GB': 'Hello', 'pt-BR': 'Olá'}))),
+        })
+        cls.browser_args = ('--lang=pt-BR', f'--load-extension={folders}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    def check_greeting(self, name, add_on, greeting):
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what=f'the {name} background')
+            self.assertEqual(background.eval("[chrome.i18n.getMessage('greeting'), "
+                                             'chrome.runtime.getManifest().name]'),
+                             [greeting, f'{name}: {greeting}'])
+        finally:
+            background.close()
+
+    def test_unpacked(self):
+        for name, greeting in (('tag', 'Olá'), ('lower-case', 'Olá'), ('default-tag', 'Hello'),
+                               ('default-icu', 'Hello'), ('chrome', 'Hello')):
+            with self.subTest(name):
+                self.check_greeting(name, extension_id(self.folder / name), greeting)
+
+    def test_chrome_extension_refused(self):
+        with self.assertRaisesRegex(RuntimeError, 'default_locale'):
+            self.browser.pipe_call('Extensions.loadUnpacked',
+                                   path=str(self.folder / 'chrome-default'))
+
+    def test_installed(self):
+        self.browser.download(self.server.url('/'), '/add-on.xpi')
+        self.browser.accept_install_prompt()
+        self.check_greeting('installed', gecko_extension_id(
+            'firefox-tag-folders-installed@oganesson.test'), 'Olá')
+
+
 SHORTCUTS_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
@@ -665,12 +756,11 @@ class FirefoxShortcutsTest(BrowserTest):
         background = self.browser.extension_background(extension_id(self.unpacked))
         try:
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
-            # Chromium's names, as its shortcuts page writes them: Alt+Ctrl.
             commands = background.eval(
                 'browser.commands.getAll().then(all => all.map(c => [c.name, c.shortcut, c.description]))')
             self.assertEqual(sorted(commands), [
                 ['browser-shortcut', 'Ctrl+Shift+D', 'Bookmark all tabs'],
-                ['ctrl-alt', 'Alt+Ctrl+Y', 'Ctrl+Alt'],
+                ['ctrl-alt', 'Ctrl+Alt+Y', 'Ctrl+Alt'],
                 ['function-key', 'F9', 'F9'],
                 ['mac-ctrl', 'Ctrl+Shift+Y', 'MacCtrl'],
                 ['mac-only', '', 'Mac only'],
@@ -693,7 +783,7 @@ class FirefoxShortcutsTest(BrowserTest):
         page = self.browser.new_tab('chrome://extensions/shortcuts')
         try:
             for description, keys, shortcut in (('no-key', 'F2', 'F2'),
-                                                ('Mac only', 'ctrl+alt+u', 'Alt+Ctrl+U')):
+                                                ('Mac only', 'ctrl+alt+u', 'Ctrl+Alt+U')):
                 field = f"""(function find(root) {{
                     for (const node of root.querySelectorAll('*')) {{
                         if (node.localName === 'cr-shortcut-input' &&
@@ -737,6 +827,127 @@ class FirefoxShortcutsTest(BrowserTest):
                 f'c => (c.description ?? c.name) == {label!r}).shortcut)')
         finally:
             background.close()
+
+
+class FirefoxCommandsUpdateTest(FirefoxTest):
+    """commands.update(), reset() and onChanged (dubna#69) where this browser
+    has rules of its own: a shortcut has one owner, so an add-on can't take
+    another extension's or one of the browser's reserved ones. Firefox's own
+    tests are firefox/browser_ext_commands_*.py."""
+
+    BACKGROUND = JS('''function background() {
+      browser.commands.onCommand.addListener(name => browser.test.sendMessage("command", name));
+      browser.commands.onChanged.addListener(change => browser.test.sendMessage("changed", change));
+      browser.test.onMessage.addListener(async (method, argument) => {
+        await browser.commands[method](argument);
+        const all = await browser.commands.getAll();
+        browser.test.sendMessage("commands", Object.fromEntries(all.map(c => [c.name, c.shortcut])));
+      });
+    }''')
+
+    def load(self, commands, **manifest):
+        extension = self.load_extension(manifest={
+            'commands': {name: {'suggested_key': {'default': key}} if key else {}
+                         for name, key in commands.items()}, **manifest},
+            background=self.BACKGROUND)
+        extension.startup()
+        return extension
+
+    def call(self, extension, method, argument):
+        """The add-on's shortcuts once its call commands.`method`(`argument`)
+        has ended."""
+        extension.send_message(method, argument)
+        return extension.await_message('commands')
+
+    def test_shortcut_text(self):
+        """getAll() gives a shortcut as update() takes it."""
+        extension = self.load({'a': None})
+        self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': 'Alt+Shift+Period'}),
+                         {'a': 'Alt+Shift+Period'})
+        self.assertEqual(extension.await_message('changed'),
+                         {'name': 'a', 'oldShortcut': '', 'newShortcut': 'Alt+Shift+Period'})
+        self.browser.key('alt+shift+period')
+        self.assertEqual(extension.await_message('command'), 'a')
+        self.assertEqual(self.call(extension, 'reset', 'a'), {'a': ''})
+        extension.unload()
+
+    def test_swap(self):
+        """An add-on moves its shortcuts between its own commands."""
+        extension = self.load({'a': 'Alt+Shift+1', 'b': 'Alt+Shift+2'})
+        self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': 'Alt+Shift+2'}),
+                         {'a': 'Alt+Shift+2', 'b': ''})
+        self.assertEqual(self.call(extension, 'update', {'name': 'b', 'shortcut': 'Alt+Shift+1'}),
+                         {'a': 'Alt+Shift+2', 'b': 'Alt+Shift+1'})
+        self.browser.key('alt+shift+1')
+        for _ in range(2):
+            extension.await_message('changed')
+        self.assertEqual(extension.await_message('command'), 'b')
+        extension.unload()
+
+    def test_not_the_add_ons_to_take(self):
+        owner = self.load({'owned': 'Alt+Shift+3'})
+        extension = self.load({'a': 'Alt+Shift+4', '_execute_browser_action': None},
+                              browser_action={})
+        for shortcut in ('Alt+Shift+3', 'Ctrl+T'):
+            with self.subTest(shortcut):
+                self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': shortcut})['a'],
+                                 '')
+                self.assertEqual(self.call(extension, 'reset', 'a')['a'], 'Alt+Shift+4')
+                extension.await_message('changed')
+        # Chromium gives an action no media key.
+        self.assertEqual(self.call(extension, 'update', {
+            'name': '_execute_browser_action', 'shortcut': 'MediaStop'})['_execute_browser_action'], '')
+        self.browser.key('alt+shift+3')
+        self.assertEqual(owner.await_message('command'), 'owned')
+        extension.unload()
+        owner.unload()
+
+    def test_shortcuts_page(self):
+        """What the user sets on chrome://extensions/shortcuts fires
+        onChanged too."""
+        extension = self.load({'a': 'Alt+Shift+5'})
+        page = self.open_tab('chrome://extensions/shortcuts')
+        wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+        page.eval('chrome.developerPrivate.updateExtensionCommand('
+                  f'{{extensionId: {json.dumps(extension.id)}, commandName: "a", '
+                  'keybinding: "Alt+Shift+6"})')
+        self.assertEqual(extension.await_message('changed'),
+                         {'name': 'a', 'oldShortcut': 'Alt+Shift+5', 'newShortcut': 'Alt+Shift+6'})
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxDownloadsQueryTest(FirefoxTest):
+    """Queries of downloads.search() that Firefox's own test
+    (firefox/test_ext_downloads_search.py) doesn't have (dubna#360)."""
+
+    routes = {'/file.txt': (200, {'Content-Type': 'text/plain'}, b'file')}
+
+    def test_queries(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              browser.test.onMessage.addListener(async url => {
+                await browser.downloads.download({url});
+                const found = [];
+                const late = Date.now() * 1000;
+                for (const query of [{}, {startedBefore: late}, {startedAfter: late},
+                                     ["x"], {0: 1}, {0: 1, startedBefore: late}]) {
+                  try {
+                    found.push((await browser.downloads.search(query)).length);
+                  } catch (error) {
+                    found.push("refused");
+                  }
+                }
+                browser.test.sendMessage("found", found);
+              });
+            }'''))
+        extension.startup()
+        extension.send_message(self.server.url('/file.txt'))
+        # A time after the year 9999, then objects that are no query.
+        self.assertEqual(extension.await_message('found'),
+                         [1, 1, 0, 'refused', 'refused', 'refused'])
+        extension.unload()
 
 
 WEB_REQUEST_ADD_ON = {

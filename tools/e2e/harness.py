@@ -623,6 +623,10 @@ class Browser:
         self.binary = BINARY
         self.root = Path(tempfile.mkdtemp(prefix='oganesson-e2e-'))
         self.profile = self.root / 'profile'
+        # The browser's temporary files, such as an add-on unpacked for its
+        # install prompt, which stay when it is stopped then. In /tmp, since
+        # the path of its singleton socket there has to be short.
+        self.temp = Path(tempfile.mkdtemp(prefix='oganesson-tmp-', dir='/tmp'))
         # Downloads, caches and keyrings go under this HOME, not the user's.
         self.home = self.root / 'home'
         (self.home / 'Downloads').mkdir(parents=True)
@@ -662,7 +666,7 @@ class Browser:
         # proxy settings button starts the desktop's own settings app).
         env = {k: v for k, v in os.environ.items()
                if k in ('PATH', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ')}
-        env.update(HOME=str(self.home), DISPLAY=self.xvfb.display)
+        env.update(HOME=str(self.home), TMPDIR=str(self.temp), DISPLAY=self.xvfb.display)
         env.update(self.extra_env)  # may set its own HOME
         if self.labwc:
             env.update(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR=str(self.labwc.runtime))
@@ -769,6 +773,7 @@ class Browser:
         if self.labwc:
             self.labwc.stop()
         self.xvfb.stop()
+        shutil.rmtree(self.temp, ignore_errors=True)
         if failed or KEEP:
             print(f'\n  kept {self.root} (log: {self.log_path})')
         else:

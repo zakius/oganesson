@@ -103,9 +103,6 @@ from run import failed_tests
 # installed previous release too.
 # Flash Player for Firefox's level follows when its server's answer comes, an
 # HTML page where it expects JSON: L1 in most scores, L2 in some (#85).
-# ClearURLs' rules server, kevinroebert.gitlab.io, answers with GitLab's
-# sign-in redirect since 2026-11-22, and since then its Yandex content script
-# throws in the smoke check, on the build that had it at L3 that morning too.
 # Repeek's background reads its announcements from extension-api.repeek.gg,
 # which answered 500 on 2026-11-25: L3 in the score of 2026-11-24, L2 twice
 # that evening, its uncaught FetchError the smoke check's error.
@@ -117,8 +114,7 @@ from run import failed_tests
 # twice in the release run of 2026-12-18, its "Network Error" uncaught, and L3
 # in ten runs alone that day. With that host blocked it gives the same error.
 VARIES = {'firefox-webext@zenmate.com', 'client@anonymox.net',
-          '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{74145f27-f039-47ce-a470-a662b129930a}',
-          '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}',
+          '{87e997f4-ae0e-42e6-a780-ff73977188c5}', '{e6fc2bbd-183e-4518-9ea5-04a8a913ab00}',
           '{a6c4a591-f1b2-4f03-b3ff-767e5bedf4e7}', '{386a2b8d-c7a2-457d-9882-983f17a4ad77}'}
 LEVELS = ('L0', 'L1', 'L2', 'L3', 'L4')
 # The add-ons with a test written by hand (L4), each with its module here.
@@ -207,8 +203,12 @@ OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension
 # The smoke check's page for content scripts that run on every site, and the
 # page served at every URL of its tabs.
 EVERY_SITE = 'https://example.com/'
+# With a <script>, as nearly every page has: ClearURLs' Yandex script puts its
+# own before the page's first one, and throws on a page without one, in Firefox
+# too (zakius/oganesson#149).
 PAGE = (b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Corpus page</title>'
-        b'</head><body><h1>Corpus page</h1><p>The corpus runner\'s page for content scripts.'
+        b'<script></script></head><body><h1>Corpus page</h1>'
+        b'<p>The corpus runner\'s page for content scripts.'
         b' <a href="/">A link</a></p></body></html>')
 # Popups pinned to the toolbar at a time, so that their buttons fit.
 PINNED = 8
@@ -464,6 +464,10 @@ def open_popups(browser, extensions):
                     close(browser, types.SimpleNamespace(id=target['id']))
             wait_for(lambda: len(browser.views('BrowserView')) <= windows,
                      what='the windows that add-ons opened to close')
+            # The last popup's bubble goes a little after its page too, and
+            # takes a click that comes before.
+            wait_for(lambda: not browser.views('ExtensionPopup'),
+                     what='the last popup to close')
             before = {t['id'] for t in browser.targets()}
             closed_pages(watcher)
             watcher.events.clear()  # Only what opens from here on counts.

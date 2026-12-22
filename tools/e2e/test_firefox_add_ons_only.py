@@ -25,7 +25,7 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'https://example.com/*']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
-            'permissions': PERMISSIONS,
+            'permissions': PERMISSIONS, 'commands': {},
             'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
                                  'js': ['content.js']}]}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
@@ -36,7 +36,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'i18n.getPreferred
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
            'contentScripts', 'storage.session', 'scripting', 'browserSettings',
-           'contextualIdentities']
+           'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
+           'commands.openShortcutSettings']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
