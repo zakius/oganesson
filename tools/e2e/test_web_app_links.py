@@ -1006,7 +1006,7 @@ class BrowserTabTest(WebAppTest):
                           what=f'{path} opened')
         page = Page(target)
         self.addCleanup(self.browser.close_target, page)
-        wait_for(lambda: page.eval('document.readyState') == 'complete', what=path)
+        page.wait_loaded(path)
         return page.eval('matchMedia("(display-mode: standalone)").matches')
 
     def capture_links(self):

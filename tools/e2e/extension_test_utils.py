@@ -659,10 +659,8 @@ class FirefoxTest(BrowserTest):
         """BrowserTestUtils.openNewForegroundTab(): a new tab at `url`, once
         it has loaded."""
         page = self.browser.new_tab(url)
-        # The tab starts at about:blank, which is complete at once.
-        wait_for(lambda: page.eval('document.readyState') == 'complete'
-                 and (url == 'about:blank' or page.eval('location.href') != 'about:blank'),
-                 what=f'{url} to load')
+        if url != 'about:blank':
+            page.wait_loaded(url)
         return page
 
     def setUp(self):
