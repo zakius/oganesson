@@ -318,7 +318,7 @@ def with_test_api(html):
     """An HTML file's text with the test API's script first in it, after its
     doctype: a doctype after the script would leave the page in quirks mode."""
     tag = f'<script src="/{TEST_API_FILE}"></script>'
-    match = (re.search(r'<head[^>]*>|<html[^>]*>', html, re.I)
+    match = (re.search(r'<head(\s[^>]*)?>|<html[^>]*>', html, re.I)
              or re.search(r'<!doctype[^>]*>', html, re.I))
     if match:
         return html[:match.end()] + tag + html[match.end():]
