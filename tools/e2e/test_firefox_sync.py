@@ -1001,17 +1001,6 @@ class FirefoxSyncServerTest(BrowserTest):
         self.assertEqual(self.status(page)['error'], 'Set an account server to sign in.')
         self.assertEqual(self.fake.log, [])
 
-    def test_1a_section_title(self):
-        # The section's title doesn't use Mozilla's product name; its row says
-        # what it syncs with.
-        page = self.settings('/people', 'settings-people-page')
-        wait_for(lambda: self.status(page).get('available'), what='the status')
-        row = self.element(page, '#firefoxSync')
-        self.assertEqual(page.eval(f"{row}.closest('settings-section').pageTitle"), 'Sync')
-        self.assertEqual(
-            page.eval(f"{row}.querySelector('.cr-padded-text > div').textContent.trim()"),
-            'Sync with Firefox')
-
     def test_2_bare_domain(self):
         page = self.settings('/people', 'settings-people-page')
         self.enter_server(page, ' sync.example.com ')

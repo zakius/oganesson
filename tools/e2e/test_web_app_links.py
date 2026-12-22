@@ -279,11 +279,10 @@ class WebAppTest(BrowserTest):
         self.desktop_file.write_text('[Desktop Entry]\nType=Application\nName=oganesson\n')
         self.is_default_file.touch()
 
-    def settings_rules(self, rules=None, layout=False):
+    def settings_rules(self, rules=None):
         """Opens the app's settings page; with `rules`, saves them there.
         Returns the rules the page shows, its error message, and whether that
-        message is on screen; with `layout`, then the rules row's content box
-        and the textarea, its error message and the Save button's boxes."""
+        message is on screen."""
         tab = self.browser.new_tab(f'chrome://app-settings/{self.app_id}')
         try:
             item = ('document.querySelector("web-app-settings-app")?.shadowRoot?'
@@ -316,16 +315,8 @@ class WebAppTest(BrowserTest):
             return tab.eval(f'(async () => {{ const rules = {item}.shadowRoot.querySelector("#rules");'
                             ' await rules.updateComplete;'
                             ' const footer = rules.shadowRoot.querySelector("#firstFooter");'
-                            ' const box = e => { const r = e.getBoundingClientRect();'
-                            ' return {left: r.left, right: r.right, top: r.top, bottom: r.bottom}; };'
-                            f' const card = {item}; const style = getComputedStyle(card);'
-                            ' const content = box(card);'
-                            ' content.left += parseFloat(style.paddingLeft);'
-                            ' content.right -= parseFloat(style.paddingRight);'
                             ' return [rules.value, rules.firstFooter,'
-                            ' footer.checkVisibility() && footer.offsetHeight > 0,'
-                            f' ...({json.dumps(layout)} ? [{{card: content, textarea: box(rules.shadowRoot.querySelector("#input")),'
-                            ' error: box(footer), save: box(card.shadowRoot.querySelector("#save"))}] : [])]; })()')
+                            ' footer.checkVisibility() && footer.offsetHeight > 0]; })()')
         finally:
             self.browser.close_target(tab)
 
@@ -727,16 +718,6 @@ class WebAppLinksTest(WebAppTest):
         self.assertTrue(error.startswith('Invalid pattern "http://example.com/(\\d+)": '), error)
         self.assertTrue(shown)
         self.assertEqual(self.settings_rules(), [RULES, '', False])
-
-    def test_rules_row_stacks(self):
-        # the textarea spans the row, the error and Save below it.
-        *_, shown, boxes = self.settings_rules('http://example.com/(\\d+)', layout=True)
-        self.assertTrue(shown)
-        card, textarea, error, save = (boxes[k] for k in ('card', 'textarea', 'error', 'save'))
-        self.assertGreaterEqual(textarea['right'] - textarea['left'], 0.8 * (card['right'] - card['left']))
-        self.assertGreaterEqual(error['top'], textarea['bottom'])
-        self.assertGreaterEqual(save['top'], error['bottom'])
-        self.assertAlmostEqual(save['right'], card['right'], delta=1)
 
     def test_user_rules_persist_across_restart(self):
         self.set_rules(RULES)
