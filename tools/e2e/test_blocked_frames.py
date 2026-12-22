@@ -22,8 +22,8 @@ def page(name):
 
 class BlockedFramesTest(BrowserTest):
     wait_ubo = True
-    # An ad that isn't blocked doesn't reach the network either.
-    browser_args = ('--host-resolver-rules=MAP ad.doubleclick.net 127.0.0.1',)
+    # An ad that isn't blocked doesn't reach the network either: nothing listens on port 1.
+    browser_args = ('--host-resolver-rules=MAP ad.doubleclick.net 127.0.0.1:1',)
 
     @classmethod
     def setUpClass(cls):
@@ -69,8 +69,8 @@ class BlockedFramesTest(BrowserTest):
 
     def test_incognito_keeps_no_error_page_process(self):
         """Closing incognito waits for its processes before the profile goes.
-        A DevTools browser context is an incognito profile; uBO doesn't run in
-        it, so its frames fail to connect, which gives an error page too."""
+        A DevTools browser context is an incognito profile. Its frames show an
+        error page whether uBO blocks them or they fail to connect."""
         context = self.browser.browser_call('Target.createBrowserContext')['browserContextId']
         try:
             target = self.browser.browser_call('Target.createTarget', url='about:blank',
