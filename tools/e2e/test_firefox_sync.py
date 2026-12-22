@@ -45,7 +45,8 @@ FIND = """(tag) => { const walk = (root) => { for (const el of root.querySelecto
   return walk(document); }"""
 
 
-class FirefoxSyncTest(BrowserTest):
+class SyncTestBase(BrowserTest):
+    """One browser on a fake account of its own."""
 
     @classmethod
     def setUpClass(cls):
@@ -79,69 +80,29 @@ class FirefoxSyncTest(BrowserTest):
         wait_for(lambda: self.status(page).get('lastSync') != before and
                  not self.status(page).get('syncing'), timeout=30, what='a sync')
 
-    def test_1_sign_in(self):
+    def sign_in(self):
         page = self.settings('/people', 'settings-people-page')
         page.eval("chrome.send('firefoxSyncSignIn')")
         wait_for(lambda: self.status(page).get('signedIn'), timeout=30, what='the sign-in')
         wait_for(lambda: 'global' in self.fake.collections.get('meta', {}), timeout=60,
                  what='the first sync')
-        # Firefox's device list tells this computer apart by its hostname.
-        self.assertEqual(self.fake.device['name'], f'oganesson on {socket.gethostname()}')
-        self.assertEqual(self.fake.device['type'], 'desktop')
 
-    def firefox_bookmarks(self):
-        bundle = self.fake.bundle('bookmarks')
-        records = (json.loads(decrypt(bundle, bso['payload']))
-                   for bso in list(self.fake.collections.get('bookmarks', {}).values()))
-        return {r['bmkUri']: r for r in records if 'bmkUri' in r}
+    def set_types(self, page, types, enabled):
+        """Switches `types` on or off, one at a time, between syncs. With every
+        type off, nothing syncs."""
+        for name in types:
+            wait_for(lambda: not self.status(page).get('syncing'), timeout=60,
+                     what='no sync under way')
+            page.eval(f"chrome.send('setFirefoxSyncType', ['{name}', {str(enabled).lower()}])")
+            wait_for(lambda: next(t['enabled'] for t in self.status(page)['types']
+                                  if t['name'] == name) == enabled, what=f'{name} switched')
 
-    def test_5_bookmark_edited_during_sync(self):
-        url = 'https://edited.example/'
-        marks = self.browser.new_tab('chrome://bookmarks')
-        wait_for(lambda: marks.eval('!!chrome.bookmarks'), what='chrome://bookmarks')
-        bookmark = marks.eval("chrome.bookmarks.create({parentId: '1', title: 'Before', "
-                              f"url: '{url}'}}).then(b => b.id)")
-        page = self.settings('/people', 'settings-people-page')
-        self.sync_now(page)
-        self.assertEqual(self.firefox_bookmarks()[url]['title'], 'Before')
-        # The held sync has the snapshot with Before; the edit comes after it.
-        self.fake.hold('/storage/')
-        page.eval("chrome.send('firefoxSyncNow')")
-        wait_for(self.fake.held.is_set, timeout=30, what='the held sync')
-        marks.eval(f"chrome.bookmarks.update('{bookmark}', {{title: 'After'}})")
-        self.fake.let_go()
-        wait_for(lambda: self.firefox_bookmarks()[url]['title'] == 'After', timeout=90,
-                 what='the edit to reach Firefox')
-        self.assertEqual(marks.eval(f"chrome.bookmarks.get('{bookmark}')"
-                                    ".then(b => b[0].title)"), 'After')
 
-    def firefox_record(self, bso_id):
-        bso = self.fake.collections['bookmarks'][bso_id]
-        return json.loads(decrypt(self.fake.bundle('bookmarks'), bso['payload']))
+class FirefoxSyncPasswordsTest(SyncTestBase):
+    """Steps run in order: later ones change the logins that earlier ones saved."""
 
-    def firefox_put(self, record):
-        self.fake.put('bookmarks', {
-            'id': record['id'],
-            'payload': encrypt(self.fake.bundle('bookmarks'), json.dumps(record))},
-            self.fake.now())
-
-    def test_5b_separators_stay_in_firefox(self):
-        # Firefox adds a separator at the end of Other bookmarks (unfiled).
-        unfiled = self.firefox_record('unfiled')
-        unfiled['children'].append('separator012')
-        self.firefox_put({'id': 'separator012', 'type': 'separator', 'parentid': 'unfiled',
-                          'parentName': unfiled.get('title', ''),
-                          'pos': len(unfiled['children']) - 1})
-        self.firefox_put(unfiled)
-        page = self.settings('/people', 'settings-people-page')
-        self.sync_now(page)
-        # The browser doesn't show it, and a second sync keeps it in Firefox.
-        marks = self.browser.new_tab('chrome://bookmarks')
-        wait_for(lambda: marks.eval('!!chrome.bookmarks'), what='chrome://bookmarks')
-        self.assertFalse(marks.eval(
-            "chrome.bookmarks.getChildren('2').then(c => c.some(n => !n.url && !n.title))"))
-        self.sync_now(page)
-        self.assertIn('separator012', self.firefox_record('unfiled')['children'])
+    def test_1_sign_in(self):
+        self.sign_in()
 
     PASSWORD_SITE = 'https://login.example'
 
@@ -234,6 +195,145 @@ class FirefoxSyncTest(BrowserTest):
         self.assertEqual(self.firefox_login('me')['password'], 'firefox-again')
         self.assertEqual(self.local_password(passwords, 'me')['password'], 'firefox-again')
 
+    def login_data(self, query):
+        """Rows of `query` on the password store, with the browser quit."""
+        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
+            return db.execute(query).fetchall()
+
+    def test_5f_field_names_keep_password_issue(self):
+        passwords = self.passwords_page()
+        passwords.eval("chrome.passwordsPrivate.addPassword({url: "
+                       f"'{self.PASSWORD_SITE}/', username: 'leaked', password: 'same', "
+                       "note: '', useAccountStore: false})")
+        page = self.settings('/people', 'settings-people-page')
+        self.sync_now(page)
+        self.browser.quit()
+        # Marked leaked (InsecureType::kLeaked), as a leak check would.
+        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
+            db.execute("INSERT INTO insecure_credentials (parent_id, insecurity_type, "
+                       "create_time, is_muted, trigger_notification_from_backend) "
+                       "SELECT id, 0, 13300000000000000, 0, 0 FROM logins "
+                       "WHERE username_value = 'leaked'")
+        self.browser.start()
+        # Firefox fills the field names and keeps the password.
+        self.firefox_change_password(self.firefox_login('leaked'), 'same',
+                                     usernameField='user', passwordField='pass')
+        self.sync_now(self.settings('/people', 'settings-people-page'))
+        self.browser.quit()
+        rows = self.login_data(
+            "SELECT username_element, password_element, insecurity_type FROM logins "
+            "LEFT JOIN insecure_credentials ON parent_id = logins.id "
+            "WHERE username_value = 'leaked'")
+        self.browser.start()
+        self.assertEqual(rows, [('user', 'pass', 0)])
+
+
+class FirefoxSyncWindowToFrontTest(SyncTestBase):
+
+    def test_1_sign_in(self):
+        self.sign_in()
+
+    def test_5o_window_to_front_fetches_sent_tabs(self):
+        # A sent tab, and no sync: with every type off, nothing syncs, and a
+        # window coming to the front fetches it, a minute or more after the
+        # last fetch.
+        page = self.settings('/people', 'settings-people-page')
+        types = [t['name'] for t in self.status(page)['types'] if t['enabled']]
+
+        def set_types(enabled):
+            self.set_types(page, types, enabled)
+        server = Server({'/focus': (200, {'Content-Type': 'text/html'},
+                                    b'<title>Focus</title>')})
+        set_types(False)
+        try:
+            url = server.url('/focus')
+            with self.fake.lock:
+                self.fake.send_to_browser(fake_firefox_sync.SEND_TAB, {
+                    'entries': [{'title': 'Focus', 'url': url}],
+                    'flowID': 'flow', 'streamID': 'stream'}, push=False)
+            before = len(self.fake.log)
+            first = self.browser.new_tab('about:blank')
+            second = self.browser.browser_call('Target.createTarget', url='about:blank',
+                                               newWindow=True)['targetId']
+            windows = [first.id, second]
+
+            def arrived():
+                windows.reverse()
+                self.browser.browser_call('Target.activateTarget', targetId=windows[0])
+                return any(t['url'] == url for t in self.browser.targets())
+            wait_for(arrived, timeout=150, interval=1,
+                     what='the sent tab on a window coming to the front')
+            self.assertFalse([r for r in self.fake.log[before:] if '/storage/' in r])
+            self.browser.close_target(self.browser.page(url))
+            self.browser.close_window(second)
+            self.browser.close_target(first)
+        finally:
+            server.stop()
+            set_types(True)
+
+
+class FirefoxSyncTest(SyncTestBase):
+
+    def test_1_sign_in(self):
+        self.sign_in()
+        # Firefox's device list tells this computer apart by its hostname.
+        self.assertEqual(self.fake.device['name'], f'oganesson on {socket.gethostname()}')
+        self.assertEqual(self.fake.device['type'], 'desktop')
+
+    def firefox_bookmarks(self):
+        bundle = self.fake.bundle('bookmarks')
+        records = (json.loads(decrypt(bundle, bso['payload']))
+                   for bso in list(self.fake.collections.get('bookmarks', {}).values()))
+        return {r['bmkUri']: r for r in records if 'bmkUri' in r}
+
+    def test_5_bookmark_edited_during_sync(self):
+        url = 'https://edited.example/'
+        marks = self.browser.new_tab('chrome://bookmarks')
+        wait_for(lambda: marks.eval('!!chrome.bookmarks'), what='chrome://bookmarks')
+        bookmark = marks.eval("chrome.bookmarks.create({parentId: '1', title: 'Before', "
+                              f"url: '{url}'}}).then(b => b.id)")
+        page = self.settings('/people', 'settings-people-page')
+        self.sync_now(page)
+        self.assertEqual(self.firefox_bookmarks()[url]['title'], 'Before')
+        # The held sync has the snapshot with Before; the edit comes after it.
+        self.fake.hold('/storage/')
+        page.eval("chrome.send('firefoxSyncNow')")
+        wait_for(self.fake.held.is_set, timeout=30, what='the held sync')
+        marks.eval(f"chrome.bookmarks.update('{bookmark}', {{title: 'After'}})")
+        self.fake.let_go()
+        wait_for(lambda: self.firefox_bookmarks()[url]['title'] == 'After', timeout=90,
+                 what='the edit to reach Firefox')
+        self.assertEqual(marks.eval(f"chrome.bookmarks.get('{bookmark}')"
+                                    ".then(b => b[0].title)"), 'After')
+
+    def firefox_record(self, bso_id):
+        bso = self.fake.collections['bookmarks'][bso_id]
+        return json.loads(decrypt(self.fake.bundle('bookmarks'), bso['payload']))
+
+    def firefox_put(self, record):
+        self.fake.put('bookmarks', {
+            'id': record['id'],
+            'payload': encrypt(self.fake.bundle('bookmarks'), json.dumps(record))},
+            self.fake.now())
+
+    def test_5b_separators_stay_in_firefox(self):
+        # Firefox adds a separator at the end of Other bookmarks (unfiled).
+        unfiled = self.firefox_record('unfiled')
+        unfiled['children'].append('separator012')
+        self.firefox_put({'id': 'separator012', 'type': 'separator', 'parentid': 'unfiled',
+                          'parentName': unfiled.get('title', ''),
+                          'pos': len(unfiled['children']) - 1})
+        self.firefox_put(unfiled)
+        page = self.settings('/people', 'settings-people-page')
+        self.sync_now(page)
+        # The browser doesn't show it, and a second sync keeps it in Firefox.
+        marks = self.browser.new_tab('chrome://bookmarks')
+        wait_for(lambda: marks.eval('!!chrome.bookmarks'), what='chrome://bookmarks')
+        self.assertFalse(marks.eval(
+            "chrome.bookmarks.getChildren('2').then(c => c.some(n => !n.url && !n.title))"))
+        self.sync_now(page)
+        self.assertIn('separator012', self.firefox_record('unfiled')['children'])
+
     def firefox_history(self):
         bundle = self.fake.bundle('history')
         return {bso['id']: json.loads(decrypt(bundle, bso['payload']))
@@ -282,38 +382,6 @@ class FirefoxSyncTest(BrowserTest):
         self.sync_now(self.settings('/people', 'settings-people-page'))
         wait_for(lambda: self.firefox_history()[guid].get('deleted'), timeout=90,
                  what='the deletion to reach Firefox')
-
-    def login_data(self, query):
-        """Rows of `query` on the password store, with the browser quit."""
-        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
-            return db.execute(query).fetchall()
-
-    def test_5f_field_names_keep_password_issue(self):
-        passwords = self.passwords_page()
-        passwords.eval("chrome.passwordsPrivate.addPassword({url: "
-                       f"'{self.PASSWORD_SITE}/', username: 'leaked', password: 'same', "
-                       "note: '', useAccountStore: false})")
-        page = self.settings('/people', 'settings-people-page')
-        self.sync_now(page)
-        self.browser.quit()
-        # Marked leaked (InsecureType::kLeaked), as a leak check would.
-        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
-            db.execute("INSERT INTO insecure_credentials (parent_id, insecurity_type, "
-                       "create_time, is_muted, trigger_notification_from_backend) "
-                       "SELECT id, 0, 13300000000000000, 0, 0 FROM logins "
-                       "WHERE username_value = 'leaked'")
-        self.browser.start()
-        # Firefox fills the field names and keeps the password.
-        self.firefox_change_password(self.firefox_login('leaked'), 'same',
-                                     usernameField='user', passwordField='pass')
-        self.sync_now(self.settings('/people', 'settings-people-page'))
-        self.browser.quit()
-        rows = self.login_data(
-            "SELECT username_element, password_element, insecurity_type FROM logins "
-            "LEFT JOIN insecure_credentials ON parent_id = logins.id "
-            "WHERE username_value = 'leaked'")
-        self.browser.start()
-        self.assertEqual(rows, [('user', 'pass', 0)])
 
     def test_5g_delete_all_history_replaces_deletions(self):
         self.delete_from_history(self.visit('/before-all'))
@@ -485,54 +553,6 @@ class FirefoxSyncTest(BrowserTest):
             wait_for(lambda: self.status(page)['receiveInterval'] == 15,
                      what='the default interval back')
 
-    def set_types(self, page, types, enabled):
-        """Switches `types` on or off, one at a time, between syncs. With every
-        type off, nothing syncs."""
-        for name in types:
-            wait_for(lambda: not self.status(page).get('syncing'), timeout=60,
-                     what='no sync under way')
-            page.eval(f"chrome.send('setFirefoxSyncType', ['{name}', {str(enabled).lower()}])")
-            wait_for(lambda: next(t['enabled'] for t in self.status(page)['types']
-                                  if t['name'] == name) == enabled, what=f'{name} switched')
-
-    def test_5o_window_to_front_fetches_sent_tabs(self):
-        # A sent tab, and no sync: with every type off, nothing syncs, and a
-        # window coming to the front fetches it, a minute or more after the
-        # last fetch.
-        page = self.settings('/people', 'settings-people-page')
-        types = [t['name'] for t in self.status(page)['types'] if t['enabled']]
-
-        def set_types(enabled):
-            self.set_types(page, types, enabled)
-        server = Server({'/focus': (200, {'Content-Type': 'text/html'},
-                                    b'<title>Focus</title>')})
-        set_types(False)
-        try:
-            url = server.url('/focus')
-            with self.fake.lock:
-                self.fake.send_to_browser(fake_firefox_sync.SEND_TAB, {
-                    'entries': [{'title': 'Focus', 'url': url}],
-                    'flowID': 'flow', 'streamID': 'stream'}, push=False)
-            before = len(self.fake.log)
-            first = self.browser.new_tab('about:blank')
-            second = self.browser.browser_call('Target.createTarget', url='about:blank',
-                                               newWindow=True)['targetId']
-            windows = [first.id, second]
-
-            def arrived():
-                windows.reverse()
-                self.browser.browser_call('Target.activateTarget', targetId=windows[0])
-                return any(t['url'] == url for t in self.browser.targets())
-            wait_for(arrived, timeout=150, interval=1,
-                     what='the sent tab on a window coming to the front')
-            self.assertFalse([r for r in self.fake.log[before:] if '/storage/' in r])
-            self.browser.close_target(self.browser.page(url))
-            self.browser.close_window(second)
-            self.browser.close_target(first)
-        finally:
-            server.stop()
-            set_types(True)
-
     def test_5p_push_brings_sent_tab(self):
         # The push connection registered its endpoint with the account; a
         # notice there fetches a sent tab at once, with no sync and no window
@@ -612,15 +632,14 @@ class FirefoxSyncTest(BrowserTest):
         self.assertEqual(deletions, [])
 
 
-
 class FirefoxSyncContainersTest(BrowserTest):
     """Containers and Traffic Control's one-site rules go between two
     browsers through the extension-storage collection, in Multi-Account
     Containers' format, and an edit as the add-on makes it in Firefox comes
     down. Steps run in order and build on each other."""
-    settings = FirefoxSyncTest.settings
-    status = FirefoxSyncTest.status
-    sync_now = FirefoxSyncTest.sync_now
+    settings = SyncTestBase.settings
+    status = SyncTestBase.status
+    sync_now = SyncTestBase.sync_now
     MAC = '@testpilot-containers'
     TRAVEL = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
     # Continue where you left off, so that a restart restores the tabs.
@@ -844,9 +863,9 @@ class FirefoxSyncContainersTest(BrowserTest):
 
 class FirefoxSyncFailuresTest(BrowserTest):
     """Steps run in order and build on each other."""
-    settings = FirefoxSyncTest.settings
-    status = FirefoxSyncTest.status
-    sync_now = FirefoxSyncTest.sync_now
+    settings = SyncTestBase.settings
+    status = SyncTestBase.status
+    sync_now = SyncTestBase.sync_now
     firefox_bookmarks = FirefoxSyncTest.firefox_bookmarks
     URL = 'https://kept.example/'
 
@@ -950,8 +969,8 @@ class FirefoxSyncFailuresTest(BrowserTest):
 class FirefoxSyncServerTest(BrowserTest):
     """The account server field and the sync server field,
     without OGANESSON_FXA_SERVER. Steps run in order and build on each other."""
-    settings = FirefoxSyncTest.settings
-    status = FirefoxSyncTest.status
+    settings = SyncTestBase.settings
+    status = SyncTestBase.status
     MOZILLA = 'https://accounts.firefox.com'
 
     @classmethod
