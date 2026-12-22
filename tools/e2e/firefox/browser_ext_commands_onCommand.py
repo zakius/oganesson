@@ -251,7 +251,7 @@ def open_window(test):
     target = browser.browser_call('Target.createTarget', url=PAGE, newWindow=True)['targetId']
     page = Page(wait_for(lambda: next((t for t in browser.targets() if t['id'] == target), None),
                          what='the new window'))
-    wait_for(lambda: page.eval('document.readyState') == 'complete', what=f'{PAGE} to load')
+    page.wait_loaded(PAGE)
     return page
 
 

@@ -338,7 +338,7 @@ def extension_tab(test, extension, name):
     """The tab of the add-on's page `name`, which the add-on opened, once it
     has loaded (BrowserTestUtils.waitForNewTab())."""
     page = test.browser.page(f'chrome-extension://{extension.id}/{name}')
-    wait_for(lambda: page.eval('document.readyState') == 'complete', what=f'{name} to load')
+    page.wait_loaded(name)
     return page
 
 
@@ -478,8 +478,7 @@ def open_private_window(test):
     page = Page(wait_for(lambda: next((target for target in test.browser.targets()
                                        if target['id'] not in before and target['type'] == 'page'),
                                       None), what='the private window'))
-    wait_for(lambda: page.eval('document.readyState') == 'complete',
-             what='the private window to load')
+    page.wait_loaded('the private window')
     return page
 
 

@@ -121,7 +121,7 @@ def open_page_action_popup(test, extension):
                                    None),
                       what="the page action's popup")
     popup = Page(target)
-    wait_for(lambda: popup.eval('document.readyState') == 'complete', what='the popup to load')
+    popup.wait_loaded('the popup')
     return popup
 
 

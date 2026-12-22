@@ -223,7 +223,7 @@ class PredictorLearningTest(HistoryPrefs, BrowserTest):
         """What the predictors hold, from chrome://predictors: the hosts
         visited, and the addresses typed."""
         page = self.browser.new_tab('chrome://predictors')
-        wait_for(lambda: page.eval("document.readyState == 'complete'"), what='chrome://predictors')
+        page.wait_loaded('chrome://predictors')
         ask = ("import('chrome://resources/js/cr.js')"
                ".then(cr => cr.sendWithPromise('request{}PredictorDb'))")
         # Without its key, a predictor is still loading.

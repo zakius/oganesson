@@ -229,8 +229,7 @@ def await_extension_panel(test, extension):
     target = wait_for(lambda: next(iter(popup_targets(test, extension)), None),
                       what="the add-on's popup")
     page = Page(target)
-    wait_for(lambda: page.eval('document.readyState', gesture=False) == 'complete',
-             what="the add-on's popup to load")
+    page.wait_loaded("the add-on's popup", gesture=False)
     wait_popup_shown(test)
     return page
 

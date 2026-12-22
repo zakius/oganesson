@@ -506,6 +506,19 @@ class Page(Session):
                                  f'{details.get("exception", {}).get("description", details)}')
         return result['result'].get('value')
 
+    def wait_loaded(self, what, gesture=True):
+        """Waits until the page of a new tab, window or popup has loaded. It
+        starts at about:blank, which is complete at once, also when the target
+        has the page's url already. One eval reads both, or the page can
+        replace about:blank between the two."""
+        def loaded():
+            try:
+                return self.eval("location.href != 'about:blank' && document.readyState == 'complete'",
+                                 gesture)
+            except RuntimeError:  # the context of a document that went away
+                return False
+        wait_for(loaded, what=f'{what} to load')
+
     def back(self, steps=1):
         """Starts going back `steps` entries, from the browser process. An
         evaluation without its reply yet fails when a navigation commits in

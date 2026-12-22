@@ -215,7 +215,7 @@ class FirefoxSidebarTest(BrowserTest):
                                       None), what='the side panel')
         page = Page(panel)
         try:
-            wait_for(lambda: page.eval("document.readyState == 'complete'"), what='the panel page')
+            page.wait_loaded('the panel page')
             self.assertEqual(page.eval('document.body.innerText'), 'The sidebar panel')
         finally:
             page.close()
@@ -2446,7 +2446,7 @@ class FirefoxActiveTabUrlTest(BrowserTest):
                       f'{{extensionId: {json.dumps(add_on)}, pinnedToToolbar: true}})')
         self.browser.close_target(settings)
         new_tab = self.browser.new_tab('chrome://newtab/')
-        wait_for(lambda: new_tab.eval('document.readyState') == 'complete', what='the new tab page')
+        new_tab.wait_loaded('the new tab page')
         button = self.browser.wait_view('ToolbarActionView', match=lambda v: (
             v['TooltipText'] or '').startswith(name))
         self.browser.click_view(button)
