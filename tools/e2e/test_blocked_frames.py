@@ -6,7 +6,7 @@ process to start (dubna's blocked-subframe-process.patch).
 
 import unittest
 
-from harness import BrowserTest, Server, Session, wait_for
+from harness import BrowserTest, Page, Server, Session, wait_for
 
 HTML = {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}
 AD = 'http://ad.doubleclick.net/adi/'
@@ -36,7 +36,7 @@ class BlockedFramesTest(BrowserTest):
         super().tearDownClass()
         cls.server.stop()
 
-    def frame_process(self, tab, name):
+    def frame_process(self, tab, name, blocked=True):
         """Opens the page, and names the process of its blocked frame: each
         renderer has one isolate for its pages."""
         tab.call('Page.navigate', url=self.server.url(f'/{name}'))
@@ -48,7 +48,12 @@ class BlockedFramesTest(BrowserTest):
         session = Session(f'ws://127.0.0.1:{self.browser.port}/devtools/page/{frame["targetId"]}')
         try:
             self.assertEqual(session.call('Runtime.evaluate', expression='origin')['result']['value'],
-                             'null', 'the frame shows no error page')
+                             'null', 'an error page has an opaque origin')
+            if blocked:
+                # A page that failed to load has Chromium's error text.
+                text = session.call('Runtime.evaluate',
+                                    expression='document.documentElement.textContent')
+                self.assertEqual(text['result']['value'], '', "uBO didn't block the frame")
             return session.call('Runtime.getIsolateId')['id']
         finally:
             session.close()
@@ -61,6 +66,25 @@ class BlockedFramesTest(BrowserTest):
                              'the next page started another process')
         finally:
             tab.close()
+
+    def test_incognito_keeps_no_error_page_process(self):
+        """Closing incognito waits for its processes before the profile goes.
+        A DevTools browser context is an incognito profile; uBO doesn't run in
+        it, so its frames fail to connect, which gives an error page too."""
+        context = self.browser.browser_call('Target.createBrowserContext')['browserContextId']
+        try:
+            target = self.browser.browser_call('Target.createTarget', url='about:blank',
+                                               browserContextId=context)['targetId']
+            tab = Page({'id': target, 'url': 'about:blank', 'webSocketDebuggerUrl':
+                        f'ws://127.0.0.1:{self.browser.port}/devtools/page/{target}'})
+            try:
+                first = self.frame_process(tab, 'first', blocked=False)
+                self.assertNotEqual(self.frame_process(tab, 'second', blocked=False), first,
+                                    "the first page's process stayed")
+            finally:
+                tab.close()
+        finally:
+            self.browser.browser_call('Target.disposeBrowserContext', browserContextId=context)
 
 
 if __name__ == '__main__':
