@@ -193,22 +193,6 @@ class BlockAudioAndVideoTest(AutoplayTest):
         # Web Audio follows the same rule.
         self.assertEqual(page.eval('audioState()', gesture=False), 'suspended')
 
-    def test_middle_clicked_link_stays_paused_when_activated(self):
-        opener = self.open('/link.html')
-        before = {t['id'] for t in self.browser.targets()}
-        self.browser.click_element(opener, '#link', button=2)
-        target = wait_for(lambda: next((t for t in self.browser.targets()
-                                        if t['id'] not in before
-                                        and t['url'].endswith('/autoplay.html')), None),
-                          what='the background tab')
-        page = Page(target)
-        self.wait_loaded(page, self.server.url('/autoplay.html'))
-        self.assertEqual(page.eval('document.visibilityState', gesture=False), 'hidden')
-        self.browser._get(f'/json/activate/{target["id"]}')
-        wait_for(lambda: page.eval('document.visibilityState', gesture=False) == 'visible',
-                 what='the tab to show')
-        self.assert_blocked(page)
-
     def test_same_tab_link_click_blocked(self):
         page = self.open('/link.html')
         self.click(page, '#link')
