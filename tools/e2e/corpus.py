@@ -464,6 +464,10 @@ def open_popups(browser, extensions):
                     close(browser, types.SimpleNamespace(id=target['id']))
             wait_for(lambda: len(browser.views('BrowserView')) <= windows,
                      what='the windows that add-ons opened to close')
+            # The last popup's bubble goes a little after its page too, and
+            # takes a click that comes before.
+            wait_for(lambda: not browser.views('ExtensionPopup'),
+                     what='the last popup to close')
             before = {t['id'] for t in browser.targets()}
             closed_pages(watcher)
             watcher.events.clear()  # Only what opens from here on counts.
