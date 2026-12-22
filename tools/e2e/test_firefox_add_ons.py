@@ -599,6 +599,89 @@ class FirefoxLocaleFolderPackTest(unittest.TestCase):
         self.assertTrue((self.folder / 'add-on.crx').is_file(),
                         f'no .crx, exit {packed.returncode}: {packed.stdout}{packed.stderr}')
 
+
+def tag_folders_add_on(name, default_locale, folders, gecko=True):
+    """An add-on with a greeting in each of its `folders` {folder: text}."""
+    manifest = {
+        'manifest_version': 2,
+        'name': '__MSG_name__',
+        'version': '1',
+        'default_locale': default_locale,
+        'background': {'scripts': ['background.js']},
+    }
+    if gecko:
+        manifest['browser_specific_settings'] = {
+            'gecko': {'id': f'firefox-tag-folders-{name}@oganesson.test'}}
+    return {
+        'manifest.json': json.dumps(manifest),
+        'background.js': 'self.started = true;',
+        **{f'_locales/{folder}/messages.json': json.dumps(
+            {'name': {'message': f'{name}: {text}'}, 'greeting': {'message': text}})
+           for folder, text in folders.items()},
+    }
+
+
+class FirefoxLanguageTagFoldersTest(BrowserTest):
+    """Locale folders of any locale named as their language tag, in a pt-BR
+    browser (dubna#248): a Firefox add-on, unpacked or from a .xpi, with
+    `_locales/pt-BR` or `pt-br` speaks Portuguese, and one whose
+    default_locale has the other separator than its folder loads. Chromium
+    ignores the first and refuses the second, and so does this browser for a
+    Chrome extension."""
+
+    ADD_ONS = {
+        'tag': tag_folders_add_on('tag', 'en', {'en': 'Hello', 'pt-BR': 'Olá'}),
+        'lower-case': tag_folders_add_on('lower-case', 'en', {'en': 'Hello', 'pt-br': 'Olá'}),
+        'default-tag': tag_folders_add_on('default-tag', 'en_US', {'en-US': 'Hello'}),
+        'default-icu': tag_folders_add_on('default-icu', 'en-US', {'en_US': 'Hello'}),
+        'chrome': tag_folders_add_on('chrome', 'en', {'en': 'Hello', 'pt-BR': 'Olá'}, gecko=False),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-tag-folders-'))
+        for name, files in cls.ADD_ONS.items():
+            for file, text in files.items():
+                (cls.folder / name / file).parent.mkdir(parents=True, exist_ok=True)
+                (cls.folder / name / file).write_text(text, encoding='utf-8')
+        folders = ','.join(str(cls.folder / name) for name in cls.ADD_ONS)
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/add-on.xpi': (200, {'Content-Type': 'application/x-xpinstall'}, zipped(
+                tag_folders_add_on('installed', 'en_GB', {'en-GB': 'Hello', 'pt-BR': 'Olá'}))),
+        })
+        cls.browser_args = ('--lang=pt-BR', f'--load-extension={folders}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    def check_greeting(self, name, add_on, greeting):
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what=f'the {name} background')
+            self.assertEqual(background.eval("[chrome.i18n.getMessage('greeting'), "
+                                             'chrome.runtime.getManifest().name]'),
+                             [greeting, f'{name}: {greeting}'])
+        finally:
+            background.close()
+
+    def test_unpacked(self):
+        for name, greeting in (('tag', 'Olá'), ('lower-case', 'Olá'), ('default-tag', 'Hello'),
+                               ('default-icu', 'Hello'), ('chrome', 'Hello')):
+            with self.subTest(name):
+                self.check_greeting(name, extension_id(self.folder / name), greeting)
+
+    def test_installed(self):
+        self.browser.download(self.server.url('/'), '/add-on.xpi')
+        self.browser.accept_install_prompt()
+        self.check_greeting('installed', gecko_extension_id(
+            'firefox-tag-folders-installed@oganesson.test'), 'Olá')
+
+
 SHORTCUTS_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
