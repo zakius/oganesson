@@ -665,12 +665,11 @@ class FirefoxShortcutsTest(BrowserTest):
         background = self.browser.extension_background(extension_id(self.unpacked))
         try:
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
-            # Chromium's names, as its shortcuts page writes them: Alt+Ctrl.
             commands = background.eval(
                 'browser.commands.getAll().then(all => all.map(c => [c.name, c.shortcut, c.description]))')
             self.assertEqual(sorted(commands), [
                 ['browser-shortcut', 'Ctrl+Shift+D', 'Bookmark all tabs'],
-                ['ctrl-alt', 'Alt+Ctrl+Y', 'Ctrl+Alt'],
+                ['ctrl-alt', 'Ctrl+Alt+Y', 'Ctrl+Alt'],
                 ['function-key', 'F9', 'F9'],
                 ['mac-ctrl', 'Ctrl+Shift+Y', 'MacCtrl'],
                 ['mac-only', '', 'Mac only'],
@@ -693,7 +692,7 @@ class FirefoxShortcutsTest(BrowserTest):
         page = self.browser.new_tab('chrome://extensions/shortcuts')
         try:
             for description, keys, shortcut in (('no-key', 'F2', 'F2'),
-                                                ('Mac only', 'ctrl+alt+u', 'Alt+Ctrl+U')):
+                                                ('Mac only', 'ctrl+alt+u', 'Ctrl+Alt+U')):
                 field = f"""(function find(root) {{
                     for (const node of root.querySelectorAll('*')) {{
                         if (node.localName === 'cr-shortcut-input' &&
@@ -737,6 +736,94 @@ class FirefoxShortcutsTest(BrowserTest):
                 f'c => (c.description ?? c.name) == {label!r}).shortcut)')
         finally:
             background.close()
+
+
+class FirefoxCommandsUpdateTest(FirefoxTest):
+    """commands.update(), reset() and onChanged (dubna#69) where this browser
+    has rules of its own: a shortcut has one owner, so an add-on can't take
+    another extension's or one of the browser's reserved ones. Firefox's own
+    tests are firefox/browser_ext_commands_*.py."""
+
+    BACKGROUND = JS('''function background() {
+      browser.commands.onCommand.addListener(name => browser.test.sendMessage("command", name));
+      browser.commands.onChanged.addListener(change => browser.test.sendMessage("changed", change));
+      browser.test.onMessage.addListener(async (method, argument) => {
+        await browser.commands[method](argument);
+        const all = await browser.commands.getAll();
+        browser.test.sendMessage("commands", Object.fromEntries(all.map(c => [c.name, c.shortcut])));
+      });
+    }''')
+
+    def load(self, commands, **manifest):
+        extension = self.load_extension(manifest={
+            'commands': {name: {'suggested_key': {'default': key}} if key else {}
+                         for name, key in commands.items()}, **manifest},
+            background=self.BACKGROUND)
+        extension.startup()
+        return extension
+
+    def call(self, extension, method, argument):
+        """The add-on's shortcuts once its call commands.`method`(`argument`)
+        has ended."""
+        extension.send_message(method, argument)
+        return extension.await_message('commands')
+
+    def test_shortcut_text(self):
+        """getAll() gives a shortcut as update() takes it."""
+        extension = self.load({'a': None})
+        self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': 'Alt+Shift+Period'}),
+                         {'a': 'Alt+Shift+Period'})
+        self.assertEqual(extension.await_message('changed'),
+                         {'name': 'a', 'oldShortcut': '', 'newShortcut': 'Alt+Shift+Period'})
+        self.browser.key('alt+shift+period')
+        self.assertEqual(extension.await_message('command'), 'a')
+        self.assertEqual(self.call(extension, 'reset', 'a'), {'a': ''})
+        extension.unload()
+
+    def test_swap(self):
+        """An add-on moves its shortcuts between its own commands."""
+        extension = self.load({'a': 'Alt+Shift+1', 'b': 'Alt+Shift+2'})
+        self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': 'Alt+Shift+2'}),
+                         {'a': 'Alt+Shift+2', 'b': ''})
+        self.assertEqual(self.call(extension, 'update', {'name': 'b', 'shortcut': 'Alt+Shift+1'}),
+                         {'a': 'Alt+Shift+2', 'b': 'Alt+Shift+1'})
+        self.browser.key('alt+shift+1')
+        for _ in range(2):
+            extension.await_message('changed')
+        self.assertEqual(extension.await_message('command'), 'b')
+        extension.unload()
+
+    def test_not_the_add_ons_to_take(self):
+        owner = self.load({'owned': 'Alt+Shift+3'})
+        extension = self.load({'a': 'Alt+Shift+4', '_execute_browser_action': None},
+                              browser_action={})
+        for shortcut in ('Alt+Shift+3', 'Ctrl+T'):
+            with self.subTest(shortcut):
+                self.assertEqual(self.call(extension, 'update', {'name': 'a', 'shortcut': shortcut})['a'],
+                                 '')
+                self.assertEqual(self.call(extension, 'reset', 'a')['a'], 'Alt+Shift+4')
+                extension.await_message('changed')
+        # Chromium gives an action no media key.
+        self.assertEqual(self.call(extension, 'update', {
+            'name': '_execute_browser_action', 'shortcut': 'MediaStop'})['_execute_browser_action'], '')
+        self.browser.key('alt+shift+3')
+        self.assertEqual(owner.await_message('command'), 'owned')
+        extension.unload()
+        owner.unload()
+
+    def test_shortcuts_page(self):
+        """What the user sets on chrome://extensions/shortcuts fires
+        onChanged too."""
+        extension = self.load({'a': 'Alt+Shift+5'})
+        page = self.open_tab('chrome://extensions/shortcuts')
+        wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+        page.eval('chrome.developerPrivate.updateExtensionCommand('
+                  f'{{extensionId: {json.dumps(extension.id)}, commandName: "a", '
+                  'keybinding: "Alt+Shift+6"})')
+        self.assertEqual(extension.await_message('changed'),
+                         {'name': 'a', 'oldShortcut': 'Alt+Shift+5', 'newShortcut': 'Alt+Shift+6'})
+        self.browser.close_target(page)
+        extension.unload()
 
 
 WEB_REQUEST_ADD_ON = {
