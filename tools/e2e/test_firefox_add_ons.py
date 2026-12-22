@@ -636,11 +636,14 @@ class FirefoxLanguageTagFoldersTest(BrowserTest):
         'default-icu': tag_folders_add_on('default-icu', 'en-US', {'en_US': 'Hello'}),
         'chrome': tag_folders_add_on('chrome', 'en', {'en': 'Hello', 'pt-BR': 'Olá'}, gecko=False),
     }
+    # Refused, so not on the command line: the browser would start with its error.
+    CHROME_DEFAULT = tag_folders_add_on('chrome-default', 'en_US', {'en-US': 'Hello'}, gecko=False)
+    debugging_pipe = True
 
     @classmethod
     def setUpClass(cls):
         cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-tag-folders-'))
-        for name, files in cls.ADD_ONS.items():
+        for name, files in {**cls.ADD_ONS, 'chrome-default': cls.CHROME_DEFAULT}.items():
             for file, text in files.items():
                 (cls.folder / name / file).parent.mkdir(parents=True, exist_ok=True)
                 (cls.folder / name / file).write_text(text, encoding='utf-8')
@@ -674,6 +677,11 @@ class FirefoxLanguageTagFoldersTest(BrowserTest):
                                ('default-icu', 'Hello'), ('chrome', 'Hello')):
             with self.subTest(name):
                 self.check_greeting(name, extension_id(self.folder / name), greeting)
+
+    def test_chrome_extension_refused(self):
+        with self.assertRaisesRegex(RuntimeError, 'default_locale'):
+            self.browser.pipe_call('Extensions.loadUnpacked',
+                                   path=str(self.folder / 'chrome-default'))
 
     def test_installed(self):
         self.browser.download(self.server.url('/'), '/add-on.xpi')
@@ -906,6 +914,39 @@ class FirefoxCommandsUpdateTest(FirefoxTest):
         self.assertEqual(extension.await_message('changed'),
                          {'name': 'a', 'oldShortcut': 'Alt+Shift+5', 'newShortcut': 'Alt+Shift+6'})
         self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxDownloadsQueryTest(FirefoxTest):
+    """Queries of downloads.search() that Firefox's own test
+    (firefox/test_ext_downloads_search.py) doesn't have (dubna#360)."""
+
+    routes = {'/file.txt': (200, {'Content-Type': 'text/plain'}, b'file')}
+
+    def test_queries(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              browser.test.onMessage.addListener(async url => {
+                await browser.downloads.download({url});
+                const found = [];
+                const late = Date.now() * 1000;
+                for (const query of [{}, {startedBefore: late}, {startedAfter: late},
+                                     ["x"], {0: 1}, {0: 1, startedBefore: late}]) {
+                  try {
+                    found.push((await browser.downloads.search(query)).length);
+                  } catch (error) {
+                    found.push("refused");
+                  }
+                }
+                browser.test.sendMessage("found", found);
+              });
+            }'''))
+        extension.startup()
+        extension.send_message(self.server.url('/file.txt'))
+        # A time after the year 9999, then objects that are no query.
+        self.assertEqual(extension.await_message('found'),
+                         [1, 1, 0, 'refused', 'refused', 'refused'])
         extension.unload()
 
 
