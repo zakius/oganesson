@@ -40,6 +40,8 @@ apply_patches() {
 # gperf's own repo.
 reset_tree() {
     echo "Resetting the source tree to the fetched sources"
+    # First, so that no build takes a tree that a stopped reset left half done for a prepared one.
+    rm -f "$stamp"
     # A manifest left by a prepare that failed is from the last tree that built.
     [ -f "$_mtimes" ] || python3 /oganesson/tools/keep_mtimes.py save "$_src_dir" "$_mtimes"
     cd "$_src_dir"
@@ -76,7 +78,7 @@ reset_tree() {
         git -C "$repo" clean -fdq -e /.downloaded.stamp -e /cipd/
     done < <(find . -path ./out -prune -o -name .git -print)
     cd "$_src_dir"
-    rm -f .patched.stamp .domsub.stamp .namesub.stamp .version.stamp "$stamp" "$_namesubs_cache"
+    rm -f .patched.stamp .domsub.stamp .namesub.stamp .version.stamp "$_namesubs_cache"
     # Pruned files stay pruned: the reset doesn't bring back deleted files.
     touch .pruned.stamp
     rm -rf third_party/ublock components/helium_onboarding \
