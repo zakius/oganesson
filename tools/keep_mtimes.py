@@ -67,10 +67,12 @@ def save(src, manifest):
     if (src / STRINGS).is_file():
         shutil.copy2(src / STRINGS, strings)
         Path(manifest + '.onboarding').write_text(onboarding_inputs(src))
-    with open(manifest, 'w') as out:
+    # Whole or not at all: a save that is stopped must not leave a cut-off manifest to restore.
+    with open(manifest + '.part', 'w') as out:
         for path in changed_files(src):
             if path.is_file() and not path.is_symlink():
                 out.write(f'{path.relative_to(src)}\t{path.stat().st_mtime_ns}\t{digest(path)}\n')
+    os.replace(manifest + '.part', manifest)
 
 
 def restore(src, manifest):

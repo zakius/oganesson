@@ -429,13 +429,26 @@ def docker_run(command, env=(), nice=0, cpu_shares=None, image=IMAGE, options=()
     return subprocess.run(cmd + [image, *command], check=False, pass_fds=held_lock()).returncode
 
 
+def docker_build(image, dockerfile, inputs, options=()):
+    """Builds a builder image only when its Dockerfile or `inputs` changed. The Windows build's
+    host tools compile against the image's own headers (use_sysroot=false), so an image rebuilt
+    for a newer Debian package recompiles nearly everything. Returns the hash of what the image
+    was made from, which its label keeps."""
+    made_from = hashlib.sha256(dockerfile.read_bytes() + repr(inputs).encode()).hexdigest()
+    label = subprocess.run(['docker', 'image', 'inspect', '-f',
+                            '{{index .Config.Labels "oganesson.made-from"}}', image],
+                           capture_output=True, text=True).stdout.strip()
+    if label != made_from:
+        subprocess.run(['docker', 'build', '-t', image, '--label', f'oganesson.made-from={made_from}',
+                        *options, '-f', str(dockerfile), str(dockerfile.parent)], check=True)
+    return made_from
+
+
 def build_image():
     uid_args = []
     if os.getuid() != 0:
         uid_args = ['--build-arg', f'UID={os.getuid()}', '--build-arg', f'GID={os.getgid()}']
-    subprocess.run(['docker', 'build', '-t', IMAGE, *uid_args, '-f',
-                    str(HELIUM_LINUX / 'docker/build.Dockerfile'), str(HELIUM_LINUX / 'docker')],
-                   check=True)
+    return docker_build(IMAGE, HELIUM_LINUX / 'docker/build.Dockerfile', uid_args, uid_args)
 
 
 def build(args):
@@ -445,10 +458,9 @@ def build(args):
     # starts under the daytime limit then still fills every CPU at night.
     if args.jobs is None:
         args.jobs = os.cpu_count()
-    build_image()
+    base = build_image()
     if args.windows:
-        subprocess.run(['docker', 'build', '-t', WINDOWS_IMAGE, '-f', str(ROOT / 'windows/Dockerfile'),
-                        str(ROOT / 'windows')], check=True)
+        docker_build(WINDOWS_IMAGE, ROOT / 'windows/Dockerfile', base)
         sys.exit(build_windows(args))
     tree_hash, files = patch_hash(), input_hashes()
     env = [('OGANESSON_PATCH_HASH', tree_hash)]
