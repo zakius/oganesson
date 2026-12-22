@@ -237,7 +237,10 @@ def await_extension_panel(test, extension):
 
 # promisePossiblyInaccurateContentDimensions(): Firefox's, in the popup.
 # Gecko's window.scrollMaxX and scrollMaxY, which Chromium lacks, are the
-# page's scroll range: the root's scroll size less its client size.
+# page's scroll range: the scrolling element's scroll size less its client
+# size. That element is the root, or in quirks mode the body, whose sizes are
+# the viewport's there; the root's own sizes in quirks mode are its box's,
+# which fills the viewport and grows with its content, so they never differ.
 DIMENSIONS = '''(() => {
     function copyProps(obj, props) {
       let res = {};
@@ -249,6 +252,7 @@ DIMENSIONS = '''(() => {
 
     let content = window;
     let root = content.document.documentElement;
+    let scroller = content.document.scrollingElement;
     return {
       window: {
         ...copyProps(content, [
@@ -259,8 +263,8 @@ DIMENSIONS = '''(() => {
           "scrollX",
           "scrollY",
         ]),
-        scrollMaxX: root.scrollWidth - root.clientWidth,
-        scrollMaxY: root.scrollHeight - root.clientHeight,
+        scrollMaxX: scroller.scrollWidth - scroller.clientWidth,
+        scrollMaxY: scroller.scrollHeight - scroller.clientHeight,
       },
       body: copyProps(content.document.body, [
         "clientWidth",

@@ -13,9 +13,9 @@ read through UI DevTools. Firefox's SpecialPowers.spawn() runs the test's
 function in the popup through DevTools, with `content` its window
 (head_pageAction.alter_content(), which also says how the port waits for
 Firefox's WebExtPopupResized event). Gecko's window.scrollMaxX and
-scrollMaxY, which Chromium lacks, are the page's scroll range: the root's
-scroll size less its client size. Firefox's popup is at most 800 by 600
-pixels, as Chromium's is.
+scrollMaxY, which Chromium lacks, are the page's scroll range: the
+scrolling element's scroll size less its client size. Firefox's popup is at
+most 800 by 600 pixels, as Chromium's is.
 """
 
 from firefox import head, head_pageAction

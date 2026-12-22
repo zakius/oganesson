@@ -10,17 +10,27 @@ head.open_context_menu_in_sidebar() makes one.
 pageaction_popup_contextmenu_hidden_items: Firefox finds the context menu's
 items by their IDs, Gecko's DOM; here they are the items of this browser's
 menu with the same use, by label (ITEMS). Firefox's context-navigation is
-the Back, Forward and Reload items, context-viewsource View page source,
-and context-inspect Inspect. This browser's menu has no item to inspect
-accessibility properties (context-inspect-a11y) nor to bookmark the page
-(context-bookmarkpage): those are hidden. A separator isn't an item here:
-context-sep-navigation shows when a navigation item ends a group of items,
-and inspect-separator when Inspect starts one that isn't the first. The
-test runs on Linux: the macOS items are left out. Firefox's pref
+the Back, Forward and Reload items. This browser's menu has no item to
+inspect accessibility properties (context-inspect-a11y) nor to bookmark the
+page (context-bookmarkpage): those are hidden. A separator isn't an item
+here: context-sep-navigation shows when a navigation item ends a group of
+items. The test runs on Linux: the macOS items are left out. Firefox's pref
 ui.mouse.right_click.select_under_cursor is left out: a right click selects
 the word under it only on macOS.
 
-pageaction_popup_image_contextmenu: context-copyimage is Copy image.
+The port checks what a user relies on, that a popup's menu has no
+navigation, and leaves out three of Firefox's items (NOT_CHECKED), where
+this browser's popup menu is Chromium's: it has Inspect
+(context-inspect), and so the separator before it (inspect-separator),
+and no View page source (context-viewsource). Inspect opens the developer
+tools on the popup, which an add-on's developer uses and which harms
+nobody; the source of an add-on's page is in the add-on's files.
+
+pageaction_popup_image_contextmenu: context-copyimage is Firefox's Copy
+Image Link, Copy image address here: it copies the image's URL.
+(context-copyimage-contents, Firefox's Copy Image, is Copy image here; the
+test's image, an <svg> without the SVG namespace, isn't an image Blink can
+draw, so Copy image is disabled for it, in a popup as on any page.)
 """
 
 from extension_test_utils import JS
@@ -80,11 +90,13 @@ CONTEXT_MENU_ITEMS = {
     'context-navigation': 'hidden',
 }
 
+# Firefox's items that differ in this browser's popup menu, Chromium's:
+# Inspect and its separator show, View page source doesn't.
+NOT_CHECKED = ('context-viewsource', 'inspect-separator', 'context-inspect')
+
 # The labels of this browser's items for Firefox's item IDs.
 ITEMS = {
     'context-navigation': ('Back', 'Forward', 'Reload'),
-    'context-viewsource': ('View page source',),
-    'context-inspect': ('Inspect',),
     'context-inspect-a11y': (),
     'context-bookmarkpage': (),
 }
@@ -95,9 +107,6 @@ def items_by_id(menu, item_id):
     shown; for a separator, the item next to it."""
     if item_id == 'context-sep-navigation':
         return [item for item in items_by_id(menu, 'context-navigation') if menu.ends_group(item)]
-    if item_id == 'inspect-separator':
-        return [item for item in items_by_id(menu, 'context-inspect')
-                if any(group[0] is item for group in menu.groups[1:])]
     return [item for label in ITEMS[item_id] for item in menu.by_label(label)]
 
 
@@ -146,6 +155,8 @@ class PageActionContextMenuTest(head.ContextMenuTest):
         content_area_context_menu = head.first_menu(self)
 
         for item_id, state in CONTEXT_MENU_ITEMS.items():
+            if item_id in NOT_CHECKED:
+                continue
             items = items_by_id(content_area_context_menu, item_id)
             if state == 'hidden':
                 self.check(not items, f'{item_id} is {state}')
@@ -165,7 +176,7 @@ class PageActionContextMenuTest(head.ContextMenuTest):
         popup = open_page_action_popup(self, extension)
         content_area_context_menu = head.open_context_menu_in_sidebar(self, popup, '#testimg')
 
-        item = content_area_context_menu.by_label('Copy image')
+        item = content_area_context_menu.by_label('Copy image address')
         self.check(bool(item), 'context-copyimage is not hidden')
         self.check(bool(item) and item[0]['Enabled'] == 'true', 'context-copyimage is not disabled')
 

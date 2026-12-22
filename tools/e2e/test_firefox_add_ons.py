@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head
+from firefox import head, head_browserAction
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
@@ -5295,6 +5295,104 @@ class FirefoxUpdateFilterBindingsTest(FirefoxTest):
                          [None, 'Incorrect argument types for tabs.onUpdated.'])
         self.assertEqual(chrome.await_message('errors'),
                          ['This event does not support filters'] * 2)
+
+
+class FirefoxPopupWidthTest(FirefoxTest):
+    """An add-on's popup gets Firefox's width (zakius/dubna#244) in the cases
+    that Firefox's own tests don't cover. A Chrome extension's keeps
+    Chromium's."""
+
+    POPUP = ('<!DOCTYPE html><html><head><meta charset="utf-8">'
+             '<style>body { margin: 0; width: 300px }</style></head>'
+             '<body><div style="width: 600px; height: 50px"></div></body></html>')
+    # The room that a scroll bar takes: none, since the browser's are overlay ones.
+    SCROLL_BAR = 0
+    # A popup's least width and height.
+    LEAST = 25
+
+    SIZE = """(() => {
+        const page = document.scrollingElement;
+        return {width: innerWidth, height: innerHeight, pageHeight: page.clientHeight,
+                contentWidth: page.scrollWidth};
+    })()"""
+
+    def open_popup(self, manifest):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'version': '1',
+                              'browser_action': {'default_popup': 'popup.html'}, **manifest},
+            'popup.html': self.POPUP})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        return head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+
+    def turn_wheel(self, popup):
+        """Scrolls sideways as the user does, which a page can prevent, unlike
+        its own scrollTo()."""
+        popup.call('Input.dispatchMouseEvent', type='mouseWheel', x=20, y=20, deltaX=1000, deltaY=0)
+
+    def wait_size(self, popup, what, expected):
+        """Waits for the popup's sizes to have the `expected` ones."""
+        size = None
+
+        def matches():
+            nonlocal size
+            size = popup.eval(self.SIZE, gesture=False)
+            return all(size[key] == value for key, value in expected.items())
+        try:
+            wait_for(matches, what=what)
+        except AssertionError as error:
+            raise AssertionError(f'{error}: {size}, not {expected}') from None
+
+    def test_firefox_add_on(self):
+        popup = self.open_popup({
+            'name': 'Firefox popup width',
+            'browser_specific_settings': {'gecko': {'id': 'popup-width@oganesson.test'}}})
+
+        # A line wider than the page doesn't widen the popup: it scrolls, and
+        # the scroll bar doesn't cover the content.
+        self.wait_size(popup, 'a popup that scrolls sideways',
+                       {'width': 300, 'contentWidth': 600, 'pageHeight': 50,
+                        'height': 50 + self.SCROLL_BAR})
+        self.turn_wheel(popup)
+        wait_for(lambda: popup.eval('scrollX', gesture=False) == 300, what='the wheel to scroll it')
+        popup.eval('scrollTo(0, 0)')
+
+        # A page that hides what overflows gets no scroll bar.
+        popup.eval("document.documentElement.style.overflowX = 'hidden'")
+        self.wait_size(popup, 'a popup that hides its overflow', {'width': 300, 'height': 50})
+        self.turn_wheel(popup)
+        time.sleep(1)
+        self.assertEqual(popup.eval('scrollX', gesture=False), 0)
+        popup.eval("document.documentElement.style.overflowX = ''")
+        self.wait_size(popup, 'the scroll bar again', {'width': 300, 'height': 50 + self.SCROLL_BAR})
+
+        # The popup widens for a vertical scroll bar, since the page's width is
+        # fixed, and its width comes back after.
+        popup.eval("document.body.firstElementChild.style.cssText = 'height: 900px'")
+        self.wait_size(popup, 'a popup of the largest height', {'width': 300 + self.SCROLL_BAR, 'height': 600})
+        popup.eval("document.body.firstElementChild.style.cssText = 'height: 10px'")
+        self.wait_size(popup, 'a short popup', {'width': 300, 'height': self.LEAST})
+
+        # A grid has a width of its own too.
+        popup.eval("document.body.style.cssText = 'display: grid; width: auto;"
+                   " grid-template-columns: 100px 140px'")
+        self.wait_size(popup, 'a popup as wide as its grid', {'width': 240})
+
+        # An empty page, such as one that its script fills later, has the
+        # least size, without a scroll bar.
+        popup.eval("document.body.style.cssText = 'width: auto'; document.body.textContent = ''")
+        self.wait_size(popup, 'an empty popup', {'width': self.LEAST, 'height': self.LEAST})
+
+    def test_chrome_extension(self):
+        popup = self.open_popup({'name': 'Chrome popup width'})
+        self.wait_size(popup, "a Chrome extension's popup", {'width': 600, 'height': 50})
+
+
+class FirefoxPopupClassicScrollBarTest(FirefoxPopupWidthTest):
+    """The same with scroll bars that take room, as chrome://flags can set."""
+
+    SCROLL_BAR = 15
+    browser_args = (*FirefoxPopupWidthTest.browser_args, '--disable-features=OverlayScrollbar')
 
 
 if __name__ == '__main__':
