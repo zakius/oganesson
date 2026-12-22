@@ -62,6 +62,7 @@ oganesson/core/browser-traffic.patch
 ../dubna/patches/ublock-empty-updates.patch
 ../dubna/patches/unlimited-storage-quota.patch
 ../dubna/patches/blocked-subframe-empty.patch
+../dubna/patches/blocked-subframe-process.patch
 oganesson/settings/browser-traffic-settings.patch
 oganesson/settings/setup-page.patch
 oganesson/settings/about-relaunch.patch
