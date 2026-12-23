@@ -90,6 +90,9 @@ CALLS = {
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
     "proxy.settings Firefox's value": """chrome.proxy.settings.set(
         {value: {proxyType: 'none'}}, () => chrome.runtime.lastError)""",
+    # No window has this ID, so nothing opens.
+    'browserAction.openPopup windowId':
+        'chrome.browserAction.openPopup({windowId: 2 ** 40}, () => chrome.runtime.lastError)',
 }
 # Result properties, globals and error texts that only a Firefox add-on gets.
 RESULTS = {

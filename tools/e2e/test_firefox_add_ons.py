@@ -10977,5 +10977,40 @@ class FirefoxDevToolsTest(FirefoxTest):
             [2, 'rejects', 'default', 'undefined'], '/panel.html')
 
 
+class FirefoxMissingBackgroundTest(FirefoxTest):
+    """A background file that isn't in the package (zakius/dubna#401): the
+    add-on loads with a warning, and its other background scripts run, as in
+    Firefox. Chromium refuses a Chrome extension like this. The port
+    test_ext_background_file_invalid covers a missing page."""
+
+    def test_missing_script(self):
+        extension = self.load_extension(
+            manifest={'background': {'scripts': ['missing.js', 'there.js']}},
+            files={'there.js': 'browser.test.sendMessage("runs");'})
+        extension.startup()
+        extension.await_message('runs')
+        self.assertEqual(self.browser.install_warnings(extension.id),
+                         ["Could not load background script 'missing.js'."])
+        extension.unload()
+
+    def test_persistent_without_a_page(self):
+        extension = self.load_extension(
+            manifest={'background': {'scripts': [], 'persistent': False}})
+        extension.startup()
+        self.assertEqual(
+            self.browser.install_warnings(extension.id),
+            ['Reading manifest: Warning processing background: background.scripts is empty.'])
+        extension.unload()
+
+    def test_chrome_extension_refused(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'missing.js'}}})
+        # The test API goes before the worker, in a file of its own.
+        del extension.files['fxtest-worker.js']
+        with self.assertRaisesRegex(RuntimeError, 'Could not load background script'):
+            extension.startup()
+
+
 if __name__ == '__main__':
     unittest.main()
