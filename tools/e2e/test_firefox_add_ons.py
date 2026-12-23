@@ -9951,5 +9951,58 @@ class FirefoxRedeclaredTopTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDnsTest(FirefoxTest):
+    """Firefox's dns.resolve() (dubna#249): an address, the errors by Firefox's
+    names, and no lookup for a name that a SOCKS 5 proxy resolves itself, while
+    a SOCKS 4 proxy leaves it to this computer. An address needs no lookup."""
+
+    host_rules = ('MAP dns.test 192.0.2.7', 'MAP * ~NOTFOUND', 'EXCLUDE 192.0.2.8')
+
+    def test_resolve(self):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['dns', 'proxy']},
+            background=JS("""function background() {
+              const resolve = async (...args) => {
+                try {
+                  return await browser.dns.resolve(...args);
+                } catch (error) {
+                  return error.message;
+                }
+              };
+              const proxy = (socks, socksVersion) => browser.proxy.settings.set(
+                {value: {proxyType: "manual", socks, socksVersion}});
+              (async () => {
+                const result = {
+                  name: await resolve("dns.test"),
+                  flags: await resolve("dns.test", [
+                    "allow_name_collisions", "bypass_cache", "disable_ipv6", "disable_trr",
+                    "priority_low", "priority_medium", "speculate"]),
+                  unknown: await resolve("unknown.test"),
+                  offline: await resolve("unknown.test", ["offline"]),
+                };
+                await proxy("127.0.0.1:1", 4);
+                result.socks4 = await resolve("dns.test");
+                await proxy("127.0.0.1:1", 5);
+                result.socks5 = await resolve("dns.test");
+                result.address = await resolve("192.0.2.8", ["canonical_name"]);
+                await browser.proxy.settings.clear({});
+                browser.test.sendMessage("result", result);
+              })();
+            }"""))
+        extension.startup()
+        record = {'addresses': ['192.0.2.7'], 'isTRR': False}
+        self.assertEqual(extension.await_message('result'), {
+            'name': record,
+            'flags': record,
+            'unknown': 'NS_ERROR_UNKNOWN_HOST',
+            'offline': 'NS_ERROR_OFFLINE',
+            'socks4': record,
+            'socks5': 'NS_ERROR_UNKNOWN_PROXY_HOST',
+            'address': {'addresses': ['192.0.2.8'], 'canonicalName': '192.0.2.8', 'isTRR': False},
+        })
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()

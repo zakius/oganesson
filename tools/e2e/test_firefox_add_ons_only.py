@@ -26,7 +26,7 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'find', 'https://example.com/*', '<all_urls>',
                'webRequest', 'webRequestBlocking',
                'menus.overrideContext',
-               'tabHide']
+               'tabHide', 'dns']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -80,6 +80,7 @@ CALLS = {
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'tabs.query hidden': 'chrome.tabs.query({hidden: false})',
+    'dns.resolve disable_trr': "chrome.dns.resolve('127.0.0.1', ['disable_trr'], () => {})",
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
     "proxy.settings Firefox's value": """chrome.proxy.settings.set(
@@ -96,6 +97,7 @@ RESULTS = {
     'Tab.hidden': "'hidden' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
+    'DNSRecord.isTRR': "'isTRR' in await chrome.dns.resolve('127.0.0.1')",
     'Port.error': "'error' in chrome.runtime.connect()",
     'postMessage() on a disconnected port': """(() => {
         const port = chrome.runtime.connect();
