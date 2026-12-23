@@ -23,10 +23,10 @@ class BrowserContext;
 }  // namespace content
 
 // Firefox add-ons (dubna's webextensions/README.md): their bookmark items in
-// a context menu that a page draws itself, the bookmarks side panel's (and
-// for zakius/oganesson#104, the bookmark manager's). The page shows GetItems(),
-// and sends the clicks back. One of these is one showing of the menu:
-// menus.onShown fires as it is made, onHidden as it goes.
+// a context menu that a page draws itself: the bookmarks side panel's and the
+// bookmark manager's (firefox_bookmark_manager_menu.h). The page shows
+// GetItems(), and sends the clicks back. One of these is one showing of the
+// menu: menus.onShown fires as it is made, onHidden as it goes.
 class FirefoxBookmarkPageMenu : public ui::MenuModelDelegate {
  public:
   using Items = std::vector<side_panel::mojom::FirefoxMenuItemPtr>;
