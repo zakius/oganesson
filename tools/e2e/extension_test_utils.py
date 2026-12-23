@@ -494,9 +494,10 @@ class Extension:
         expression = f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})'
         for target in self.test.browser.targets():
             ours = target['url'].startswith(prefix)
-            # A "webview" is an options page in the chrome://extensions dialog.
+            # A "webview" is an options page in the chrome://extensions dialog, and
+            # an "iframe" a devtools page, or a panel of one.
             if ours and target['type'] in ('background_page', 'service_worker', 'page', 'other',
-                                           'webview'):
+                                           'webview', 'iframe'):
                 page = Page(target)
                 try:
                     page.eval(expression, gesture=False)

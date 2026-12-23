@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head, head_browserAction, head_containers, head_search
+from firefox import head, head_browserAction, head_containers, head_devtools, head_search
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -10914,6 +10914,67 @@ class FirefoxDownloadsStoreTest(FirefoxTest):
         [item] = self.call(extension, 'search', {'cookieStoreId': 'firefox-container-1'})
         self.assertIn('store=firefox-container-1', Path(item['filename']).read_text())
         extension.unload()
+
+
+class FirefoxDevToolsTest(FirefoxTest):
+    """A Firefox add-on's devtools page gets Firefox's forms (dubna#252): the
+    promise of inspectedWindow.eval() is of [result, error] also when the code
+    throws, a panel's path is relative to the page that creates it, as HackBar's
+    is, and the light theme is "light". A Chrome extension keeps Chromium's.
+    The ports of Firefox's browser_ext_devtools_*.js cover the rest."""
+
+    hosts = ('mochi.test',)
+    routes = head_devtools.ROUTES
+    FILES = {
+        'devtools/page.html': head_devtools.create_page('page.js'),
+        'devtools/page.js': JS("""async function() {
+          const {inspectedWindow, panels} = chrome.devtools;
+          chrome.test.sendMessage("forms", [
+            await inspectedWindow.eval("1 + 1"),
+            await inspectedWindow.eval("throw 1").then(
+                result => result[1].isException, () => "rejects"),
+            panels.themeName,
+            typeof panels.onThemeChanged,
+          ]);
+          await panels.create("Forms", "", "panel.html");
+          chrome.test.sendMessage("created");
+        }"""),
+        'devtools/panel.html': head_devtools.create_page('/panel.js'),
+        'panel.html': head_devtools.create_page('/panel.js'),
+        'panel.js': 'chrome.test.sendMessage("panel", location.pathname);',
+    }
+
+    def check_forms(self, extension, forms, panel):
+        tab = self.open_tab('http://mochi.test:8888/')
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        toolbox.switch_theme('light')
+        toolbox.close()
+
+        extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        self.assertEqual(extension.await_message('forms'), forms)
+        extension.await_message('created')
+        toolbox.select(toolbox.extension_panels(extension)[0])
+        self.assertEqual(extension.await_message('panel'), panel)
+
+        toolbox.close()
+        extension.unload()
+        self.browser.close_target(tab)
+
+    def test_firefox_add_on(self):
+        self.check_forms(
+            self.load_extension(manifest={'devtools_page': 'devtools/page.html'},
+                                files=self.FILES),
+            [[2, None], True, 'light', 'object'], '/devtools/panel.html')
+
+    def test_chrome_extension(self):
+        self.check_forms(
+            self.load_extension(files={
+                **self.FILES,
+                'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                                  'version': '1', 'devtools_page': 'devtools/page.html'},
+            }),
+            [2, 'rejects', 'default', 'undefined'], '/panel.html')
 
 
 if __name__ == '__main__':
