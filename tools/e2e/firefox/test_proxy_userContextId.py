@@ -28,7 +28,9 @@ class ProxyUserContextIdTest(FirefoxTest):
             background=JS(r'''function background() {
       browser.proxy.onRequest.addListener(
         async details => {
-          if (details.url != "http://example.com/dummy") {
+          // Port: not the connection that Chromium opens ahead for a link
+          // under the pressed mouse, in the link's own container.
+          if (details.url != "http://example.com/dummy" || details.type == "speculative") {
             return;
           }
           browser.test.assertEq(

@@ -35,6 +35,9 @@ const fetched = fetch("http://example.com/data/file_sample.html").then(r => r.te
             use_addon_manager='permanent',
             manifest={'permissions': ['webRequest', 'webRequestBlocking', 'http://example.com/']},
             background=JS(r'''function background(data) {
+    // Port: Firefox's test holds the background page back.
+    const start = Date.now();
+    while (Date.now() - start < 2000) {}
     browser.webRequest.onBeforeRequest.addListener(
       details => {
         let filter = browser.webRequest.filterResponseData(details.requestId);

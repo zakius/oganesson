@@ -170,8 +170,8 @@ class EventPageIdleTest(EventPageTest):
         self.set_setting(setter, False)
         extension.await_message('allowPopupsForUserEvents')
 
-        setter.unload()
         extension.unload()
+        setter.unload()  # Last: it changes the setting back.
 
     def test_02_eventpage_runtime_parentApiCall_resets_timeout(self):
         extension = self.load_extension(
@@ -359,8 +359,8 @@ class EventPageIdleTest(EventPageTest):
 
         # Await for the runtime.onSuspend event to be emitted
         extension.await_message('runtime-on-suspend')
-        setter.unload()
         extension.unload()
+        setter.unload()  # Last: it changes the setting back.
 
     def test_13_pending_async_listeners_promises_rejected_on_shutdown(self):
         extension = self.create_pending_listener_test_extension()
@@ -374,8 +374,8 @@ class EventPageIdleTest(EventPageTest):
         extension.await_message('allowPopupsForUserEvents:awaiting')
 
         # Shutdown the extension while there is still a pending promise.
-        setter.unload()
         extension.unload()
+        setter.unload()  # Last: it changes the setting back.
 
     def test_14_eventpage_idle_reset_once_on_pending_async_listeners(self):
         extension = self.create_pending_listener_test_extension()
@@ -391,8 +391,8 @@ class EventPageIdleTest(EventPageTest):
         # Await for the runtime.onSuspend event to be emitted on the second
         # idle timeout hit
         extension.await_message('runtime-on-suspend')
-        setter.unload()
         extension.unload()
+        setter.unload()  # Last: it changes the setting back.
 
     def test_15_reset_idle_while_stopped_is_ignored(self):
         extension = self.load_extension(
@@ -455,8 +455,8 @@ class EventPageSuspendCanceledTest(EventPageTest):
 
         extension.await_message('suspending')
         extension.terminate_background()
-        setter.unload()
         extension.unload()
+        setter.unload()  # Last: it changes the setting back.
 
 
 class EventPageShutdownTest(EventPageTest):

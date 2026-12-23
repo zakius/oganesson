@@ -39,7 +39,9 @@ class WindowsRemoveTest(FirefoxTest):
       await closeWindow(newWindow.id);
 
       browser.test.log("Create a new window and close it by WINDOW_ID_CURRENT");
-      await browser.windows.create();
+      // Port: create() resolves a moment before its window is the current one.
+      let { id } = await browser.windows.create();
+      while ((await browser.windows.get(browser.windows.WINDOW_ID_CURRENT)).id !== id) {}
       await closeWindow(browser.windows.WINDOW_ID_CURRENT);
 
       browser.test.log("Assert failure for bad parameter.");
