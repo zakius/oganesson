@@ -525,6 +525,22 @@ def locale_folder_add_on(name, locale):
     }
 
 
+class FirefoxSystemLanguageTest(FirefoxTest):
+    """i18n.getPreferredSystemLanguages() with a locale that has a modifier
+    (dubna#212), as Firefox 161 gave it for the same environment."""
+
+    browser_env = {'LC_ALL': 'ca_ES.UTF-8@valencia'}
+
+    def test_modifier(self):
+        extension = self.load_extension(background=JS("""async function background() {
+          browser.test.sendMessage(
+            "languages", await browser.i18n.getPreferredSystemLanguages());
+        }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('languages'), ['ca-ES-valencia'])
+        extension.unload()
+
+
 class FirefoxLocaleFolderTest(BrowserTest):
     """Locale folders as Firefox reads them (dubna#218): a default_locale
     folder named as its language tag, "en-US", where Chromium reads "en_US",
