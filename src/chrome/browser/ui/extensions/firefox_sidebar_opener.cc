@@ -25,6 +25,12 @@ bool HasFirefoxSidebar(const Extension& extension) {
   return IsFirefoxAddOn(extension) && IsFirefoxSidebar(extension);
 }
 
+bool OpensAtInstall(const Extension& extension) {
+  const base::DictValue* const sidebar =
+      extension.manifest()->available_values().FindDict(kFirefoxSidebarAction);
+  return sidebar && sidebar->FindBool("open_at_install").value_or(true);
+}
+
 }  // namespace
 
 FirefoxSidebarOpener::FirefoxSidebarOpener(BrowserWindowInterface& window)
@@ -43,7 +49,8 @@ void FirefoxSidebarOpener::OnExtensionWillBeInstalled(
     const std::string& old_name) {
   // A browser start also reports the add-ons of --load-extension as new, but
   // before it opens a window.
-  if (!is_update && HasFirefoxSidebar(*extension)) {
+  if (!is_update && HasFirefoxSidebar(*extension) &&
+      OpensAtInstall(*extension)) {
     OpenWhenReady(extension->id());
   }
 }
@@ -55,13 +62,8 @@ void FirefoxSidebarOpener::OnExtensionReady(
     return;
   }
   to_open_.reset();
-  // An update can take the sidebar away or set open_at_install to false.
-  if (!HasFirefoxSidebar(*extension)) {
-    return;
-  }
-  const base::DictValue* const sidebar =
-      extension->manifest()->available_values().FindDict(kFirefoxSidebarAction);
-  if (sidebar && sidebar->FindBool("open_at_install").value_or(true)) {
+  // An update can take the sidebar away.
+  if (HasFirefoxSidebar(*extension)) {
     ShowFirefoxSidebar(*window_, extension->id());
   }
 }
