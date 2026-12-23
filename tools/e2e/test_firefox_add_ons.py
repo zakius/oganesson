@@ -9877,5 +9877,79 @@ class FirefoxBrowserObjectTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxRedeclaredTopTest(FirefoxTest):
+    """A content script that declares `top` or another name of the window's own
+    at its top level (dubna#102), as Save Screenshot's does: in Firefox its
+    global is a sandbox, where such a name is free."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_content_script(self):
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['first.js', 'strict.js', 'last.js',
+                                                  'throws.js']}]},
+            files={
+                'first.js': """let left, top, width, height = 0;
+                    var shared = "a var";
+                    var runs = (window.runs || 0) + 1;
+                    function read() { return [typeof top, height]; }
+                    top = 5;
+                    const location = "mine";
+                    browser.test.sendMessage("first", [top, location, read()]);""",
+                'strict.js': """// A comment before the directive.
+                    "use strict";
+                    const document = "mine";
+                    browser.test.sendMessage("strict",
+                        [document, (function() { return this === undefined; })()]);""",
+                'last.js': """browser.test.sendMessage("last",
+                    [shared, runs, read(), top === window.top, document.title, location.pathname]);
+                    // The end""",
+                'throws.js': 'throw new Error("own error");',
+            })
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertEqual(extension.await_message('first'), [5, 'mine', ['number', 0]])
+        self.assertEqual(extension.await_message('strict'), ['mine', True])
+        self.assertEqual(extension.await_message('last'),
+                         ['a var', 1, ['number', 0], True, 'page', '/page'])
+
+        # Only the script's own error is reported, and once.
+        page.call('Runtime.enable')
+        errors = wait_for(lambda: page.eval('1') and [
+            event['params']['exceptionDetails'].get('exception', {}).get('description', '')
+            for event in page.events if event.get('method') == 'Runtime.exceptionThrown'],
+            what="the script's own error")
+        self.assertEqual([error.splitlines()[0] for error in errors], ['Error: own error'])
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_execute_script(self):
+        """The result of a script that runs again, and a script's own error,
+        which must not run it again."""
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'http://example.com/*']},
+            background=JS("""async function background() {
+              const loaded = new Promise(done => browser.tabs.onUpdated.addListener((id, info, tab) => {
+                if (info.status === "complete" && tab.url === "http://example.com/page") {
+                  done(id);
+                }
+              }));
+              browser.tabs.create({url: "http://example.com/page"});
+              const id = await loaded;
+              const run = code => browser.tabs.executeScript(id, {code});
+              browser.test.assertDeepEq([7], await run("let top = 7; top"), "the result");
+              await run("var count = (window.count || 0) + 1; throw new Error('own error');")
+                .catch(() => {});
+              browser.test.assertDeepEq([1], await run("count"), "the script that threw ran once");
+              await browser.tabs.remove(id);
+              browser.test.notifyPass("executed");
+            }"""))
+        extension.startup()
+        extension.await_finish('executed')
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
