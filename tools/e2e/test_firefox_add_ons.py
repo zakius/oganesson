@@ -7070,6 +7070,81 @@ class FirefoxHistoryTitleTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxTopSitesTest(FirefoxTest):
+    """topSites.get() with Firefox's options (dubna#211), and tabs.update()'s
+    loadReplace."""
+
+    hosts = ('example.com', 'www.example.com', 'example.org')
+    routes = {
+        '/one': (200, {'Content-Type': 'text/html'}, b'<title>one</title>'),
+        '/two': (200, {'Content-Type': 'text/html'}, b'<title>two</title>'),
+    }
+
+    def visit(self, page, url, times):
+        # Only an address typed in, or a bookmark's, counts as a top site.
+        for _ in range(times):
+            page.call('Page.navigate', url=url, transitionType='typed')
+            self.wait_url(page, url)
+
+    def wait_url(self, page, url):
+        wait_for(lambda: page.eval("document.readyState == 'complete' && location.href") == url,
+                 what=f'{url} to load')
+
+    def test_options(self):
+        page = self.open_tab('about:blank')
+        self.visit(page, 'http://example.com/one', 3)
+        self.visit(page, 'http://www.example.com/two', 2)
+        self.visit(page, 'http://example.org/one', 1)
+        self.browser.close_target(page)
+
+        extension = self.load_extension(
+            manifest={'permissions': ['topSites']},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async options => {
+                const sites = options ? await browser.topSites.get(options)
+                                      : await browser.topSites.get();
+                browser.test.sendMessage("sites", sites);
+              });
+            }"""))
+        extension.startup()
+
+        def sites(options=None):
+            extension.send_message(options)
+            return extension.await_message('sites')
+
+        one = {'type': 'url', 'url': 'http://example.com/one', 'title': 'one', 'favicon': None}
+        two = {'type': 'url', 'url': 'http://www.example.com/two', 'title': 'two', 'favicon': None}
+        other = {'type': 'url', 'url': 'http://example.org/one', 'title': 'one', 'favicon': None}
+        # The visits reach the history a moment after the page has loaded.
+        wait_for(lambda: len(sites({'onePerDomain': False})) == 3, what='the visits')
+        self.assertEqual(sites(), [one, other])
+        self.assertEqual(sites({'onePerDomain': False, 'includeBlocked': True, 'limit': 100}),
+                         [one, two, other])
+        self.assertEqual(sites({'providers': ['places'], 'limit': 1}), [one])
+        extension.unload()
+
+    def test_load_replace(self):
+        extension = self.load_extension(
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async (url, loadReplace) => {
+                const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                await browser.tabs.update(tab.id, {url, loadReplace});
+              });
+            }"""))
+        extension.startup()
+        first, second = 'http://example.com/one', 'http://example.com/two'
+        page = self.open_tab(first)
+        entries = page.eval('history.length')
+        extension.send_message(second, False)
+        self.wait_url(page, second)
+        self.assertEqual(page.eval('history.length'), entries + 1)
+        extension.send_message(first, True)
+        self.wait_url(page, first)
+        self.assertEqual(page.eval('history.length'), entries + 1)
+        self.browser.close_target(page)
+        extension.unload()
+
+
 class FirefoxNotificationsTest(FirefoxTest):
     """What Firefox's test_ext_notifications.html doesn't check of a
     notification that Chromium refuses (dubna#77): options that don't fit the
