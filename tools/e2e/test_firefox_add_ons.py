@@ -1648,6 +1648,58 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxSearchTest(FirefoxTest):
+    """search.get() and search.search() (dubna#72): the engines, the default
+    among them, and a search with a named one. The add-on cancels the searches,
+    so none reaches the network."""
+
+    def test_search(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['search', 'webRequest', 'webRequestBlocking', '<all_urls>']},
+            background=JS("""async function background() {
+              let searched;
+              browser.webRequest.onBeforeRequest.addListener(({url, tabId}) => {
+                if (url.includes("climbquery")) {
+                  searched({host: new URL(url).hostname, tabId});
+                  return {cancel: true};
+                }
+              }, {urls: ["<all_urls>"], types: ["main_frame"]}, ["blocking"]);
+              const search = properties => new Promise((resolve, reject) => {
+                searched = resolve;
+                browser.search.search({query: "climbquery", ...properties}).catch(reject);
+              });
+              const error = properties => browser.search.search(
+                {query: "climbquery", ...properties}).then(() => null, e => e.message);
+
+              const engines = await browser.search.get();
+              const byDefault = engines.find(engine => engine.isDefault);
+              const other = engines.find(engine => !engine.isDefault);
+              const tab = await browser.tabs.create({url: "about:blank"});
+              browser.test.sendMessage("result", {
+                engines,
+                tab: tab.id,
+                unnamed: await search({}),
+                byDefault: await search({engine: byDefault.name}),
+                other: await search({engine: other.name, tabId: tab.id}),
+                unknown: await error({engine: "No such engine"}),
+                both: await error({tabId: tab.id, disposition: "NEW_TAB"}),
+              });
+            }"""))
+        extension.startup()
+        result = extension.await_message('result')
+        self.assertEqual([e['isDefault'] for e in result['engines']].count(True), 1)
+        for engine in result['engines']:
+            self.assertTrue(engine['name'])
+            self.assertRegex(engine.get('favIconUrl', 'data:'), '^(data|https?):')
+        self.assertEqual(result['unnamed']['host'], result['byDefault']['host'])
+        self.assertNotEqual(result['unnamed']['tabId'], result['tab'])
+        self.assertNotEqual(result['other']['host'], result['byDefault']['host'])
+        self.assertEqual(result['other']['tabId'], result['tab'])
+        self.assertEqual(result['unknown'], 'No such engine was not found')
+        self.assertEqual(result['both'], "Cannot set both 'disposition' and 'tabId'")
+        extension.unload()
+
+
 class FirefoxNativeMessagingErrorsTest(FirefoxTest):
     """Native messaging's errors (dubna#352) that Firefox's
     test_ext_native_messaging.js doesn't check: sendNativeMessage() to an
