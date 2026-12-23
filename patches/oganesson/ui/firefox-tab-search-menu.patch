@@ -12,7 +12,7 @@
                  data-index="${index}" @click="${this.onItemClick_}"
                  @close="${this.onItemClose_}" @focus="${this.onItemFocus_}"
                  @keydown="${this.onItemKeydown_}"
-+                @contextmenu="${this.onItemContextMenu_}"
++                @contextmenu="${this.onItemContextmenu_}"
                  aria-setsize="${this.selectableItemCount_()}"
                  aria-posinset="${this.itemIndexToTabIndex_(index) + 1}"
                  role="option" tabindex="0">
@@ -20,7 +20,7 @@
                  data-index="${index}" aria-label="${this.ariaLabel_(item)}"
                  @click="${this.onItemClick_}" @close="${this.onItemClose_}"
                  @focus="${this.onItemFocus_}" @keydown="${this.onItemKeydown_}"
-+                @contextmenu="${this.onItemContextMenu_}"
++                @contextmenu="${this.onItemContextmenu_}"
                  aria-setsize="${this.selectableItemCount_()}"
                  aria-posinset="${this.itemIndexToTabIndex_(index) + 1}"
                  role="option" tabindex="0">
@@ -32,7 +32,7 @@
  
 +  // oganesson: the tab strip's menu of the row's tab. A split view's row has
 +  // two tabs: the active one, or else the first, is the menu's.
-+  protected onItemContextMenu_(e: MouseEvent) {
++  protected onItemContextmenu_(e: MouseEvent) {
 +    const item =
 +        (e.currentTarget as TabSearchItemElement | TabSearchSplitItemElement)
 +            .data;
