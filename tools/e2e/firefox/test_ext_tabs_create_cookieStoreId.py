@@ -1,10 +1,9 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_tabs_create_cookieStoreId.html.
 
-The add-ons' code is Firefox's, as it is, but for the container's ID:
-Firefox's first container, firefox-container-1, is Personal here,
-firefox-container-personal, and the add-on's page has `chrome-extension:`
-where Firefox has `moz-extension:`. https://example.com/ is a local server
+The add-ons' code is Firefox's, as it is, but the add-on's page has
+`chrome-extension:` where Firefox has `moz-extension:`. Firefox's first
+container, firefox-container-1, is Personal here too. https://example.com/ is a local server
 here.
 
 Firefox's permanent private browsing (the pref
@@ -35,31 +34,31 @@ VALID_TEST_CASES = [
     {
         'description': 'no explicit URL',
         'createProperties': {
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreId': 'firefox-container-personal',
+        'expectedCookieStoreId': 'firefox-container-1',
     },
     {
         'description': 'pass explicit url',
         'createProperties': {
             'url': 'about:blank',
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreId': 'firefox-container-personal',
+        'expectedCookieStoreId': 'firefox-container-1',
     }, {
         'description': 'pass explicit not-blank url',
         'createProperties': {
             'url': 'https://example.com/',
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreId': 'firefox-container-personal',
+        'expectedCookieStoreId': 'firefox-container-1',
     }, {
         'description': 'pass extension page url',
         'createProperties': {
             'url': 'blank.html',
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreId': 'firefox-container-personal',
+        'expectedCookieStoreId': 'firefox-container-1',
     }
 ]
 
@@ -128,7 +127,7 @@ class TabsCreateCookieStoreIdTest(FirefoxTest):
     def test_01_no_cookies_permission(self):
         self.run_extension(JS(r'''async function background() {
       await browser.test.assertRejects(
-        browser.tabs.create({ cookieStoreId: "firefox-container-personal" }),
+        browser.tabs.create({ cookieStoreId: "firefox-container-1" }),
         /No permission for cookieStoreId/,
         "cookieStoreId requires cookies permission"
       );
@@ -174,7 +173,7 @@ class TabsCreateCookieStoreIdPermaPrivateTest(FirefoxTest):
             },
             background=JS(r'''async function background() {
       await browser.test.assertRejects(
-        browser.tabs.create({ cookieStoreId: "firefox-container-personal" }),
+        browser.tabs.create({ cookieStoreId: "firefox-container-1" }),
         /Contextual identities are unavailable in permanent private browsing mode/,
         "cookieStoreId cannot be a container tab ID in perma-private browsing mode"
       );

@@ -4,6 +4,16 @@
 # enablement fits, as Send to device does. With Settings' "Ask every time", a click on the New
 # Tab button (tab_strip.cc, and shared/new_tab_button.cc for the vertical strip) shows the menu of
 # containers instead.
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -89,6 +89,7 @@
+     "close_weight500_custom.icon",
+     "code.icon",
+     "computer_custom.icon",
++    "container_robot.icon",
+     "content_cut.icon",
+     "content_paste.icon",
+     "contract.icon",
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 @@ -137,6 +137,7 @@

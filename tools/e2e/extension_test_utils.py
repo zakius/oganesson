@@ -32,10 +32,10 @@ A test class's `hosts` and `routes` stand for Firefox's test servers, and
 The add-on's pages, background and content scripts get Firefox's `browser.test`
 (`assertEq`, `assertTrue`, `assertFalse`, `assertDeepEq`, `assertThrows`,
 `assertRejects`, `sendMessage`, `onMessage`, `notifyPass`, `notifyFail`,
-`succeed`, `fail`, `log`), from TEST_API, which follows Firefox's ext-test.js;
-so do the scripts it registers (`contentScripts.register`,
-`scripting.registerContentScripts`) and those it injects with
-`tabs.executeScript`.
+`succeed`, `fail`, `log`, `withHandlingUserInput`), from TEST_API, which
+follows Firefox's ext-test.js; so do the scripts it registers
+(`contentScripts.register`, `scripting.registerContentScripts`) and those it
+injects with `tabs.executeScript`.
 It reports to the test through console messages, which the browser's log
 keeps (a private window's, which it doesn't, through DevTools: watch()), and
 `extension.send_message()` reaches its background, pages and content scripts
@@ -118,6 +118,12 @@ TEST_API = r'''(() => {
   const assertEq = (eq, msg, expected, actual) =>
     report("test-eq", eq, String(msg), expected, actual, new Error().stack);
 
+  // withHandlingUserInput()'s functions, which DevTools calls with a user
+  // gesture (Extension.run_with_user_input()): a page can't give itself one.
+  const userInputs = new Map();
+  globalThis.__fxtestUserInput = id => {
+    userInputs.get(id)?.();
+  };
   const listeners = new Map();
   globalThis.__fxtestDeliver = args => {
     for (const listener of listeners.values()) {
@@ -206,6 +212,17 @@ TEST_API = r'''(() => {
                    `Function threw, expecting error to match '${expected}', ${message}`);
       }
     },
+    withHandlingUserInput(callback) {
+      // The message that asks for it may have brought a gesture
+      // (FirefoxTest.send_message_with_user_input()).
+      if (navigator.userActivation?.isActive) {
+        callback();
+        return;
+      }
+      const id = String(Math.random());
+      userInputs.set(id, callback);
+      report("user-input", id);
+    },
     onMessage: {
       addListener(callback) {
         listeners.set(callback, (...args) => {
@@ -271,6 +288,30 @@ TEST_API = r'''(() => {
       }
       const run = () => executeScript.apply(this, args);
       return executeScript.call(this, ...(withTab ? [args[0]] : []), ours).then(run, run);
+    };
+  }
+  // And with scripting.executeScript(): first of the add-on's files, or in a
+  // call of its own before a function that uses browser.test.
+  const executeInjection = globalThis.browser?.scripting?.executeScript;
+  if (executeInjection) {
+    browser.scripting.executeScript = function (injection, ...rest) {
+      const {files, func, target, world, injectImmediately} = injection || {};
+      if (world === "MAIN") {
+        return executeInjection.call(this, injection, ...rest);
+      }
+      if (Array.isArray(files) && files.length) {
+        const withApi = {...injection, files: ["/%FILE%", ...files]};
+        return executeInjection.call(this, withApi, ...rest);
+      }
+      const run = () => executeInjection.call(this, injection, ...rest);
+      if (!/\bbrowser\.test\b/.test(String(func))) {
+        return run();
+      }
+      const ours = {target, files: ["/%FILE%"]};
+      if (injectImmediately !== undefined) {
+        ours.injectImmediately = injectImmediately;
+      }
+      return executeInjection.call(this, ours).then(run, run);
     };
   }
   // The background has loaded: a page's load event, or the end of a
@@ -351,14 +392,14 @@ def generate_files(manifest, background, files):
     if 'manifest.json' in files:
         manifest = json.loads(files['manifest.json'])
     # The test API, before the add-on's own scripts.
-    worker = manifest.get('background', {}).get('service_worker')
+    worker = (manifest.get('background') or {}).get('service_worker')
     if worker:
         module = manifest['background'].get('type') == 'module'
         manifest['background']['service_worker'] = 'fxtest-worker.js'
         files['fxtest-worker.js'] = (
             f'import "/{TEST_API_FILE}"; import "/{worker}"; __fxtestReady();' if module else
             f'importScripts("/{TEST_API_FILE}", "/{worker}"); __fxtestReady();')
-    if manifest.get('background', {}).get('scripts'):
+    if (manifest.get('background') or {}).get('scripts'):
         manifest['background']['scripts'].insert(0, TEST_API_FILE)
     for script in manifest.get('content_scripts', []):
         if script.get('js'):
@@ -421,7 +462,7 @@ class Extension:
         # Only a loaded add-on is one that the test's end removes.
         self.state = 'running'
         self.test.extensions.append(self)
-        if 'background' in self.manifest:
+        if self.has_background():
             self.test.wait_reports(lambda: self.ready, 'the background to load')
         if spanning and self.permanent:
             self.allow_in_incognito(folder)
@@ -444,8 +485,14 @@ class Extension:
                       f'{{extensionId: {json.dumps(self.id)}, incognitoAccess: true}})')
         finally:
             self.test.browser.close_target(page)
-        if 'background' in self.manifest:
+        if self.has_background():
             self.test.wait_reports(lambda: self.ready, 'the background to load again')
+
+    def has_background(self):
+        """Whether the manifest's background names something to load: an empty
+        one (`{}`, `{"scripts": []}`, null) is allowed."""
+        background = self.manifest.get('background') or {}
+        return any(background.get(key) for key in ('scripts', 'page', 'service_worker'))
 
     def handle(self, kind, args):
         if kind == 'ready':
@@ -460,10 +507,25 @@ class Extension:
         elif kind == 'test-done':
             self.test.check(args[0], args[1], self.token)
             self.done.append(args[1] if len(args) > 1 else None)
+        elif kind == 'user-input':
+            self.run_with_user_input(*args)
         elif kind == 'test-message' and args and args[0] in self.handlers:
             self.handlers[args[0]](*args[1:])
         elif kind == 'test-message':
             self.messages.append(args)
+
+    def run_with_user_input(self, function):
+        """browser.test.withHandlingUserInput(): runs the page's `function`.
+        Firefox runs it at once; here it runs a moment later, when the test
+        reads the page's report, so its caller goes on before it."""
+        prefix = f'chrome-extension://{self.id}/'
+        for target in self.test.browser.targets():
+            if target['url'].startswith(prefix):
+                page = Page(target)
+                try:
+                    page.eval(f'globalThis.__fxtestUserInput?.({json.dumps(function)})')
+                finally:
+                    page.close()
 
     def on_message(self, name, callback):
         """Firefox's onMessage(): `callback` gets each `name` message's
@@ -490,25 +552,41 @@ class Extension:
     def send_message(self, *args):
         """test.onMessage in the add-on's background, pages and content
         scripts."""
-        prefix = f'chrome-extension://{self.id}/'
         expression = f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})'
         for target in self.test.browser.targets():
-            ours = target['url'].startswith(prefix)
-            # A "webview" is an options page in the chrome://extensions dialog.
-            if ours and target['type'] in ('background_page', 'service_worker', 'page', 'other',
-                                           'webview'):
-                page = Page(target)
-                try:
-                    page.eval(expression, gesture=False)
-                finally:
-                    page.close()
-            elif not ours and target['type'] in ('page', 'iframe'):
-                page = Page(target)
-                try:
-                    for context in self.content_script_contexts(page):
+            try:
+                self.deliver(target, expression)
+            except ConnectionError:
+                # The page closed since the list was made, or the message closed it:
+                # a popup, or an add-on that uninstalls itself.
+                pass
+
+    def deliver(self, target, expression):
+        """Evaluates `expression` in the add-on's page `target`, or in the
+        add-on's content scripts of another page."""
+        prefix = f'chrome-extension://{self.id}/'
+        ours = target['url'].startswith(prefix)
+        # A "webview" is an options page in the chrome://extensions dialog, and
+        # an "iframe" a devtools page, or a panel of one.
+        if ours and target['type'] in ('background_page', 'service_worker', 'page', 'other',
+                                       'webview', 'iframe'):
+            page = Page(target)
+            try:
+                page.eval(expression, gesture=False)
+            finally:
+                page.close()
+        elif not ours and target['type'] in ('page', 'iframe'):
+            page = Page(target)
+            try:
+                for context in self.content_script_contexts(page):
+                    try:
                         page.call('Runtime.evaluate', expression=expression, contextId=context)
-                finally:
-                    page.close()
+                    except RuntimeError as error:
+                        # The page navigated meanwhile.
+                        if 'Cannot find context' not in str(error):
+                            raise
+            finally:
+                page.close()
 
     def content_script_contexts(self, page):
         """The add-on's content scripts' worlds in `page`'s frames: Runtime.enable
@@ -536,6 +614,19 @@ class Extension:
                                  for t in self.test.browser.targets()),
                  timeout=60, what='the event page to stop')
 
+    def crash_background(self):
+        """crashExtensionBackground(): the renderer of the background page
+        crashes, as DevTools sends the page to chrome://crash."""
+        page = self.test.browser.extension_background(self.id)
+        try:
+            page.call('Page.navigate', url='chrome://crash')
+        finally:
+            page.close()
+        wait_for(lambda: not any(t['id'] == page.id for t in self.test.browser.targets()),
+                 what='the crashed background to go')
+        # The renderer logs its crash, which the test expects.
+        self.test.browser.new_fatal_lines()
+
     def wakeup_background(self):
         """wakeupBackground(): the stopped event page starts again, as an
         add-on page's runtime.getBackgroundPage() starts it; here the page is
@@ -548,6 +639,20 @@ class Extension:
         finally:
             self.test.browser.close_target(page)
 
+    def set_enabled(self, enabled):
+        """addon.disable() and addon.enable(): the user's switch in
+        chrome://extensions. An enabled add-on's background runs again: a
+        persistent one at once, an event page as wakeup_background() starts it."""
+        page = self.test.open_tab('chrome://extensions')
+        try:
+            page.eval(f'chrome.management.setEnabled({json.dumps(self.id)}, {json.dumps(enabled)})')
+        finally:
+            self.test.browser.close_target(page)
+        persistent = self.manifest['manifest_version'] == 2 and (
+            self.manifest.get('background') or {}).get('persistent', True)
+        if enabled and self.has_background() and not persistent:
+            self.wakeup_background()
+
     def flush(self):
         """Waits until the background's reports so far are in the log: the
         page reports once more, and its reports come in order."""
@@ -558,7 +663,10 @@ class Extension:
         if target:
             page = Page(target)
             try:
-                page.eval('globalThis.__fxtestFlush && __fxtestFlush()', gesture=False)
+                # A background that has just started may have no test API yet.
+                wait_for(lambda: page.eval('!!globalThis.__fxtestFlush && (__fxtestFlush(), true)',
+                                           gesture=False),
+                         what="the background's test API")
             finally:
                 page.close()
             self.test.wait_reports(lambda: self.flushed, "the background's reports", 10)
@@ -609,6 +717,15 @@ class Extension:
                                   'message queue is empty')
 
 
+def no_https_upgrades(browser_args):
+    """`browser_args` without Chromium's HTTPS upgrades. The browser reads only
+    the last --disable-features, so this adds to the one there is."""
+    disabled = [arg for arg in browser_args if arg.startswith('--disable-features=')]
+    features = [arg.partition('=')[2] for arg in disabled] + ['HttpsUpgrades']
+    return (*(arg for arg in browser_args if arg not in disabled),
+            f'--disable-features={",".join(features)}')
+
+
 class FirefoxTest(BrowserTest):
     """A Firefox test file: one browser, and the add-ons its tasks load. Its
     tests are Firefox's add_task() functions, in order (test_01_..., test_02_...)."""
@@ -629,7 +746,7 @@ class FirefoxTest(BrowserTest):
         # Developer mode, without which the browser disables an unpacked
         # add-on that reloads (allow_in_incognito()).
         cls.prefs = {**DEVELOPER_MODE, **(cls.prefs or {})}
-        cls.server = Server(cls.routes) if cls.routes else None
+        cls.server = Server(cls.routes) if cls.routes or cls.hosts else None
         rules = [f'MAP {host} 127.0.0.1:{cls.server.port}' for host in cls.hosts]
         rules += cls.host_rules
         if rules:
@@ -637,7 +754,9 @@ class FirefoxTest(BrowserTest):
         if cls.hosts:
             # The servers speak plain HTTP, as Firefox's do: no HTTPS-Only
             # Mode, which this browser has on, nor Chromium's HTTPS-First
-            # Mode in private windows.
+            # Mode in private windows, nor its silent try of https:// first
+            # (HttpsUpgrades), whose requests an add-on sees.
+            cls.browser_args = no_https_upgrades(cls.browser_args)
             cls.prefs = {'https_only_mode_enabled': False,
                          'https_first_mode_incognito_enabled': False, **cls.prefs}
         super().setUpClass()
@@ -710,21 +829,46 @@ class FirefoxTest(BrowserTest):
         extension.unload()
         return {'error': None, 'errors': warnings}
 
-    def restart_browser(self):
+    def restart_browser(self, *urls):
         """AddonTestUtils.promiseRestartManager(): the browser restarts, with
         the add-ons loaded with use_addon_manager='permanent'. The others go,
-        as Firefox's temporary add-ons do."""
+        as Firefox's temporary add-ons do. The browser opens `urls` as it
+        starts, from its command line: the earliest requests a test can make."""
         self.browser.quit()
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]
         if self.permanent:
             self.browser.args.append(
                 '--load-extension=' + ','.join(str(folder) for folder in self.permanent))
+        args = self.browser.args
+        self.browser.args = [*args, *urls]
         self.browser.start()
+        self.browser.args = args  # A later restart doesn't open them again.
+        self.forget_temporary_extensions()
+
+    def forget_temporary_extensions(self):
         for extension in [e for e in self.extensions if not e.permanent]:
             extension.state = 'unloaded'
             self.extensions.remove(extension)
             self.unloaded.append(extension)
+
+    def restart_from_profile(self):
+        """restart_browser(), which starts the permanent add-ons from the
+        profile, as unpacked ones (location 4), the way installed add-ons
+        start: --load-extension would install them again, and an install drops
+        the content scripts an add-on has registered and what it changed in
+        its static declarativeNetRequest rulesets. The browser starts a
+        persistent background only; wakeup_background() starts an event page."""
+        self.browser.quit()
+        path = self.browser.profile / 'Default/Preferences'
+        prefs = json.loads(path.read_text())
+        for folder in self.permanent:
+            prefs['extensions']['settings'][extension_id(folder)]['location'] = 4
+        path.write_text(json.dumps(prefs))
+        self.browser.args = [arg for arg in self.browser.args
+                             if not arg.startswith('--load-extension=')]
+        self.browser.start()
+        self.forget_temporary_extensions()
 
     def check(self, passed, message, token=None):
         """An assertion of the add-on's (reported under `token`): a failed one
@@ -766,6 +910,31 @@ class FirefoxTest(BrowserTest):
         target's own frames: an out-of-process frame is a target of its own."""
         page.call('Runtime.enable')
         self.watched.append(page)
+
+    def send_message_with_user_input(self, extension, done, *args):
+        """withHandlingUserInput(): `args` reach test.onMessage in the add-on's
+        background with a user gesture, and the user allows the prompt that the
+        add-on's permissions.request() shows, until the add-on sends the
+        message `done`."""
+        page = self.browser.extension_background(extension.id)
+        try:
+            page.eval(f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})')
+        finally:
+            page.close()
+
+        # The prompt ignores clicks for a moment after it shows (Chromium's
+        # InputEventActivationProtector), so Allow is clicked until then.
+        def answered():
+            self.read_reports()
+            if any(m and m[0] == done for m in extension.messages):
+                return True
+            buttons = [view for view in self.browser.views('MdTextButton', Text='Allow')
+                       if view.visible]
+            if buttons:
+                self.browser.click_view(buttons[0])
+            return False
+        wait_for(answered, interval=0.5, what=f'the message {done!r}')
+        return extension.await_message(done)
 
     def console_reports(self, page):
         """The reports in `page`'s console since the last call."""

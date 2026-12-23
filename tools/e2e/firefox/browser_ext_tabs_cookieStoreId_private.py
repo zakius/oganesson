@@ -1,9 +1,8 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_cookieStoreId_private.js.
 
-The add-on's code is Firefox's, as it is, but for the container's ID:
-Firefox's first container, firefox-container-1, is Personal here,
-firefox-container-personal.
+The add-on's code is Firefox's, as it is. Firefox's first container,
+firefox-container-1, is Personal here too.
 
 Firefox runs the test in permanent private browsing mode (its test
 manifest's pref browser.privatebrowsing.autostart). Here that is the
@@ -36,7 +35,7 @@ class TabsCookieStoreIdPrivateTest(FirefoxTest):
       );
       await browser.test.assertRejects(
         browser.tabs.create({
-          cookieStoreId: "firefox-container-personal",
+          cookieStoreId: "firefox-container-1",
           windowId: win.id,
         }),
         /Illegal to set non-private cookieStoreId in a private window/,

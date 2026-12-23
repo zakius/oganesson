@@ -334,6 +334,24 @@ class FirefoxSyncTest(SyncTestBase):
         self.sync_now(page)
         self.assertIn('separator012', self.firefox_record('unfiled')['children'])
 
+    def test_5b2_local_separators_stay_here(self):
+        # A Firefox add-on's separator, a bookmark with this URL and title, would
+        # reach Firefox as a bookmark. The bookmark after it syncs.
+        marks = self.browser.new_tab('chrome://bookmarks')
+        wait_for(lambda: marks.eval('!!chrome.bookmarks'), what='chrome://bookmarks')
+        after = 'https://after-separator.example/'
+        marks.eval(f'''(async () => {{
+          await chrome.bookmarks.create({{parentId: "1", title: "──────────", url: "data:"}});
+          await chrome.bookmarks.create({{parentId: "1", title: "After", url: "{after}"}});
+        }})()''')
+        page = self.settings('/people', 'settings-people-page')
+        for _ in range(2):
+            self.sync_now(page)
+            self.assertIn(after, self.firefox_bookmarks())
+            self.assertNotIn('data:', self.firefox_bookmarks())
+            self.assertEqual(marks.eval(
+                'chrome.bookmarks.search({url: "data:"}).then(found => found.length)'), 1)
+
     def firefox_history(self):
         bundle = self.fake.bundle('history')
         return {bso['id']: json.loads(decrypt(bundle, bso['payload']))

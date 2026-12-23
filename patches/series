@@ -60,6 +60,8 @@ oganesson/core/browser-traffic.patch
 ../dubna/patches/ublock-filter-data-writes.patch
 ../dubna/patches/ublock-buffer-growth.patch
 ../dubna/patches/ublock-empty-updates.patch
+../dubna/patches/ublock-wasm.patch
+../dubna/patches/ublock-html-filtering.patch
 ../dubna/patches/unlimited-storage-quota.patch
 ../dubna/patches/blocked-subframe-empty.patch
 ../dubna/patches/blocked-subframe-process.patch
@@ -76,6 +78,7 @@ oganesson/settings/tab-close-buttons-settings.patch
 oganesson/ui/app-window-modal-dialog.patch
 ../dubna/patches/containers.patch
 ../dubna/patches/firefox-add-ons.patch
+oganesson/ui/firefox-hidden-tabs.patch
 oganesson/core/containers.patch
 oganesson/core/plain-shortcut-commands.patch
 oganesson/ui/containers-menus.patch
@@ -86,6 +89,7 @@ oganesson/core/firefox-sidebar-action.patch
 oganesson/ui/firefox-page-action-button.patch
 oganesson/ui/firefox-bookmark-menus.patch
 oganesson/ui/firefox-tools-menu.patch
+oganesson/ui/firefox-tab-search-menu.patch
 oganesson/core/app-icon.patch
 oganesson/settings/app-icon-settings.patch
 oganesson/core/google-lens.patch
@@ -95,6 +99,7 @@ oganesson/core/cast-opt-in.patch
 oganesson/settings/cast-settings.patch
 oganesson/core/push-opt-in.patch
 ../dubna/patches/prerender-cross-origin-frames.patch
+../dubna/patches/page-preloading.patch
 ../dubna/patches/referrer-trim.patch
 ../dubna/patches/accept-language.patch
 oganesson/core/pgo-pinned-profile.patch

@@ -4,7 +4,7 @@ browser/components/extensions/test/browser/browser_ext_tabs_onUpdated_filter.js.
 mochi.test:8888 is a local server here, with a page at / and an article at
 /readerModeArticle.html. Firefox's containers 1 and 2 (userContextId) are
 Personal and Work; this browser has the same two first, as
-firefox-container-personal and firefox-container-work, so test_filter_cookieStoreId
+firefox-container-1 and firefox-container-2, so test_filter_cookieStoreId
 filters on Work's ID and opens its tabs in Personal and Work as the user
 does, from a link's "Open link in container" menu (add_tab())."""
 
@@ -284,7 +284,7 @@ class TabsOnUpdatedFilterTest(FirefoxTest):
                     browser.test.sendMessage("onUpdated", tab);
                   }
                 },
-                { cookieStoreId: "firefox-container-work" }
+                { cookieStoreId: "firefox-container-2" }
               );
               browser.test.sendMessage("ready");
             }'''))
@@ -297,7 +297,7 @@ class TabsOnUpdatedFilterTest(FirefoxTest):
         triggered_tab = ext.await_message('onUpdated')
         self.assertEqual(triggered_tab['url'], 'about:blank?2',
                          'The tab with the correct URL was triggered.')
-        self.assertEqual(triggered_tab['cookieStoreId'], 'firefox-container-work',
+        self.assertEqual(triggered_tab['cookieStoreId'], 'firefox-container-2',
                          'The tab with the correct cookieStoreId was triggered.')
 
         self.browser.close_target(tab1)

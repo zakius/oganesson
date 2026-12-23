@@ -17,7 +17,6 @@ updates the first, as updatedExtension does.
 
 Left out: updateSidebarCommand(), which Firefox skips with its new sidebar
 (sidebar.revamp), as it needs the old one's switcher menu.
-test_02_extension_sidebar_shortcuts needs the sidebar (zakius/oganesson#86).
 """
 
 from firefox import head
@@ -303,9 +302,11 @@ class CommandsUpdateTest(FirefoxTest):
         extension.startup()
         # The sidebar panel is shown in the initial window.
         extension.await_message('sidebar')
+        head.wait_sidebar(self, extension)
 
         # The sidebar panel is open by default, so let's just close it.
         self.browser.key('F1')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
 
         # Update shortcut.
         extension.send_message('updateShortcut', {

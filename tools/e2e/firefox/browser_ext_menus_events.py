@@ -13,9 +13,9 @@ add-on with the webNavigation permission (frame_id()). Firefox's popup is
 the add-on's popup (Browser.open_popup()), and its pageUrl the popup's
 chrome-extension: URL for Firefox's moz-extension: one. The page action's
 tasks right-click the page action's button (head.open_action_context_menu());
-the Tools menu's open the app menu's More tools (head.open_tools_menu()). This
-browser has no list of all tabs with a tab menu, Firefox's all-tabs panel:
-that task fails.
+the Tools menu's open the app menu's More tools (head.open_tools_menu()), and
+the all-tabs panel's right-clicks the tab's row in Tab Search
+(head.open_tab_search_context_menu()).
 An onShown info that a task doesn't expect at all, as when no menu fired
 it, ends the task at the next await.
 """
@@ -484,9 +484,9 @@ class MenusEventsTest(head.ContextMenuTest):
     # results in an event that is associated with the expected tab.
     def test_10_show_hide_tab_via_tab_panel(self):
         def open_tab_context_menu(context_tab):
-            raise AssertionError("this browser's list of all tabs has no tab menu")
+            head.open_tab_search_context_menu(self, PAGE)
 
-        self.show_hide_tab_menu(open_tab_context_menu, lambda: head.close_context_menu(self))
+        self.show_hide_tab_menu(open_tab_context_menu, lambda: head.close_tab_search(self))
 
     def test_11_show_hide_tools_menu(self):
         self.show_hide_event(

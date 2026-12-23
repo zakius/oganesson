@@ -1,14 +1,14 @@
 """Firefox's ContextualIdentityService, as the ports of its containers tests
 use it. This browser's containers are the user's list in Settings (the pref
-containers.list), and a container's userContextId is its id there, so its
-cookieStoreId is firefox-container-<id>. Firefox's site associations ("always
+containers.list), and a container's userContextId is a number made from its id
+there (dubna's FirefoxContainerStoreId()). Firefox's site associations ("always
 open this site in this container") are Traffic Control's rules for one site
 (containers.traffic_control). A test changes them on
 chrome://settings/containers, as the user does there."""
 
 import json
 
-from harness import wait_for
+from harness import Page, wait_for
 
 
 def get_pref(test, name):
@@ -62,3 +62,19 @@ def remove_site_association(test, site):
     rules = get_pref(test, 'containers.traffic_control')
     kept = [rule for rule in rules if rule['url_filter'] != '.' + site]
     set_pref(test, 'containers.traffic_control', kept)
+
+
+def open_link_in_container(test, page, selector, name):
+    """ExtensionTestUtils.loadContentPage(url, {userContextId}): the user opens
+    the link at `selector` in `page`, the active tab, in the container `name`,
+    from the link's context menu. The new tab, which may still be loading."""
+    before = {t['id'] for t in test.browser.targets()}
+    test.browser.click_element(page, selector, button=3)
+    for title in ('Open link in container', name):
+        test.browser.click_view(wait_for(
+            lambda title=title: next((item for menu in test.browser.menus() for group in menu
+                                      for item in group if item['Title'] == title), None),
+            what=f'the menu item "{title}"'))
+    return Page(wait_for(lambda: next((t for t in test.browser.targets()
+                                       if t['id'] not in before and t['type'] == 'page'), None),
+                         what='the new tab'))

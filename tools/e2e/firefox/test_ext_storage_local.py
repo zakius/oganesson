@@ -5,10 +5,10 @@ The add-ons' code is Firefox's, as it is. Firefox runs some tasks on each of
 its two storage.local backends, a JSON file and IndexedDB, which its pref
 extensions.webextensions.ExtensionStorageIDB.enabled picks. This browser has
 one backend, so each task runs on it: test_storage_local_file_backend and
-test_storage_local_idb_backend run the same checks, and the two
-getBytesInUse tasks expect each backend's own counts, the JSON file's
-(test_storage_local_file_get_bytes_in_use) and IndexedDB's, Firefox's
-default. Left out: test_local_cache_invalidation's notification
+test_storage_local_idb_backend run the same checks. It counts as Firefox's
+default, IndexedDB, does: test_storage_local_file_get_bytes_in_use, which
+expects the JSON file's counts, is left out. So is
+test_local_cache_invalidation's notification
 extension-invalidate-storage-cache, which drops Gecko's cache of the
 add-on's storage; the task's checks stay. Of head_storage.js, see
 head_storage.py."""
@@ -67,6 +67,3 @@ class StorageLocalTest(FirefoxTest):
 
     def test_06_storage_local_idb_get_bytes_in_use(self):
         head_storage.test_get_bytes_in_use(self, 'local', 'true')
-
-    def test_07_storage_local_file_get_bytes_in_use(self):
-        head_storage.test_get_bytes_in_use(self, 'local', 'false')

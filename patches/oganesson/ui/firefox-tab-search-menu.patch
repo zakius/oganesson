@@ -1,0 +1,139 @@
+# The tab strip's context menu on the rows of Tab Search, as Firefox's list of all tabs has it
+# (zakius/oganesson#148, dubna's webextensions/README.md): tab_search_tab_menu.h, on Chromium's
+# TabMenuModel and TabContextMenuController, with whose hooks in dubna's firefox-add-ons.patch
+# the add-ons' `tab` items and menus.onShown get the row's tab.
+# - tab_search_page.ts, tab_search_page.html.ts: a right click on the row of an open tab or an
+#   open split view.
+# - tab_search.mojom, tab_search_page_handler.{h,cc}: opens the menu.
+# - BUILD.gn: the new files.
+--- a/chrome/browser/resources/tab_search/tab_search_page.html.ts
++++ b/chrome/browser/resources/tab_search/tab_search_page.html.ts
+@@ -71,6 +71,7 @@
+                 data-index="${index}" @click="${this.onItemClick_}"
+                 @close="${this.onItemClose_}" @focus="${this.onItemFocus_}"
+                 @keydown="${this.onItemKeydown_}"
++                @contextmenu="${this.onItemContextmenu_}"
+                 aria-setsize="${this.selectableItemCount_()}"
+                 aria-posinset="${this.itemIndexToTabIndex_(index) + 1}"
+                 role="option" tabindex="0">
+@@ -93,6 +94,7 @@
+                 data-index="${index}" aria-label="${this.ariaLabel_(item)}"
+                 @click="${this.onItemClick_}" @close="${this.onItemClose_}"
+                 @focus="${this.onItemFocus_}" @keydown="${this.onItemKeydown_}"
++                @contextmenu="${this.onItemContextmenu_}"
+                 aria-setsize="${this.selectableItemCount_()}"
+                 aria-posinset="${this.itemIndexToTabIndex_(index) + 1}"
+                 role="option" tabindex="0">
+--- a/chrome/browser/resources/tab_search/tab_search_page.ts
++++ b/chrome/browser/resources/tab_search/tab_search_page.ts
+@@ -666,6 +666,25 @@
+     });
+   }
+ 
++  // oganesson: the tab strip's menu of the row's tab. A split view's row has
++  // two tabs: the active one, or else the first, is the menu's.
++  protected onItemContextmenu_(e: MouseEvent) {
++    const item =
++        (e.currentTarget as TabSearchItemElement | TabSearchSplitItemElement)
++            .data;
++    let tab;
++    if (item instanceof SplitViewData) {
++      tab = item.tabs?.find(half => half.active) ?? item.tabs?.[0];
++    } else if (item.type === TabItemType.OPEN_TAB) {
++      tab = item.tab;
++    }
++    if (tab) {
++      e.preventDefault();
++      this.apiProxy_.handler.showTabContextMenu(
++          tab.tabId, Math.round(e.clientX), Math.round(e.clientY));
++    }
++  }
++
+   protected onItemKeydown_(e: KeyboardEvent) {
+     if (e.key !== 'Enter' && e.key !== ' ') {
+       return;
+--- a/chrome/browser/ui/webui/tab_search/BUILD.gn
++++ b/chrome/browser/ui/webui/tab_search/BUILD.gn
+@@ -85,6 +85,12 @@
+     "//ui/webui",
+     "//url",
+   ]
++
++  # oganesson: the tab strip's menu on a tab's row.
++  sources += [ "tab_search_tab_menu.cc" ]
++  public += [ "tab_search_tab_menu.h" ]
++  public_deps += [ "//chrome/browser/ui/views/tabs/tab" ]
++  deps += [ "//chrome/browser/ui/tabs:tab_menu" ]
+ }
+ 
+ source_set("unit_tests") {
+--- a/chrome/browser/ui/webui/tab_search/tab_search.mojom
++++ b/chrome/browser/ui/webui/tab_search/tab_search.mojom
+@@ -264,6 +264,10 @@
+   // Switch to a specific tab.
+   SwitchToTab(SwitchToTabInfo switch_to_tab_info);
+ 
++  // oganesson: opens the tab strip's context menu of a tab at a point of the
++  // page.
++  ShowTabContextMenu(int32 tab_id, int32 x, int32 y);
++
+   // Open a recently closed tab or tab group.
+   OpenRecentlyClosedEntry(int32 session_id);
+ 
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
+@@ -81,6 +81,7 @@
+ #include "ui/base/models/image_model.h"
+ #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
+ #include "ui/color/color_provider.h"
++#include "ui/gfx/geometry/point.h"
+ #include "ui/gfx/image/image_skia.h"
+ 
+ namespace {
+@@ -397,6 +398,18 @@
+   }
+ }
+ 
++void TabSearchPageHandler::ShowTabContextMenu(int32_t tab_id,
++                                              int32_t x,
++                                              int32_t y) {
++  // The last menu goes first, so that a Firefox add-on gets its
++  // menus.onHidden before the next menu's onShown.
++  tab_menu_.reset();
++  if (tabs::TabInterface* const tab = GetTabInterface(tab_id)) {
++    tab_menu_ = std::make_unique<TabSearchTabMenu>(*web_ui_->GetWebContents(),
++                                                   *tab, gfx::Point(x, y));
++  }
++}
++
+ void TabSearchPageHandler::OpenRecentlyClosedEntry(int32_t session_id) {
+   sessions::TabRestoreService* tab_restore_service =
+       TabRestoreServiceFactory::GetForProfile(profile_);
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.h
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.h
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_group_theme.h"
+ #include "chrome/browser/ui/webui/tab_search/tab_search.mojom.h"
++#include "chrome/browser/ui/webui/tab_search/tab_search_tab_menu.h"
+ #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
+ #include "components/browser_apis/tab_strip/observation/tab_strip_api_batched_observer.h"
+ #include "components/browser_apis/tab_strip/tab_strip_api.mojom.h"
+@@ -90,6 +91,7 @@
+   void GetIsSplit(GetIsSplitCallback callback) override;
+   void SwitchToTab(
+       tab_search::mojom::SwitchToTabInfoPtr switch_to_tab_info) override;
++  void ShowTabContextMenu(int32_t tab_id, int32_t x, int32_t y) override;
+   void OpenRecentlyClosedEntry(int32_t session_id) override;
+   void ReplaceActiveSplitTab(int32_t replacement_tab_id) override;
+   void SaveRecentlyClosedExpandedPref(bool expanded) override;
+@@ -228,6 +230,9 @@
+   base::CallbackListSubscription hidden_tab_subscription_;
+ 
+   std::unique_ptr<tabs_api::TabStripServiceAggregator> aggregator_;
++
++  // The menu opened last on a tab's row.
++  std::unique_ptr<TabSearchTabMenu> tab_menu_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_TAB_SEARCH_TAB_SEARCH_PAGE_HANDLER_H_

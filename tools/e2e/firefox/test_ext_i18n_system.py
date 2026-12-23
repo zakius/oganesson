@@ -5,7 +5,7 @@ The add-on's code is Firefox's, as it is. Firefox's test expects the system's
 locales, which it reads from Gecko's OS preferences (mozIOSPreferences): on
 Linux, the locale of the environment. Here that is the browser's environment:
 LC_ALL, else LANG (the harness passes on no other), as a BCP 47 tag, or
-`en-US` when neither is set.
+`en-US-posix` when neither is set.
 
 As in Firefox, the content page loads before the add-on starts, and Firefox
 runs the add-on's content script in it: the port opens it at the same point."""
@@ -31,9 +31,9 @@ FILE_SAMPLE = b"""<!DOCTYPE HTML>
 def system_locales(env):
     """The environment's locale as Gecko's OS preferences give it."""
     value = env.get('LC_ALL') or env.get('LANG') or ''
-    # en_US.UTF-8@euro -> en-US
-    tag = value.split('.')[0].split('@')[0].replace('_', '-')
-    return [tag] if tag and tag not in ('C', 'POSIX') else ['en-US']
+    # en_US.UTF-8 -> en-US
+    tag = value.split('.')[0].replace('_', '-')
+    return [tag] if tag not in ('', 'C', 'POSIX') else ['en-US-posix']
 
 
 class I18nSystemTest(FirefoxTest):

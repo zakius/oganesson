@@ -71,6 +71,9 @@
   <message name="IDS_OGANESSON_CONTAINERS_COLOR_PURPLE" desc="Settings, Containers page: name of a container color, read by screen readers on its button.">
     Purple
   </message>
+  <message name="IDS_OGANESSON_CONTAINERS_COLOR_VIOLET" desc="Settings, Containers page: name of a container color, read by screen readers on its button.">
+    Violet
+  </message>
   <message name="IDS_OGANESSON_CONTAINERS_ICON_FINGERPRINT" desc="Settings, Containers page: name of a container icon, read by screen readers on its button. The names are those of Firefox Multi-Account Containers.">
     Fingerprint
   </message>
@@ -100,6 +103,9 @@
   </message>
   <message name="IDS_OGANESSON_CONTAINERS_ICON_FENCE" desc="Settings, Containers page: name of a container icon, read by screen readers on its button. The names are those of Firefox Multi-Account Containers.">
     Fence
+  </message>
+  <message name="IDS_OGANESSON_CONTAINERS_ICON_ROBOT" desc="Settings, Containers page: name of a container icon, read by screen readers on its button. The names are those of Firefox Multi-Account Containers.">
+    Robot
   </message>
   <message name="IDS_OGANESSON_CONTAINERS_DELETE_TITLE" desc="Settings, Containers page: title of the dialog that confirms deleting a container.">
     Delete <ph name="CONTAINER">$1<ex>Work</ex></ph>?

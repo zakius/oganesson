@@ -7,17 +7,12 @@ on the add-on's tab.html is a real click on the button in the tab
 input handler. closePageAction() closes the popup's page, and waits for its
 bubble, Chromium's ExtensionPopup, to go (head_pageAction.wait_popup_hidden()).
 Firefox's sidebar is the side panel, where an add-on's `sidebar_action` page
-is to show (zakius/oganesson#86): SidebarController.isOpen is a side panel
-(SidePanel) that shows.
+shows: SidebarController.isOpen is a side panel that shows
+(head.sidebar_is_open()).
 
 Firefox loads the add-on with `startupReason: "APP_STARTUP"`, so that its
-sidebar doesn't open at install; the harness has no startup reason, and loads
-the add-on as an install: not needed, as this browser's side panel doesn't
-open when an add-on installs.
-
-The add-on's sidebarAction checks need sidebarAction (zakius/oganesson#86):
-until then its background throws at `browser.sidebarAction`, and its "ready"
-never comes.
+sidebar doesn't open as at install: here the browser starts with the add-on
+(use_addon_manager='permanent').
 """
 
 from firefox import head, head_pageAction
@@ -25,16 +20,15 @@ from extension_test_utils import JS, FirefoxTest
 from harness import Page, wait_for
 
 
-def sidebar_is_open(test):
-    """SidebarController.isOpen: the side panel shows."""
-    return any(view.visible for view in test.browser.views('SidePanel'))
-
-
 def close_page_action(test, extension):
-    """closePageAction(): the add-on's popup closes."""
-    for target in head_pageAction.popup_targets(test, extension):
+    """closePageAction(): the add-on's popup closes. Its tab.html stays open."""
+    def panels():
+        return [target for target in head_pageAction.popup_targets(test, extension)
+                if target['url'].endswith('/panel.html')]
+    for target in panels():
         test.browser.close_target(Page(target))
-    head_pageAction.wait_popup_hidden(test, extension)
+    wait_for(lambda: head_pageAction.popup_view(test) is None and not panels(),
+             what="the add-on's popup to close")
 
 
 class OpenPanelTest(FirefoxTest):
@@ -79,6 +73,7 @@ class OpenPanelTest(FirefoxTest):
   }''')
 
         extension = self.load_extension(
+            use_addon_manager='permanent',
             background=background_script,
             manifest={
                 'browser_action': {
@@ -162,18 +157,18 @@ class OpenPanelTest(FirefoxTest):
         click('#openSidebarAction')
 
         self.browser.click_element(tab, '#closeSidebarAction')
-        wait_for(lambda: not sidebar_is_open(self), what='the sidebar to close')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
 
         click('#toggleSidebarAction')
-        wait_for(lambda: sidebar_is_open(self), what='the sidebar to open')
+        wait_for(lambda: head.sidebar_is_open(self), what='the sidebar to open')
         self.browser.click_element(tab, '#toggleSidebarAction')
-        wait_for(lambda: not sidebar_is_open(self), what='the sidebar to close')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
 
         click('#toggleSidebarAction')
-        wait_for(lambda: sidebar_is_open(self), what='the sidebar to open')
+        wait_for(lambda: head.sidebar_is_open(self), what='the sidebar to open')
 
         extension.send_message('window_close')
-        wait_for(lambda: not sidebar_is_open(self), what='the sidebar to close')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
 
         self.browser.close_target(tab)
         extension.unload()

@@ -6,6 +6,7 @@
 
 #include "chrome/common/extensions/api/side_panel.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/firefox_add_on.h"
 #include "extensions/common/manifest.h"
 #include "extensions/common/manifest_constants.h"
 
@@ -14,7 +15,8 @@ namespace extensions {
 bool IsFirefoxSidebar(const Extension& extension) {
   const base::DictValue& values = extension.manifest()->available_values();
   return values.FindDict(kFirefoxSidebarAction) &&
-         !values.contains(api::side_panel::ManifestKeys::kSidePanel);
+         (IsFirefoxAddOn(extension) ||
+          !values.contains(api::side_panel::ManifestKeys::kSidePanel));
 }
 
 std::unique_ptr<SidePanelInfo> ParseFirefoxSidebar(const Extension& extension,

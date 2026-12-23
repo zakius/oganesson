@@ -3,11 +3,12 @@ toolkit/components/extensions/test/xpcshell/test_proxy_info_results.js.
 
 The add-on's code is Firefox's, as it is. Gecko's proxy service, which the
 test asks for the proxies of a URL, is the browser's NetLog here
-(head_proxy.py): Chromium's proxies have no credentials, its SOCKS 5 proxy
-always resolves the host, and a proxy that fails stays out of use for 5
-minutes, where Firefox has the proxy's failoverTimeout. This browser has no
-FTP, so it resolves no proxy for an ftp: URL: Firefox's test then checks
-nothing."""
+(head_proxy.py), which shows neither a proxy's credentials nor its
+failoverTimeout, so the checks of these fail here; oganesson's
+FirefoxProxyLoginTest checks them at a proxy. A SOCKS 5 proxy always resolves
+the host, also without proxyDNS, where Firefox does it itself: on purpose, so
+that the local network sees no DNS query for it. This browser has no FTP, so it
+resolves no proxy for an ftp: URL: Firefox's test then checks nothing."""
 
 from extension_test_utils import JS
 from firefox.head_proxy import TRANSPARENT_PROXY_RESOLVES_HOST, ProxyTest, check_proxy_chain

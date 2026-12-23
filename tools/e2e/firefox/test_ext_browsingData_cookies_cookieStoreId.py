@@ -8,7 +8,7 @@ cookie stores here, which a helper add-on reaches with the cookies API: an
 add-on allowed in private windows, so that it reaches the private store too.
 A cookie's originAttributes take this browser's form, its store:
 {privateBrowsingId: 1} is firefox-private, and {userContextId: 1}, Firefox's
-container 1, is Personal, as this browser's first, firefox-container-personal.
+container 1, is Personal, as this browser's first, firefox-container-1.
 Services.cookies.add()'s result (nsICookieValidation's eOK, a Gecko
 internal) is whether cookies.set() stored the cookie.
 
@@ -38,7 +38,7 @@ COOKIE_CONTAINER = {
     'host': 'example.org',
     'name': 'test_cookie',
     'path': '/',
-    'storeId': 'firefox-container-personal',
+    'storeId': 'firefox-container-1',
 }
 
 BACKGROUND = JS(r'''function background() {
@@ -55,7 +55,7 @@ BACKGROUND = JS(r'''function background() {
 # Services.cookies for the test's steps: add(), cookieExists() and
 # removeAll(), on the stores of the cookies above.
 COOKIE_SERVICE = JS(r'''function background() {
-    const STORES = ["firefox-default", "firefox-private", "firefox-container-personal"];
+    const STORES = ["firefox-default", "firefox-private", "firefox-container-1"];
     browser.test.onMessage.addListener(async (msg, cookie) => {
       if (msg == "add") {
         let added = await browser.cookies.set({
@@ -141,7 +141,7 @@ class BrowsingDataCookiesCookieStoreIdTest(FirefoxTest):
             # Clear container cookie
             self.set_up_cookies()
 
-            extension.send_message(method, {'cookieStoreId': 'firefox-container-personal'})
+            extension.send_message(method, {'cookieStoreId': 'firefox-container-1'})
             extension.await_message('cookiesRemoved')
 
             ok(exists(COOKIE_NORMAL), 'Normal cookie was not removed')
@@ -162,7 +162,7 @@ class BrowsingDataCookiesCookieStoreIdTest(FirefoxTest):
             self.set_up_cookies()
 
             extension.send_message(method, {
-                'cookieStoreId': 'firefox-container-personal',
+                'cookieStoreId': 'firefox-container-1',
                 'hostnames': ['example.org'],
             })
             extension.await_message('cookiesRemoved')
@@ -175,7 +175,7 @@ class BrowsingDataCookiesCookieStoreIdTest(FirefoxTest):
             self.set_up_cookies()
 
             extension.send_message(method, {
-                'cookieStoreId': 'firefox-container-personal',
+                'cookieStoreId': 'firefox-container-1',
                 'hostnames': ['example.com'],
             })
             extension.await_message('cookiesRemoved')

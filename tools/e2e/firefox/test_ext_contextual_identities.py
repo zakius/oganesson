@@ -9,8 +9,8 @@ of test_contextualIdentity_with_permissions: the add-on's three checks that
 the API rejects while containers are off.
 
 Firefox's four default containers are this browser's first four, Personal,
-Work, Banking and Shopping. Their cookieStoreIds are firefox-container-personal
-and so on, which take the place of Firefox's firefox-container-1 and -2. The
+Work, Banking and Shopping, with Firefox's cookieStoreIds,
+firefox-container-1 to -4. The
 test's own changes of containers and site associations (Firefox's
 ContextualIdentityService) are the user's, in Settings (head_containers.py).
 Firefox's test reads the colors and icons that it expects from
@@ -326,18 +326,18 @@ class ContextualIdentitiesTest(FirefoxTest):
     let addedPromise = nextEvent();
     await browser.contextualIdentities.setSiteAssociation({
       site: "example.com",
-      cookieStoreId: "firefox-container-personal",
+      cookieStoreId: "firefox-container-1",
     });
     let added = await addedPromise;
     browser.test.assertEq("example.com", added.site, "add event site");
     browser.test.assertEq(
-      "firefox-container-personal",
+      "firefox-container-1",
       added.cookieStoreId,
       "add event cookieStoreId"
     );
 
     browser.test.assertDeepEq(
-      { site: "example.com", cookieStoreId: "firefox-container-personal" },
+      { site: "example.com", cookieStoreId: "firefox-container-1" },
       await browser.contextualIdentities.getSiteAssociation({
         site: "example.com",
       }),
@@ -345,7 +345,7 @@ class ContextualIdentitiesTest(FirefoxTest):
     );
 
     browser.test.assertDeepEq(
-      { site: "example.com", cookieStoreId: "firefox-container-personal" },
+      { site: "example.com", cookieStoreId: "firefox-container-1" },
       await browser.contextualIdentities.getSiteAssociation({
         site: "EXAMPLE.com",
       }),
@@ -356,7 +356,7 @@ class ContextualIdentitiesTest(FirefoxTest):
     browser.test.assertEq(1, list.length, "One association");
     browser.test.assertEq("example.com", list[0].site, "queried site");
     browser.test.assertEq(
-      "firefox-container-personal",
+      "firefox-container-1",
       list[0].cookieStoreId,
       "queried cookieStoreId"
     );
@@ -365,7 +365,7 @@ class ContextualIdentitiesTest(FirefoxTest):
       0,
       (
         await browser.contextualIdentities.querySiteAssociations({
-          cookieStoreId: "firefox-container-work",
+          cookieStoreId: "firefox-container-2",
         })
       ).length,
       "No associations for another container"
@@ -392,7 +392,7 @@ class ContextualIdentitiesTest(FirefoxTest):
       await browser.test.assertRejects(
         browser.contextualIdentities.setSiteAssociation({
           site,
-          cookieStoreId: "firefox-container-personal",
+          cookieStoreId: "firefox-container-1",
         }),
         `Invalid site: ${site}`,
         `${site} is rejected as a site`
@@ -407,12 +407,12 @@ class ContextualIdentitiesTest(FirefoxTest):
 
     await browser.contextualIdentities.setSiteAssociation({
       site: "BÜCHER.example",
-      cookieStoreId: "firefox-container-work",
+      cookieStoreId: "firefox-container-2",
     });
     browser.test.assertDeepEq(
       {
         site: "xn--bcher-kva.example",
-        cookieStoreId: "firefox-container-work",
+        cookieStoreId: "firefox-container-2",
       },
       await browser.contextualIdentities.getSiteAssociation({
         site: "bücher.example",
@@ -479,14 +479,14 @@ class ContextualIdentitiesTest(FirefoxTest):
       "API should reject for removing unknown containers"
     );
 
-    ci = await browser.contextualIdentities.get("firefox-container-personal");
+    ci = await browser.contextualIdentities.get("firefox-container-1");
     browser.test.assertTrue(!!ci, "We have an identity");
     browser.test.assertTrue("name" in ci, "We have an identity.name");
     browser.test.assertTrue("color" in ci, "We have an identity.color");
     browser.test.assertTrue("icon" in ci, "We have an identity.icon");
     browser.test.assertEq("Personal", ci.name, "identity.name is correct");
     browser.test.assertEq(
-      "firefox-container-personal",
+      "firefox-container-1",
       ci.cookieStoreId,
       "identity.cookieStoreId is correct"
     );
@@ -658,7 +658,7 @@ class ContextualIdentitiesTest(FirefoxTest):
 
     def test_06_contextualIdentity_extensions_enable_containers(self):
         background = JS(r'''async function background() {
-    let ci = await browser.contextualIdentities.get("firefox-container-personal");
+    let ci = await browser.contextualIdentities.get("firefox-container-1");
     browser.test.assertTrue(!!ci, "We have an identity");
 
     browser.test.notifyPass("contextualIdentities");
@@ -798,7 +798,8 @@ class ContextualIdentitiesTest(FirefoxTest):
             extension.await_message('site-association-changed'),
             {
                 'site': 'example.com',
-                'cookieStoreId': 'firefox-container-foobar',
+                # The hash of 'foobar' (dubna's FirefoxContainerStoreId()).
+                'cookieStoreId': 'firefox-container-2797395113',
             },
             'A new association woke the background and was delivered')
 

@@ -5,8 +5,7 @@ The popup opens with a real click on the add-on's toolbar button
 (Browser.open_popup()), and its context menu with a right click in it, as
 head.open_context_menu_in_sidebar() makes one; closeBrowserAction() closes
 the popup. The sidebar task's sidebar is the side panel, where an add-on's
-`sidebar_action` page is to show (zakius/oganesson#103), as in the viewType
-port.
+`sidebar_action` page shows.
 """
 
 from firefox import head

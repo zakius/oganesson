@@ -3,7 +3,7 @@ toolkit/components/extensions/test/mochitest/test_ext_cookies_containers.html.
 
 The add-on's background is Firefox's, but for the container: Firefox's
 container 1 is Personal, as this browser's first, whose cookieStoreId is
-firefox-container-personal. Firefox's setup task turns on the pref
+firefox-container-1. Firefox's setup task turns on the pref
 privacy.userContext.enabled; this browser's containers are always on, so the
 port has no setup."""
 
@@ -35,34 +35,34 @@ BACKGROUND = JS(r'''async function background() {
       sameSite: "unspecified",
       session: false,
       expirationDate: THE_FUTURE,
-      storeId: "firefox-container-personal",
+      storeId: "firefox-container-1",
       firstPartyDomain: "",
       partitionKey: null,
     };
 
     let cookie = await browser.cookies.set({
       url: TEST_URL, name: "name1", value: "value1",
-      expirationDate: THE_FUTURE, storeId: "firefox-container-personal",
+      expirationDate: THE_FUTURE, storeId: "firefox-container-1",
     });
-    browser.test.assertEq("firefox-container-personal", cookie.storeId, "the cookie has the correct storeId");
+    browser.test.assertEq("firefox-container-1", cookie.storeId, "the cookie has the correct storeId");
 
     cookie = await browser.cookies.get({url: TEST_URL, name: "name1"});
     browser.test.assertEq(null, cookie, "get() without storeId returns null");
 
-    cookie = await browser.cookies.get({url: TEST_URL, name: "name1", storeId: "firefox-container-personal"});
+    cookie = await browser.cookies.get({url: TEST_URL, name: "name1", storeId: "firefox-container-1"});
     assertExpected(expected, cookie);
 
     let cookies = await browser.cookies.getAll({storeId: "firefox-default"});
     browser.test.assertEq(0, cookiesAtStart.length - cookies.length, "getAll() with default storeId hasn't added cookies");
 
-    cookies = await browser.cookies.getAll({storeId: "firefox-container-personal"});
+    cookies = await browser.cookies.getAll({storeId: "firefox-container-1"});
     browser.test.assertEq(1, cookies.length, "one cookie found for matching domain");
     assertExpected(expected, cookies[0]);
 
-    let details = await browser.cookies.remove({url: TEST_URL, name: "name1", storeId: "firefox-container-personal"});
-    assertExpected({url: TEST_URL, name: "name1", storeId: "firefox-container-personal", firstPartyDomain: "", partitionKey: null}, details);
+    let details = await browser.cookies.remove({url: TEST_URL, name: "name1", storeId: "firefox-container-1"});
+    assertExpected({url: TEST_URL, name: "name1", storeId: "firefox-container-1", firstPartyDomain: "", partitionKey: null}, details);
 
-    cookie = await browser.cookies.get({url: TEST_URL, name: "name1", storeId: "firefox-container-personal"});
+    cookie = await browser.cookies.get({url: TEST_URL, name: "name1", storeId: "firefox-container-1"});
     browser.test.assertEq(null, cookie, "removed cookie not found");
 
     browser.test.notifyPass("cookies");

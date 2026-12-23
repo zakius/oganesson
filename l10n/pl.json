@@ -575,6 +575,11 @@
     "message": "Fioletowy"
   },
   {
+    "name": "IDS_OGANESSON_CONTAINERS_COLOR_VIOLET",
+    "source": "Violet",
+    "message": "Fiołkowy"
+  },
+  {
     "name": "IDS_OGANESSON_CONTAINERS_ICON_FINGERPRINT",
     "source": "Fingerprint",
     "message": "Odcisk palca"
@@ -623,6 +628,11 @@
     "name": "IDS_OGANESSON_CONTAINERS_ICON_FENCE",
     "source": "Fence",
     "message": "Płot"
+  },
+  {
+    "name": "IDS_OGANESSON_CONTAINERS_ICON_ROBOT",
+    "source": "Robot",
+    "message": "Robot"
   },
   {
     "name": "IDS_OGANESSON_CONTAINERS_DELETE_TITLE",

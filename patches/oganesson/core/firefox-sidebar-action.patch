@@ -5,6 +5,18 @@
 # - BUILD.gn, _manifest_features.json: the new file, and the key in Manifest V2 and V3.
 # - extension_side_panel_manager.cc: such an add-on gets its side panel entry.
 # - extension_context_menu_model.cc: and "Open side panel" in its toolbar menu.
+# - extension_side_panel_coordinator.{h,cc}, ui/extensions/BUILD.gn: a window's panel shows the
+#   page, title and icon that dubna's sidebarAction API holds for the window and its active tab
+#   (zakius/oganesson#103, src/chrome/browser/ui/extensions/firefox_sidebar_updater.h), and its
+#   page unloads when another panel takes its place. In a private window, it opens anew when it
+#   goes to a website, which belongs in the private profile (zakius/dubna#392).
+# - extension_side_panel_manager.{h,cc}, ui/extensions/BUILD.gn: the sidebar opens when its add-on
+#   installs, and an open one comes back after an update
+#   (src/chrome/browser/ui/extensions/firefox_sidebar_opener.h).
+# - window_creation.cc: a new window shows the sidebar of the window it was opened from, and the
+#   browser's first window the one that showed when the browser closed
+#   (src/chrome/browser/ui/extensions/firefox_sidebar_windows.h).
+# - side_panel_coordinator.cc: a sidebar that opened by itself doesn't take the keyboard focus.
 --- a/chrome/browser/extensions/extension_context_menu_model.cc
 +++ b/chrome/browser/extensions/extension_context_menu_model.cc
 @@ -41,6 +41,7 @@
@@ -25,9 +37,111 @@
      return;
    }
  
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -291,6 +291,12 @@
+       "application_launch.cc",
+       "confirm_protocol_handler_dialog.cc",
+       "extension_enable_flow.cc",
++      "firefox_sidebar_opener.cc",
++      "firefox_sidebar_opener.h",
++      "firefox_sidebar_updater.cc",
++      "firefox_sidebar_updater.h",
++      "firefox_sidebar_windows.cc",
++      "firefox_sidebar_windows.h",
+       "hosted_app_browser_controller.cc",
+       "installation_error_infobar_delegate.cc",
+       "web_file_handlers/multiclient_util.cc",
+--- a/chrome/browser/ui/extensions/extension_side_panel_coordinator.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_coordinator.cc
+@@ -7,11 +7,13 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/extensions/firefox_sidebar_updater.h"
+ #include "chrome/browser/ui/side_panel/side_panel_entry.h"
+ #include "chrome/browser/ui/side_panel/side_panel_native_view.h"
+ #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/common/extensions/api/side_panel.h"
++#include "chrome/common/extensions/api/side_panel/firefox_sidebar_action.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/web_contents.h"
+@@ -19,6 +21,7 @@
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
++#include "extensions/common/firefox_add_on.h"
+ #include "extensions/common/manifest_handlers/icons_handler.h"
+ #include "extensions/common/permissions/api_permission.h"
+ #include "extensions/common/permissions/permissions_data.h"
+@@ -87,6 +90,11 @@
+       side_panel_url_ = GetSidePanelURL(*extension, options);
+       CreateAndRegisterEntry();
+     }
++    if (browser_ && IsFirefoxAddOn(*extension) &&
++        IsFirefoxSidebar(*extension)) {
++      firefox_sidebar_updater_ =
++          std::make_unique<FirefoxSidebarUpdater>(*this, *browser_);
++    }
+   }
+ 
+   if (tab_interface_) {
+@@ -276,7 +284,10 @@
+     SidePanelEntryScope& scope) {
+   CHECK(!host_, base::NotFatalUntil::M162);
+   if (delegate_) {
+-    host_ = delegate_->CreateHost(side_panel_url_);
++    host_ = delegate_->CreateHost(
++        firefox_sidebar_updater_
++            ? firefox_sidebar_updater_->TakePage(side_panel_url_)
++            : side_panel_url_);
+   }
+ 
+   if (host_) {
+@@ -333,6 +344,9 @@
+     OnClosed();
+     is_panel_active_ = false;
+   }
++  if (firefox_sidebar_updater_) {
++    firefox_sidebar_updater_->OnReplaced();
++  }
+ }
+ 
+ void ExtensionSidePanelCoordinator::OnOpened() {
+--- a/chrome/browser/ui/extensions/extension_side_panel_coordinator.h
++++ b/chrome/browser/ui/extensions/extension_side_panel_coordinator.h
+@@ -36,6 +36,7 @@
+ namespace extensions {
+ 
+ class Extension;
++class FirefoxSidebarUpdater;
+ 
+ // ExtensionSidePanelCoordinator handles the creation and registration of
+ // SidePanelEntries for the associated extension and creates the view to be
+@@ -226,6 +227,10 @@
+   base::ScopedObservation<ExtensionHost, ExtensionHostObserver>
+       scoped_host_observation_{this};
+ 
++  // oganesson: the panel of a Firefox add-on's sidebar_action follows
++  // sidebarAction. Null for others and for a tab's coordinator.
++  std::unique_ptr<FirefoxSidebarUpdater> firefox_sidebar_updater_;
++
+   // Must be the last member.
+   base::WeakPtrFactory<ExtensionSidePanelCoordinator> weak_factory_{this};
+ };
 --- a/chrome/browser/ui/extensions/extension_side_panel_manager.cc
 +++ b/chrome/browser/ui/extensions/extension_side_panel_manager.cc
-@@ -15,6 +15,7 @@
+@@ -9,6 +9,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/extension_side_panel_coordinator.h"
++#include "chrome/browser/ui/extensions/firefox_sidebar_opener.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/browser_context.h"
+ #include "extensions/browser/extension_registry.h"
+@@ -16,6 +17,7 @@
  #include "extensions/common/extension.h"
  #include "extensions/common/permissions/api_permission.h"
  #include "extensions/common/permissions/permissions_data.h"
@@ -35,7 +149,17 @@
  
  namespace extensions {
  
-@@ -90,7 +91,8 @@
+@@ -30,6 +32,9 @@
+       registry_(registry),
+       for_tab_(false),
+       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
++  // oganesson: watches the add-ons before this object does, so that it still
++  // sees the sidebar that OnExtensionUnloaded() below takes away.
++  firefox_sidebar_opener_ = std::make_unique<FirefoxSidebarOpener>(*browser);
+   RegisterExtensionEntries();
+ }
+ 
+@@ -97,7 +102,8 @@
  void ExtensionSidePanelManager::MaybeCreateExtensionSidePanelCoordinator(
      const Extension* extension) {
    if (!extension->permissions_data()->HasAPIPermission(
@@ -44,6 +168,84 @@
 +      !IsFirefoxSidebar(*extension)) {
      return;
    }
+ 
+--- a/chrome/browser/ui/extensions/extension_side_panel_manager.h
++++ b/chrome/browser/ui/extensions/extension_side_panel_manager.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_UI_EXTENSIONS_EXTENSION_SIDE_PANEL_MANAGER_H_
+ #define CHROME_BROWSER_UI_EXTENSIONS_EXTENSION_SIDE_PANEL_MANAGER_H_
+ 
++#include <memory>
++
+ #include "base/containers/flat_map.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+@@ -29,6 +31,7 @@
+ namespace extensions {
+ 
+ class Extension;
++class FirefoxSidebarOpener;
+ 
+ // ExtensionSidePanelManager manages ExtensionSidePanelCoordinators for all
+ // extensions that can display side panel content in a map and updates the map
+@@ -99,6 +102,9 @@
+   base::ScopedObservation<ExtensionRegistry, ExtensionRegistryObserver>
+       extension_registry_observation_{this};
+ 
++  // oganesson: opens the sidebar of a new Firefox add-on. Null for a tab.
++  std::unique_ptr<FirefoxSidebarOpener> firefox_sidebar_opener_;
++
+   ui::ScopedUnownedUserData<ExtensionSidePanelManager>
+       scoped_unowned_user_data_;
+ };
+--- a/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
++++ b/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
+@@ -335,7 +335,9 @@
+   entry->OnEntryShown();
+   if (previous_entry) {
+     previous_entry->OnEntryHidden();
+-  } else {
++  } else if (open_trigger != SidePanelOpenTrigger::kExtensionEntryRegistered) {
++    // oganesson: not for a sidebar that opened by itself, with a new add-on or
++    // in a new window (firefox_sidebar_windows.h).
+     content->RequestFocus();
+   }
+ 
+--- a/chrome/browser/ui/waap/window_creation.cc
++++ b/chrome/browser/ui/waap/window_creation.cc
+@@ -8,6 +8,8 @@
+ 
+ #include "base/time/time.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++// oganesson: a gn dependency would be a cycle, as ui/extensions needs waap.
++#include "chrome/browser/ui/extensions/firefox_sidebar_windows.h"  // nogncheck
+ #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+ 
+ namespace waap {
+@@ -21,6 +23,24 @@
+   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_window)) {
+     manager->SetWindowCreationInfo(creation_source, now);
+   }
++  // oganesson: a window opened from another one shows the sidebar that one
++  // shows, and the browser's first window the last session's, as in Firefox:
++  // not an add-on's windows.create().
++  switch (creation_source) {
++    case NewWindowCreationSource::kDragToNewWindow:
++    case NewWindowCreationSource::kMoveTabsToNewWindow:
++    case NewWindowCreationSource::kNavigation:
++    case NewWindowCreationSource::kNewEmptyWindow:
++      extensions::ShowFirefoxSidebarOfLastWindow(*browser_window);
++      break;
++    case NewWindowCreationSource::kLaunch:
++    case NewWindowCreationSource::kSessionRestore:
++    case NewWindowCreationSource::kSessionRestoreFallback:
++      extensions::ShowFirefoxSidebarOfLastSession(*browser_window);
++      break;
++    default:
++      break;
++  }
+   return browser_window;
+ }
  
 --- a/chrome/common/extensions/api/_manifest_features.json
 +++ b/chrome/common/extensions/api/_manifest_features.json

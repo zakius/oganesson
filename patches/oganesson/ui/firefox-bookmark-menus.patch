@@ -4,7 +4,111 @@
 # - bookmark_context_menu.{h,cc}: the context menu of a bookmark or a folder (the bookmark bar,
 #   its folders' menus, the app menu's bookmarks) appends the add-ons' items at its end, passes
 #   their command IDs to them, and tells them when it opens (onShown) and closes (onHidden).
+# - side_panel/bookmarks: the bookmarks side panel's page shows them in its own menu, from the
+#   browser's firefox_bookmark_page_menu.h.
+# - webui/bookmarks and resources/bookmarks: so does the bookmark manager's page
+#   (zakius/oganesson#104), through firefox_bookmark_manager_menu.h.
 # - BUILD.gn: the new files.
+--- a/chrome/browser/resources/bookmarks/BUILD.gn
++++ b/chrome/browser/resources/bookmarks/BUILD.gn
+@@ -87,6 +87,9 @@ build_webui("build") {
+     "//ui/webui/resources/mojo:build_ts",
+   ]
+ 
++  # Firefox add-ons (oganesson): their bookmark items.
++  ts_files += [ "firefox_bookmark_menu.ts" ]
++
+   webui_context_type = "trusted"
+   optimize = optimize_webui
+   if (optimize) {
+--- a/chrome/browser/resources/bookmarks/command_manager.html.ts
++++ b/chrome/browser/resources/bookmarks/command_manager.html.ts
+@@ -12,7 +12,7 @@ export function getHtml(this: BookmarksCommandManagerElement) {
+ <cr-lazy-render-lit id="dropdown"
+     .template="${() => html`
+       <cr-action-menu @mousedown="${this.onMenuMousedown_}"
+-          role-description="$i18n{menu}">
++          role-description="$i18n{menu}" @close="${this.onMenuClose_}">
+         ${this.computeMenuCommands_().map(command => html`
+           <button class="dropdown-item" data-command="${command}"
+               ?hidden="${!this.isCommandVisible_(command, this.menuIds_)}"
+@@ -22,6 +22,7 @@ export function getHtml(this: BookmarksCommandManagerElement) {
+           </button>
+           <hr ?hidden="${!this.showDividerAfter_(command)}" aria-hidden="true">
+         `)}
++        ${this.firefoxMenu_.render()}
+       </cr-action-menu>
+     `}">
+ </cr-lazy-render-lit>
+--- a/chrome/browser/resources/bookmarks/command_manager.ts
++++ b/chrome/browser/resources/bookmarks/command_manager.ts
+@@ -36,6 +36,7 @@ import {getHtml} from './command_manager.html.js';
+ import {Command, IncognitoAvailability, MenuSource, OPEN_CONFIRMATION_LIMIT} from './constants.js';
+ import {DialogFocusManager} from './dialog_focus_manager.js';
+ import type {BookmarksEditDialogElement} from './edit_dialog.js';
++import {FirefoxBookmarkMenu} from './firefox_bookmark_menu.js';
+ import {getCss as getSharedStyleCss} from './shared_style_lit.css.js';
+ import {StoreClientMixinLit} from './store_client_mixin_lit.js';
+ import type {BookmarkNode, BookmarksPageState, OpenCommandMenuDetail} from './types.js';
+@@ -93,6 +94,9 @@ export class BookmarksCommandManagerElement extends
+   private browserProxy_: BrowserProxy = BrowserProxyImpl.getInstance();
+   private shortcuts_: Map<Command, KeyboardShortcutList> = new Map();
+   private eventTracker_: EventTracker = new EventTracker();
++  // Firefox add-ons (oganesson): their items, at the menu's end.
++  protected readonly firefoxMenu_: FirefoxBookmarkMenu =
++      new FirefoxBookmarkMenu(this);
+ 
+   override connectedCallback() {
+     super.connectedCallback();
+@@ -177,7 +181,7 @@ export class BookmarksCommandManagerElement extends
+     this.menuIds_ = items || this.getState().selection.items;
+ 
+     // Wait for the changes above to reflect in the DOM before showing the menu.
+-    this.updateComplete.then(() => {
++    this.openFirefoxMenu_().then(() => {
+       const dropdown = this.$.dropdown.get();
+       DialogFocusManager.getInstance().showDialog(
+           dropdown.getDialog(), function() {
+@@ -195,7 +199,7 @@ export class BookmarksCommandManagerElement extends
+     this.menuIds_ = this.getState().selection.items;
+ 
+     // Wait for the changes above to reflect in the DOM before showing the menu.
+-    this.updateComplete.then(() => {
++    this.openFirefoxMenu_().then(() => {
+       const dropdown = this.$.dropdown.get();
+       DialogFocusManager.getInstance().showDialog(
+           dropdown.getDialog(), function() {
+@@ -204,6 +208,16 @@ export class BookmarksCommandManagerElement extends
+     });
+   }
+ 
++  // Firefox add-ons (oganesson): see firefox_bookmark_menu.ts.
++  private openFirefoxMenu_(): Promise<void> {
++    return this.firefoxMenu_.open(
++        this.menuSource_, this.menuIds_, this.getState().nodes);
++  }
++
++  protected onMenuClose_() {
++    this.firefoxMenu_.onClosed(this.$.dropdown.get().open);
++  }
++
+   closeCommandMenu() {
+     this.menuIds_ = new Set();
+     this.menuSource_ = MenuSource.NONE;
+--- a/chrome/browser/resources/bookmarks/shared_style_lit.css
++++ b/chrome/browser/resources/bookmarks/shared_style_lit.css
+@@ -79,3 +79,11 @@ hr {
+   margin: 2px;
+   width: 16px;
+ }
++
++/* Firefox add-ons (oganesson): a checked item's mark in the context menu. */
++.dropdown-item cr-icon {
++  flex-shrink: 0;
++  height: 16px;
++  margin-inline-start: auto;
++  width: 16px;
++}
 --- a/chrome/browser/ui/views/bookmarks/BUILD.gn
 +++ b/chrome/browser/ui/views/bookmarks/BUILD.gn
 @@ -155,6 +155,13 @@
@@ -251,6 +355,41 @@
    protected onMenuItemClick_(event: Event) {
      event.preventDefault();
      event.stopPropagation();
+--- a/chrome/browser/ui/webui/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/webui/bookmarks/BUILD.gn
+@@ -67,6 +67,13 @@ if (!is_android) {
+     if (enable_extensions_core) {
+       deps += [ "//chrome/browser/ui/webui:managed_ui_handler" ]
+     }
++
++    # Firefox add-ons (oganesson): their bookmark items.
++    sources += [
++      "firefox_bookmark_manager_menu.cc",
++      "firefox_bookmark_manager_menu.h",
++    ]
++    deps += [ "//chrome/browser/ui/webui/side_panel/bookmarks:firefox_bookmark_page_menu" ]
+   }
+ 
+   source_set("unit_tests") {
+--- a/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
++++ b/chrome/browser/ui/webui/bookmarks/bookmarks_ui.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/webui/bookmarks/bookmarks_message_handler.h"
++#include "chrome/browser/ui/webui/bookmarks/firefox_bookmark_manager_menu.h"
+ #include "chrome/browser/ui/webui/favicon_source.h"
+ #include "chrome/browser/ui/webui/managed_ui_handler.h"
+ #include "chrome/browser/ui/webui/metrics_handler.h"
+@@ -204,6 +205,8 @@ BookmarksUI::BookmarksUI(content::WebUI* web_ui)
+ 
+   web_ui->AddMessageHandler(std::make_unique<BookmarksMessageHandler>());
+   web_ui->AddMessageHandler(std::make_unique<MetricsHandler>());
++  // Firefox add-ons (oganesson): their items in the context menu.
++  web_ui->AddMessageHandler(std::make_unique<FirefoxBookmarkManagerMenu>());
+ }
+ 
+ // static
 --- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
 +++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
 @@ -64,6 +64,16 @@
@@ -389,17 +528,28 @@
        scoped_bookmark_merged_service_observation_{this};
 --- a/chrome/browser/ui/webui/side_panel/bookmarks/BUILD.gn
 +++ b/chrome/browser/ui/webui/side_panel/bookmarks/BUILD.gn
-@@ -79,6 +79,17 @@
+@@ -79,6 +79,28 @@ source_set("impl") {
      "//components/undo",
      "//ui/webui",
    ]
 +
 +  # Firefox add-ons (oganesson): their bookmark items.
-+  sources += [
++  deps += [ ":firefox_bookmark_page_menu" ]
++}
++
++# Firefox add-ons (oganesson): their bookmark items in this page's menu and in
++# the bookmark manager's. Not in ":impl", which depends on the manager's target.
++source_set("firefox_bookmark_page_menu") {
++  sources = [
 +    "firefox_bookmark_page_menu.cc",
 +    "firefox_bookmark_page_menu.h",
 +  ]
-+  deps += [
++  public_deps = [ ":mojo_bindings" ]
++  deps = [
++    "//base",
++    "//chrome/browser/extensions",
++    "//ui/base",
++    "//ui/base/mojom",
 +    "//ui/events",
 +    "//ui/gfx",
 +    "//ui/menus",

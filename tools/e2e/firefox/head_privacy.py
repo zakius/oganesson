@@ -13,8 +13,8 @@ given in Firefox's form:
 - media.peerconnection.ice.* (webRTCIPHandlingPolicy): Chromium's
   webrtc.ip_handling_policy, whose values are Firefox's. A Firefox add-on's
   proxy_only is kept as it is (zakius/dubna#202).
-- media.peerconnection.enabled (peerConnectionEnabled): always true, as WebRTC
-  is always on here (zakius/dubna#93).
+- media.peerconnection.enabled (peerConnectionEnabled): the pref that the
+  add-on's setting changes, firefox_add_ons.privacy.peer_connection_enabled.
 - signon.rememberSignons (passwordSavingEnabled): credentials_enable_service.
 - network.http.sendRefererHeader (referrersEnabled): enable_referrers, 2 when
   on and 0 when off.
@@ -108,7 +108,8 @@ FIREFOX_PREFS = {
     'media.peerconnection.ice.proxy_only_if_behind_proxy':
         lambda prefs: webrtc_policy(prefs) == 'disable_non_proxied_udp',
     'media.peerconnection.ice.proxy_only': lambda prefs: webrtc_policy(prefs) == 'proxy_only',
-    'media.peerconnection.enabled': lambda prefs: True,
+    'media.peerconnection.enabled':
+        lambda prefs: prefs['firefox_add_ons']['privacy']['peer_connection_enabled']['value'],
     'signon.rememberSignons': lambda prefs: prefs['credentials_enable_service']['value'],
     'network.http.sendRefererHeader':
         lambda prefs: 2 if prefs['enable_referrers']['value'] else 0,

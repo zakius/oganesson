@@ -22,22 +22,42 @@ from test_webstore_updates import UPDATE_HOST, UPDATE_PATH, extension_id as key_
 
 PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy', 'storage',
                'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
-               'https://example.com/*']
+               'search', 'history', 'notifications', 'sessions',
+               'find', 'https://example.com/*', '<all_urls>',
+               'webRequest', 'webRequestBlocking',
+               'menus.overrideContext',
+               'tabHide', 'dns', 'downloads', 'captivePortal']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
             'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
-                                 'js': ['content.js']}]}
+                                 'js': ['content.js']}],
+            # sidebarAction is there for an add-on with a sidebar_action.
+            'sidebar_action': {'default_panel': 'probe.js'}}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
-MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'i18n.getPreferredSystemLanguages',
+MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
+           'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
+           'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
+           'webRequest.getSecurityInfo',
            'proxy.onRequest', 'proxy.onError', 'contextMenus.onShown', 'contextMenus.onHidden',
-           'contextMenus.refresh', 'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
+           'contextMenus.refresh', 'contextMenus.overrideContext',
+           'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
            'contentScripts', 'storage.session', 'scripting', 'browserSettings',
            'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
-           'commands.openShortcutSettings']
+           'commands.openShortcutSettings', 'tabs.moveInSuccession',
+           'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
+           'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
+           'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup',
+           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF', 'tabs.toggleReaderMode',
+           'find', 'privacy.network.globalPrivacyControl', 'privacy.network.httpsOnlyMode',
+           'privacy.network.tlsVersionRestriction', 'privacy.websites.cookieConfig',
+           'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
+           'privacy.websites.trackingProtectionMode',
+           'tabs.hide', 'tabs.show', 'dns.dohSettings',
+           'sidebarAction', 'captivePortal']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -48,16 +68,47 @@ CALLS = {
     'browserAction.setTitle windowId': "chrome.browserAction.setTitle({title: 'x', windowId: -2})",
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
+    'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',
+
+
+    'tabs.captureVisibleTab resetScrollPosition':
+        'chrome.tabs.captureVisibleTab({resetScrollPosition: true}, () => {})',
+    'tabs.captureVisibleTab rect':
+        'chrome.tabs.captureVisibleTab({rect: {x: -0.5, y: 0, width: 1, height: 1}}, () => {})',
+
+
+    'tabs.discard several': 'chrome.tabs.discard([])',
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
+    'tabs.query hidden': 'chrome.tabs.query({hidden: false})',
+    'windows.update titlePreface': "chrome.windows.update(-2, {titlePreface: ''})",
+    'dns.resolve disable_trr': "chrome.dns.resolve('127.0.0.1', ['disable_trr'], () => {})",
+    'downloads.search cookieStoreId':
+        "chrome.downloads.search({cookieStoreId: 'firefox-default'}, () => {})",
+    # The callback reads the error: this add-on has no access to private windows.
+    'downloads.download incognito': """chrome.downloads.download(
+        {url: 'https://example.com/', incognito: true}, () => chrome.runtime.lastError)""",
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
+    "proxy.settings Firefox's value": """chrome.proxy.settings.set(
+        {value: {proxyType: 'none'}}, () => chrome.runtime.lastError)""",
+    # No window has this ID, so nothing opens.
+    'browserAction.openPopup windowId':
+        'chrome.browserAction.openPopup({windowId: 2 ** 40}, () => chrome.runtime.lastError)',
 }
 # Result properties, globals and error texts that only a Firefox add-on gets.
 RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
+    'Tab.successorTabId': "'successorTabId' in (await chrome.tabs.query({}))[0]",
+    'Tab.isArticle': "'isArticle' in (await chrome.tabs.query({}))[0]",
+    'Tab.isInReaderMode': "'isInReaderMode' in (await chrome.tabs.query({}))[0]",
+
+
+    'Tab.hidden': "'hidden' in (await chrome.tabs.query({}))[0]",
+    'Window.title': "'title' in (await chrome.windows.getAll())[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
+    'DNSRecord.isTRR': "'isTRR' in await chrome.dns.resolve('127.0.0.1')",
     'Port.error': "'error' in chrome.runtime.connect()",
     'postMessage() on a disconnected port': """(() => {
         const port = chrome.runtime.connect();
@@ -75,12 +126,22 @@ RESULTS = {
     'dump in a worker': """await new Promise(resolve => {
         new Worker('worker.js').onmessage = event => resolve(event.data === 'function');
     })""",
+    "Firefox's navigator.userAgent":
+        "/; rv:\\d+\\.0\\) Gecko\\/\\S+ Firefox\\//.test(navigator.userAgent)",
+    'navigator.oscpu': "'oscpu' in navigator",
+    'no navigator.userAgentData': "!('userAgentData' in navigator)",
 }
 WORKER = 'postMessage(typeof dump);'
-# Tells the page whether this extension's content script has dump().
-CONTENT = "document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);"
+# Tells the page whether this extension's content script has dump(), and the background its tab.
+CONTENT = """
+document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);
+chrome.runtime.sendMessage('tab');
+"""
 # Written out as functions: an extension page's CSP has no eval.
 PROBE = """
+chrome.runtime.onMessage.addListener((message, sender) => {
+  self.senderTab = Object.keys(sender.tab);
+});
 const calls = {%s};
 const results = {%s};
 self.probe = async () => {
@@ -189,6 +250,16 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
             new Worker(script).onmessage = event => resolve(event.data);
         }})'''), 'undefined')
+
+    def test_sender_tab(self):
+        backgrounds = {folder: self.browser.extension_background(extension_id(folder), timeout=30)
+                       for folder in (self.firefox, self.chrome)}
+        self.browser.new_tab(self.server.url('/page.html'))
+        for folder, background in backgrounds.items():
+            keys = wait_for(lambda background=background: background.eval('self.senderTab'),
+                            what=f"{folder.name}'s message")
+            for key in ('cookieStoreId', 'isArticle', 'isInReaderMode'):
+                self.assertEqual(key in keys, folder == self.firefox, (folder.name, key))
 
     def test_crx_with_a_gecko_key(self):
         self.browser.quit()

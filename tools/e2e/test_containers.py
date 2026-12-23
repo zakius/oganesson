@@ -772,7 +772,9 @@ class ContainersPolishTest(BrowserTest):
             return page.eval(f"[...{root}.querySelectorAll('#{list_id} .choice')]"
                              ".map(b => b.getAttribute('aria-label'))")
         self.assertIn('Niebieski', labels('colors'))
+        self.assertIn('Fiołkowy', labels('colors'))
         self.assertIn('Odcisk palca', labels('icons'))
+        self.assertIn('Robot', labels('icons'))
 
 
 if __name__ == '__main__':

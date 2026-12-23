@@ -14,9 +14,12 @@ Where Firefox gives an add-on with more than one item a submenu of its own
 import base64
 import json
 import subprocess
+import tempfile
+from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from harness import DEVELOPER_MODE, Page, wait_for
+from harness import DEVELOPER_MODE, Page, Server, wait_for
+from test_browser_traffic import certificate
 from test_google_lens import png
 
 DIR = '/browser/browser/components/extensions/test/browser/'
@@ -281,6 +284,42 @@ def open_tab_context_menu(test, index=-1):
     return first_menu(test)
 
 
+# The row of the open tab with a URL in Tab Search's page, once it is there.
+TAB_SEARCH_ROW = '''() => [...(document.querySelector("tab-search-app")?.shadowRoot
+  ?.querySelector("tab-search-page")?.shadowRoot?.querySelectorAll("tab-search-item") ?? [])]
+  .find(row => row.data.type === 1 && row.data.tab.url === %s)'''
+
+
+def open_tab_search_context_menu(test, url):
+    """A right click on the row of the open tab at `url` in Tab Search, this
+    browser's list of all tabs, which it opens; the context menu that opens.
+    The click is DevTools' input: Tab Search's bubble isn't the tab's view."""
+    test.browser.key('ctrl+shift+a')
+    search = test.browser.page('chrome://tab-search.top-chrome')
+    row = JS(TAB_SEARCH_ROW % json.dumps(url))
+    wait_for(lambda: search.eval('document.visibilityState') == 'visible'
+             and point(search, row) != [0, 0], what=f'the row of {url} in Tab Search')
+    # The bubble grows to fit its list.
+    test.browser.wait_view('WebUIBubbleDialogView')
+    x, y = point(search, row)
+    for kind in ('mousePressed', 'mouseReleased'):
+        search.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right', clickCount=1)
+    search.close()
+    return first_menu(test)
+
+
+def close_tab_search(test):
+    """Closes Tab Search and the menu open on it."""
+    close_context_menu(test)
+
+    def closed():
+        if not any(view.visible for view in test.browser.views('WebUIBubbleDialogView')):
+            return True
+        test.browser.key('Escape')
+        return False
+    wait_for(closed, interval=0.5, what='Tab Search to close')
+
+
 def open_action_context_menu(test, extension, kind):
     """openActionContextMenu(extension, kind): a right click on the add-on's
     toolbar button (`kind` "browser"), or on its page action's button in the
@@ -355,14 +394,21 @@ def open_whole_context_menu(test, page, selector='#img1', frame_index=None,
     return Menu(test, menu.items + open_submenu(test, top[0]).items)
 
 
-def open_context_menu_in_sidebar(test, page, selector='body'):
-    """openContextMenuInSidebar(): a right click on `selector` in `page`,
-    an add-on's page in the side panel, as DevTools' input, since the side
-    panel isn't the tab's view; the context menu that opens. The same for
-    openContextMenuInPopup(), with the add-on's popup (Browser.open_popup())."""
+def right_click_in_sidebar(test, page, selector='body'):
+    """A right click on `selector` in `page`, an add-on's page in the side
+    panel, as DevTools' input, since the side panel isn't the tab's view."""
+    # A side panel gives its page a size once the page has loaded.
+    wait_for(lambda: page.eval('innerWidth > 0', gesture=False), what='the side panel to show')
     x, y = point(page, selector)
     for kind in ('mousePressed', 'mouseReleased'):
         page.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right', clickCount=1)
+
+
+def open_context_menu_in_sidebar(test, page, selector='body'):
+    """openContextMenuInSidebar(): a right click on `selector` in `page`
+    (right_click_in_sidebar()); the context menu that opens. The same for
+    openContextMenuInPopup(), with the add-on's popup (Browser.open_popup())."""
+    right_click_in_sidebar(test, page, selector)
     menus = open_menus(test)
     return Menu(test, [item for group in menus[0] for item in group])
 
@@ -653,6 +699,105 @@ def action_button_state(test, images):
             'badge_background': background, 'badge_text_color': text}
 
 
+def sidebar_is_open(test):
+    """SidebarController.isOpen: a side panel shows."""
+    return any(view.visible for view in test.browser.views('SidePanel'))
+
+
+def show_sidebar(test, extension):
+    """SidebarController.show(), of the add-on's sidebar: its side panel in the
+    last focused window. The add-on opens it itself, with sidebarAction.open()
+    from a user gesture in its background, or, without one, in a tab with its
+    manifest."""
+    browser = test.browser
+    if 'background' in extension.manifest:
+        page = browser.extension_background(extension.id)
+        close = page.close
+    else:
+        page = test.open_tab(f'chrome-extension://{extension.id}/manifest.json')
+        close = lambda: browser.close_target(page)
+    try:
+        page.eval('browser.sidebarAction.open()')
+        wait_for(lambda: page.eval('browser.sidebarAction.isOpen({})', gesture=False),
+                 what="the add-on's sidebar")
+    finally:
+        close()
+
+
+def wait_sidebar(test, extension):
+    """Waits for the sidebar of the add-on, which has a background, to show in
+    the last focused window: the side panel shows a page once it has loaded,
+    after the page's own load event."""
+    background = test.browser.extension_background(extension.id)
+    try:
+        # As the browser starts, the page may have no APIs yet.
+        wait_for(lambda: background.eval('self.browser?.sidebarAction?.isOpen({}) || false',
+                                         gesture=False),
+                 what="the add-on's sidebar")
+    finally:
+        background.close()
+
+
+def hide_sidebar(test):
+    """SidebarController.hide(): a click on the side panel's close button."""
+    button = test.browser.wait_view('ImageButton', TooltipText='Close side panel')
+    test.browser.click_view(button)
+    wait_for(lambda: not sidebar_is_open(test), what='the sidebar to close')
+
+
+def click_in_sidebar(test, page, selector):
+    """A click on `selector` in `page`, which the side panel shows."""
+    # A side panel gives its page a size once the page has loaded.
+    wait_for(lambda: page.eval('innerWidth > 0', gesture=False), what='the side panel to show')
+    page.click(selector)
+
+
+def log_in(test, user, password):
+    """PromptTestUtils.handleNextPrompt() for a prompt of an HTTP login:
+    fills it, and accepts it."""
+    browser = test.browser
+    box = browser.wait_view('LoginView').bounds
+    fields = [view for view in browser.views('Textfield')
+              if view.visible and box['y'] <= view.center[1] < box['y'] + box['height']]
+    # The prompt is a window of its own, which the click gives the input focus,
+    # and Browser.key() would take it away.
+    browser.click_view(min(fields, key=lambda view: view.bounds['y']))
+    browser.xdotool('key', 'ctrl+a')
+    browser.xdotool('type', '--delay', '20', user)
+    browser.xdotool('key', 'Tab')
+    browser.xdotool('type', '--delay', '20', password)
+    browser.xdotool('key', 'Return')
+    wait_for(lambda: not browser.views('LoginView'), what='the login prompt to go')
+
+
+def sidebar_header(test):
+    """The header of the newest window's side panel, which has the sidebar's
+    icon and title, or None while no side panel shows there."""
+    window = max(view.widget for view in test.browser.views('BrowserView') if view.visible)
+    return next((view for view in test.browser.views('SidePanelHeader')
+                 if view.visible and view.widget == window), None)
+
+
+def sidebar_state(test, images):
+    """What the side panel's header (sidebar_header()) shows of an add-on's
+    sidebar, which must be open: `title`, and `icon`, the name of the image of
+    `images` (action_button_state()) in it, or None."""
+    header = test.browser.wait_settled(lambda: sidebar_header(test), what="the sidebar's header")
+
+    def inside(cls):
+        """The header's first view of class `cls`."""
+        box = header.bounds
+        found = [view for view in test.browser.views(cls)
+                 if view.visible and view.widget == header.widget
+                 and box['x'] <= view.center[0] < box['x'] + box['width']
+                 and box['y'] <= view.center[1] < box['y'] + box['height']]
+        return min(found, key=lambda view: view.bounds['x'])
+
+    colour = test.browser.pixel(*inside('ImageView').center)
+    return {'title': inside('Label')['Text'],
+            'icon': next((name for name, image in images.items() if colour == tuple(image)), None)}
+
+
 # Firefox's imageBuffer: a 1 x 1 PNG.
 IMAGE_BUFFER = base64.b64decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQImWNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==')
@@ -750,6 +895,17 @@ def active_tab_id(test, extension):
         page.close()
 
 
+def wait_visible_tabs(test, count):
+    """is(gBrowser.visibleTabs.length, count), over every window: the tabs
+    that the tab strips show, once they have settled."""
+    def visible():
+        return [view for view in test.browser.views('Tab') if view.visible]
+    try:
+        wait_for(lambda: len(visible()) == count, timeout=10, what=f'{count} visible tabs')
+    except AssertionError:
+        test.assertEqual(len(visible()), count, 'visible tabs')
+
+
 def set_enabled(test, extension, enabled):
     """AddonManager's disable() and enable(): management.setEnabled() from
     chrome://extensions."""
@@ -760,3 +916,280 @@ def set_enabled(test, extension, enabled):
                   f'{json.dumps(enabled)})')
     finally:
         test.browser.close_target(page)
+
+
+def colors_page(browser, new_window=False):
+    """A page of the browser's own, in a new tab or window, whose window's
+    colours frame_color() reads. Firefox's theme tests read them from the
+    window's DOM."""
+    target = browser.browser_call('Target.createTarget', url='chrome://bookmarks',
+                                  newWindow=new_window)['targetId']
+    page = Page(wait_for(lambda: next((t for t in browser.targets() if t['id'] == target), None),
+                         what='the bookmarks page'))
+    page.wait_loaded('chrome://bookmarks')
+    return page
+
+
+def frame_color(page):
+    """The frame colour of the window that `page`, from colors_page(), is in:
+    the theme of its colours is the window's."""
+    return window_colors(page, 'frame-active')[0]
+
+
+def window_colors(page, *names):
+    """As frame_color(), for more of Chromium's colours, by their names in CSS
+    without `--color-`."""
+    return page.eval('''(async names => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'chrome://theme/colors.css?sets=ui,chrome&version=' + Date.now();
+        await new Promise((resolve, reject) => {
+            link.onload = resolve;
+            link.onerror = reject;
+            document.body.append(link);
+        });
+        const style = getComputedStyle(document.documentElement);
+        const colors = names.map(
+            name => style.getPropertyValue(`--color-${name}`).trim().slice(0, 7));
+        link.remove();
+        return colors;
+    })(%s)''' % json.dumps(names))
+
+
+# file_dummy.html
+FILE_DUMMY_HTML = b'''<html>
+<head>
+<title>Dummy test page</title>
+<meta http-equiv="Content-Type" content="text/html;charset=utf-8"></meta>
+</head>
+<body>
+<p>Dummy test page</p>
+<a id="link_to_example_com" href="https://example.com/#linkclick">link</a>
+</body>
+</html>
+'''
+
+
+def get_incognito_window(test, url):
+    """getIncognitoWindow(): a new private window whose tab is at `url`: its
+    page, and its {tabId, windowId}, which an add-on that sees private
+    windows reports, for add-ons that don't."""
+    window_watcher = test.load_extension(
+        manifest={
+            'permissions': ['tabs'],
+        },
+        background=JS('''function background(expectUrl) {
+    browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (changeInfo.status === "complete" && tab.url === expectUrl) {
+        browser.test.sendMessage("data", { tabId, windowId: tab.windowId });
+      }
+    });
+  }''', json.dumps(url)),
+        incognito_override='spanning')
+    window_watcher.startup()
+
+    page = open_private_window(test)
+    test.load_url(page, url)
+
+    details = window_watcher.await_message('data')
+    window_watcher.unload()
+    return page, details
+
+
+def start_incognito_monitor_extension(test):
+    """startIncognitoMonitorExtension(): an add-on that fails the test when
+    it sees a private tab or window."""
+    extension = test.load_extension(
+        manifest={
+            'permissions': ['tabs'],
+        },
+        incognito_override='not_allowed',
+        background=JS(r'''function background() {
+    // Bug 1513220 - We're unable to get the tab during onRemoved, so we track
+    // valid tabs in "seen" so we can at least validate tabs that we have "seen"
+    // during onRemoved.  This means that the monitor extension must be started
+    // prior to creating any tabs that will be removed.
+
+    // Map<tabId -> tab>
+    let seenTabs = new Map();
+    function getTabById(tabId) {
+      return seenTabs.has(tabId)
+        ? seenTabs.get(tabId)
+        : browser.tabs.get(tabId);
+    }
+
+    async function testTab(tabOrId, eventName) {
+      let tab = tabOrId;
+      if (typeof tabOrId == "number") {
+        let tabId = tabOrId;
+        try {
+          tab = await getTabById(tabId);
+        } catch (e) {
+          browser.test.fail(
+            `tabs.${eventName} for id ${tabOrId} unexpected failure ${e}\n`
+          );
+          return;
+        }
+      }
+      browser.test.assertFalse(
+        tab.incognito,
+        `tabs.${eventName} ${tab.id}: monitor extension got expected incognito value`
+      );
+      seenTabs.set(tab.id, tab);
+    }
+    async function testTabInfo(tabInfo, eventName) {
+      if (typeof tabInfo == "number") {
+        await testTab(tabInfo, eventName);
+      } else if (typeof tabInfo == "object") {
+        if (tabInfo.id !== undefined) {
+          await testTab(tabInfo, eventName);
+        } else if (tabInfo.tab !== undefined) {
+          await testTab(tabInfo.tab, eventName);
+        } else if (tabInfo.tabIds !== undefined) {
+          await Promise.all(
+            tabInfo.tabIds.map(tabId => testTab(tabId, eventName))
+          );
+        } else if (tabInfo.tabId !== undefined) {
+          await testTab(tabInfo.tabId, eventName);
+        }
+      }
+    }
+    let tabEvents = [
+      "onUpdated",
+      "onCreated",
+      "onAttached",
+      "onDetached",
+      "onRemoved",
+      "onMoved",
+      "onZoomChange",
+      "onHighlighted",
+    ];
+    for (let eventName of tabEvents) {
+      browser.tabs[eventName].addListener(async details => {
+        await testTabInfo(details, eventName);
+      });
+    }
+    browser.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
+      await testTabInfo(addedTabId, "onReplaced (addedTabId)");
+      await testTabInfo(removedTabId, "onReplaced (removedTabId)");
+    });
+
+    // Map<windowId -> window>
+    let seenWindows = new Map();
+    function getWindowById(windowId) {
+      return seenWindows.has(windowId)
+        ? seenWindows.get(windowId)
+        : browser.windows.get(windowId);
+    }
+
+    browser.windows.onCreated.addListener(window => {
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onCreated monitor extension got expected incognito value`
+      );
+      seenWindows.set(window.id, window);
+    });
+    browser.windows.onRemoved.addListener(async windowId => {
+      let window;
+      try {
+        window = await getWindowById(windowId);
+      } catch (e) {
+        browser.test.fail(
+          `windows.onCreated for id ${windowId} unexpected failure ${e}\n`
+        );
+        return;
+      }
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onRemoved ${window.id}: monitor extension got expected incognito value`
+      );
+    });
+    browser.windows.onFocusChanged.addListener(async windowId => {
+      if (windowId == browser.windows.WINDOW_ID_NONE) {
+        return;
+      }
+      // onFocusChanged will also fire for blur so check actual window.incognito value.
+      let window;
+      try {
+        window = await getWindowById(windowId);
+      } catch (e) {
+        browser.test.fail(
+          `windows.onFocusChanged for id ${windowId} unexpected failure ${e}\n`
+        );
+        return;
+      }
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onFocusChanged ${window.id}: monitor extesion got expected incognito value`
+      );
+      seenWindows.set(window.id, window);
+    });
+  }'''))
+    extension.startup()
+    return extension
+
+
+def window_ids(test):
+    """The browser's windows, in the order they opened: their DevTools IDs,
+    which grow, and are the IDs that add-ons get."""
+    browser = test.browser
+    return sorted({browser.browser_call('Browser.getWindowForTarget', targetId=target['id'])['windowId']
+                   for target in browser.targets() if target['type'] == 'page'})
+
+
+def window_bounds(test, window_id):
+    """The window's left, top, width, height and windowState ("normal",
+    "minimized", "maximized" or "fullscreen")."""
+    return test.browser.browser_call('Browser.getWindowBounds', windowId=window_id)['bounds']
+
+
+def wait_window_bounds(test, window_id, expected):
+    """TestUtils.waitForCondition() until the window's bounds have the values
+    of `expected`; the bounds at the end, which the test compares."""
+    def reached():
+        bounds = window_bounds(test, window_id)
+        return bounds if expected.items() <= bounds.items() else None
+    try:
+        return wait_for(reached, timeout=5, what=f'the window at {expected}')
+    except AssertionError:
+        return window_bounds(test, window_id)
+
+
+def screen_windows(test):
+    """The windows on the X11 display, by X window ID, which grows: their
+    left, top, width and height. DevTools finds a window by its tab, and
+    windows.create() makes a popup without a URL that has none."""
+    def xdotool(*args):
+        return subprocess.run(['xdotool', *args], env=test.browser.env(), capture_output=True,
+                              text=True, check=False).stdout.split()
+
+    windows = {}
+    for window in xdotool('search', '--onlyvisible', '--maxdepth', '1', '--class', '.'):
+        # Nothing for a window that has closed meanwhile.
+        geometry = dict(line.split('=') for line in xdotool('getwindowgeometry', '--shell', window))
+        if geometry:
+            windows[int(window)] = {
+                'left': int(geometry['X']), 'top': int(geometry['Y']),
+                'width': int(geometry['WIDTH']), 'height': int(geometry['HEIGHT'])}
+    return windows
+
+
+class HttpsTest(FirefoxTest):
+    """A test file that loads https:// pages of `https_host`: a local HTTPS
+    server that serves `https_routes`."""
+    https_host = 'example.com'
+    https_routes = {'/': (200, {'Content-Type': 'text/html'},
+                          b'<!DOCTYPE html><title>mochitest index /</title>')}
+
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(tempfile.mkdtemp(prefix='oganesson-https-'))
+        cls.https = Server(cls.https_routes, tls=certificate(folder, cls.https_host))
+        cls.host_rules = (f'MAP {cls.https_host} 127.0.0.1:{cls.https.port}',)
+        cls.browser_args = (*cls.browser_args, '--ignore-certificate-errors')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.https.stop()

@@ -1,0 +1,812 @@
+# tabs.hide() on the desktop: a tab that a Firefox add-on hid (dubna's
+# src/chrome/browser/extensions/api/tabs/firefox_hidden_tab.h) stays in TabStripModel at its
+# index, and what lists tabs for the user leaves it out by asking IsFirefoxHiddenTab(): the
+# horizontal and vertical strips, tab search, the address bar's "Switch to tab", keyboard and MRU
+# switching, range selection, the close and bookmark commands and the tab count in a window's
+# title. As in Firefox, a window closes with its last visible tab and takes its hidden tabs along
+# (tab_strip_model_oganesson.cc), and a restored window hides them again.
+--- a/chrome/browser/autocomplete/tab_matcher_desktop.cc
++++ b/chrome/browser/autocomplete/tab_matcher_desktop.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/autocomplete/tab_matcher_desktop.h"
+ 
+ #include "base/feature_list.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -113,6 +114,9 @@ std::vector<content::WebContents*> TabMatcherDesktop::GetOpenWebContents(
+ 
+     TabStripModel* const tab_strip_model = bwi->GetTabStripModel();
+     for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (extensions::IsFirefoxHiddenTab(*tab_strip_model->GetTabAtIndex(i))) {
++        continue;
++      }
+       auto* web_contents = tab_strip_model->GetWebContentsAt(i);
+       if (web_contents != active_tab || !exclude_active_tab) {
+         all_tabs.push_back(web_contents);
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -21,6 +21,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/firefox_session_values.h"
+ #include "chrome/browser/sessions/session_service_base_observer.h"
+@@ -698,6 +699,11 @@
+     command_storage_manager()->AppendRebuildCommand(
+         sessions::CreateAddTabExtraDataCommand(session_id, key, value));
+   }
++  for (const auto& [key, value] : extensions::FirefoxHiddenTabSessionData(
++           *tabs::TabInterface::GetFromContents(tab))) {
++    command_storage_manager()->AppendRebuildCommand(
++        sessions::CreateAddTabExtraDataCommand(session_id, key, value));
++  }
+ }
+ 
+ void SessionServiceBase::BuildCommandsForBrowser(
+--- a/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
+@@ -20,6 +20,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/bookmarks/url_and_id.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
+@@ -303,6 +304,10 @@ void GetURLsAndFoldersForOpenTabs(
+   std::vector<std::pair<GURL, std::u16string>> tab_entries;
+   base::flat_map<int, TabGroupData> groups_by_index;
+   for (int i = 0; i < browser->GetTabStripModel()->count(); ++i) {
++    if (extensions::IsFirefoxHiddenTab(
++            *browser->GetTabStripModel()->GetTabAtIndex(i))) {
++      continue;
++    }
+     std::pair<GURL, std::u16string> entry;
+     auto* contents = browser->GetTabStripModel()->GetWebContentsAt(i);
+     chrome::GetURLAndTitleToBookmark(contents, &(entry.first), &(entry.second));
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -41,6 +41,7 @@
+ #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/download/download_prefs.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/favicon/favicon_utils.h"
+ #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
+ #include "chrome/browser/feedback/show_feedback_page.h"
+@@ -126,6 +127,7 @@
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_selection_state.h"
+ #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -600,6 +602,10 @@ bool IsTabSelectable(
+     TabStripModel* model,
+     tabs::TabInterface* tab,
+     const std::optional<tab_groups::TabGroupId>& focused_group) {
++  if (extensions::IsFirefoxHiddenTab(*tab)) {
++    return false;
++  }
++
+   // Do not select the tab if it is in a collapsed group.
+   if (tab->GetGroup().has_value() &&
+       model->IsGroupCollapsed(tab->GetGroup().value())) {
+@@ -1707,7 +1713,7 @@ bool CanMoveTabsToNewWindow(BrowserWindowInterface* browser,
+       }
+     }
+   }
+-  return browser->GetTabStripModel()->count() >
++  return CountVisibleTabs(*browser->GetTabStripModel()) >
+          static_cast<int>(tab_indices.size());
+ }
+ 
+@@ -1915,7 +1921,9 @@ void FocusNextTabGroup(BrowserWindowInterface* browser) {
+     int new_index = (current_index + i) % count;
+     std::optional<tab_groups::TabGroupId> new_group_id =
+         tab_strip_model->GetTabGroupForTab(new_index);
+-    if (new_group_id && new_group_id != current_group_id) {
++    if (new_group_id && new_group_id != current_group_id &&
++        !extensions::IsFirefoxHiddenTab(
++            *tab_strip_model->GetTabAtIndex(new_index))) {
+       tab_strip_model->ActivateTabAt(
+           new_index, TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard));
+@@ -1946,16 +1954,23 @@ void FocusPreviousTabGroup(BrowserWindowInterface* browser) {
+     int new_index = (current_index + offset) % count;
+     std::optional<tab_groups::TabGroupId> new_group_id =
+         tab_strip_model->GetTabGroupForTab(new_index);
+-    if (new_group_id && new_group_id != current_group_id) {
++    if (new_group_id && new_group_id != current_group_id &&
++        !extensions::IsFirefoxHiddenTab(
++            *tab_strip_model->GetTabAtIndex(new_index))) {
+       tabs::TabInterface* first_tab_of_group =
+           tab_strip_model->group_model()
+               ->GetTabGroup(new_group_id.value())
+               ->GetFirstTab();
+       CHECK(first_tab_of_group);
++      // The group's tab at `new_index` isn't hidden, so this ends.
++      int first_index = tab_strip_model->GetIndexOfTab(first_tab_of_group);
++      while (extensions::IsFirefoxHiddenTab(
++          *tab_strip_model->GetTabAtIndex(first_index))) {
++        ++first_index;
++      }
+       tab_strip_model->ActivateTabAt(
+-          tab_strip_model->GetIndexOfTab(first_tab_of_group),
+-          TabStripUserGestureDetails(
+-              TabStripUserGestureDetails::GestureType::kKeyboard));
++          first_index, TabStripUserGestureDetails(
++                           TabStripUserGestureDetails::GestureType::kKeyboard));
+       return;
+     }
+   }
+@@ -2168,7 +2183,7 @@ void BookmarkAllTabs(BrowserWindowInterface* browser) {
+ }
+ 
+ bool CanBookmarkAllTabs(BrowserWindowInterface* browser) {
+-  return browser->GetTabStripModel()->count() > 1 &&
++  return CountVisibleTabs(*browser->GetTabStripModel()) > 1 &&
+          CanBookmarkCurrentTab(browser);
+ }
+ 
+--- a/chrome/browser/ui/browser_live_tab_context.cc
++++ b/chrome/browser/ui/browser_live_tab_context.cc
+@@ -16,6 +16,7 @@
+ #include "base/values.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/glic/glic_tab_restore_helper.h"
+ #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -212,6 +213,7 @@
+   // Firefox add-ons (dubna): what they keep with the tab.
+   extra_data.merge(
+       firefox_session_values::GetTabExtraData(*tab->GetContents()));
++  extra_data.merge(extensions::FirefoxHiddenTabSessionData(*tab));
+   if (auto* contextual_tasks_controller =
+           contextual_tasks::ContextualTasksPanelController::From(
+               &browser_.get())) {
+--- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
++++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+@@ -37,6 +37,7 @@
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
+ #include "chrome/browser/ui/tabs/tab_utils.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/unload_controller.h"
+@@ -480,7 +481,8 @@ void BrowserTabStripModelDelegate::CloseTab(
+     }
+   }
+ 
+-  if (model->count() == 1 && IsNormalWindow() && KeepsWindowsWithoutTabs()) {
++  if (CountVisibleTabs(*model) == 1 && IsNormalWindow() &&
++      KeepsWindowsWithoutTabs()) {
+     AddTabAt(GURL(), -1, true, std::nullopt, false);
+   }
+ 
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -16,6 +16,7 @@
+ #include "chrome/browser/glic/glic_tab_restore_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/session_restore.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/sessions/session_service_base.h"
+ #include "chrome/browser/sessions/session_service_lookup.h"
+ #include "chrome/browser/sessions/firefox_session_values.h"
+@@ -334,9 +335,13 @@
+       last_active_time_ticks, last_active_time, session_storage_namespace,
+       user_agent_override, extra_data, initially_hidden, from_session_restore);
+ 
+-  return AddRestoredTabImpl(
++  WebContents* const restored = AddRestoredTabImpl(
+       std::move(web_contents), browser, tab_index, group, select, pin,
+       from_session_restore, is_active_browser, load_policy);
++  if (!select) {
++    extensions::RestoreFirefoxHiddenTab(*restored, extra_data);
++  }
++  return restored;
+ }
+ 
+ WebContents* AddDeferredTab(BrowserWindowInterface* browser,
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/extensions/tab_helper.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+@@ -1478,7 +1479,8 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group,
+   for (int index = 0; index < count() && !has_replacement; ++index) {
+     has_replacement = (index < static_cast<int>(group_range.start()) ||
+                        index >= static_cast<int>(group_range.end())) &&
+-                      !helium_pins::WouldShowHibernatedPin(*this, index);
++                      !helium_pins::WouldShowHibernatedPin(*this, index) &&
++                      !extensions::IsFirefoxHiddenTab(*GetTabAtIndex(index));
+   }
+   if (!has_replacement) {
+     delegate_->AddTabAt(GURL(), -1, /*foreground=*/true);
+@@ -1637,6 +1639,12 @@ bool TabStripModel::IsTabPinned(int index) const {
+ }
+ 
+ bool TabStripModel::IsTabCollapsed(int index) const {
++  // A tab that a Firefox add-on hid is passed over like one in a collapsed
++  // group.
++  if (ContainsIndex(index) &&
++      extensions::IsFirefoxHiddenTab(*GetTabAtIndex(index))) {
++    return true;
++  }
+   std::optional<tab_groups::TabGroupId> group = GetTabGroupForTab(index);
+   return group.has_value() && IsGroupCollapsed(group.value());
+ }
+@@ -2067,8 +2075,12 @@ void TabStripModel::SelectPreviousTab(TabStripUserGestureDetails detail) {
+ }
+ 
+ void TabStripModel::SelectLastTab(TabStripUserGestureDetails detail) {
+-  if (!empty()) {
+-    ActivateTab(*rbegin(), detail);
++  // The active tab is never hidden, so there is one unless the strip is empty.
++  auto last = std::find_if(rbegin(), rend(), [](tabs::TabInterface* tab) {
++    return !extensions::IsFirefoxHiddenTab(*tab);
++  });
++  if (last != rend()) {
++    ActivateTab(*last, detail);
+   }
+ }
+ 
+@@ -3114,7 +3126,7 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+     case CommandMoveTabsToNewWindow: {
+       std::vector<tabs::TabHandle> tabs = GetTabsForCommand(context_tab);
+       const bool would_leave_strip_empty =
+-          static_cast<int>(tabs.size()) == count();
++          static_cast<int>(tabs.size()) == CountVisibleTabs(*this);
+       return !would_leave_strip_empty &&
+              delegate()->CanMoveTabsToWindow(GetSortedIndicesForTabs(tabs));
+     }
+@@ -3983,7 +3995,8 @@ void TabStripModel::ExecuteCloseTabs(
+     }
+   }
+   if (KeepsWindowsWithoutTabs() && !tabs_to_close.empty() && !closing_all_ &&
+-      static_cast<int>(tabs_to_close.size()) == count() &&
++      (static_cast<int>(tabs_to_close.size()) == count() ||
++       LeavesOnlyHiddenTabs(*this, web_contents_to_close)) &&
+       delegate()->IsNormalWindow()) {
+     delegate()->AddTabAt(GURL(), -1, true);
+   }
+@@ -4275,7 +4288,9 @@ std::optional<int> TabStripModel::GetNextExpandedActiveTab(
+   CHECK(group_model()->ContainsTabGroup(collapsing_group));
+   gfx::Range group_tab_indices =
+       group_model()->GetTabGroup(collapsing_group)->ListTabs();
+-  return GetNextExpandedActiveTab(group_tab_indices, [](int) { return true; });
++  return GetNextExpandedActiveTab(group_tab_indices, [this](int index) {
++    return !extensions::IsFirefoxHiddenTab(*GetTabAtIndex(index));
++  });
+ }
+ 
+ void TabStripModel::ForgetAllOpeners() {
+@@ -4389,7 +4404,8 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsDiscardedByCommand(
+   // ones.
+   std::vector<tabs::TabHandle> tabs;
+   for (tabs::TabInterface* tab : *this) {
+-    if (!selection_model_.IsSelected(tab)) {
++    if (!selection_model_.IsSelected(tab) &&
++        !extensions::IsFirefoxHiddenTab(*tab)) {
+       tabs.push_back(tab->GetHandle());
+     }
+   }
+@@ -4435,7 +4451,8 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+       continue;
+     }
+ 
+-    if (tab == invoked_tab || tab->IsPinned()) {
++    if (tab == invoked_tab || tab->IsPinned() ||
++        extensions::IsFirefoxHiddenTab(*tab)) {
+       continue;
+     }
+ 
+@@ -4629,6 +4646,11 @@ void TabStripModel::CloseTabs(base::span<content::WebContents* const> items,
+     return;
+   }
+ 
++  if (!closing_all_ && LeavesOnlyHiddenTabs(*this, filtered_items)) {
++    CloseWindowWithHiddenTabs(*this);
++    return;
++  }
++
+   const bool closing_all = static_cast<int>(filtered_items.size()) == count();
+   base::WeakPtr<TabStripModel> ref = weak_factory_.GetWeakPtr();
+   if (closing_all) {
+@@ -4687,7 +4709,11 @@ std::vector<tabs::TabInterface*> TabStripModel::GetTabRange(
+   auto start = tabs::TabCollection::TabIterator(left);
+   auto end = ++tabs::TabCollection::TabIterator(right);
+ 
+-  return {start, end};
++  std::vector<tabs::TabInterface*> range(start, end);
++  std::erase_if(range, [](const tabs::TabInterface* tab) {
++    return extensions::IsFirefoxHiddenTab(*tab);
++  });
++  return range;
+ }
+ 
+ tabs::TabInterface* TabStripModel::GetFirstSelectedTab() const {
+@@ -4987,9 +5013,10 @@ void TabStripModel::SelectMRUTab(TabRelativeDirection direction,
+   }
+ 
+   // Tabs closed or moved to another window since the cycle started drop out;
+-  // the others are found where they are now.
++  // the others are found where they are now. Hidden tabs are never in it.
+   std::erase_if(mru_cycle_list_, [this](tabs::TabHandle tab) {
+-    return GetIndexOfTab(tab.Get()) == kNoTab;
++    return GetIndexOfTab(tab.Get()) == kNoTab ||
++           extensions::IsFirefoxHiddenTab(*tab.Get());
+   });
+   if (mru_cycle_list_.empty()) {
+     return;
+@@ -6571,7 +6598,8 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+     // otherwise a legitimate selection, so it is kept separate from the
+     // visibility check below.
+     auto is_valid_for_focus = [this, &focused_group](int index) {
+-      if (!ContainsIndex(index)) {
++      if (!ContainsIndex(index) ||
++          extensions::IsFirefoxHiddenTab(*GetTabAtIndex(index))) {
+         return false;
+       }
+       return !focused_group.has_value() ||
+--- a/chrome/browser/ui/unload_controller.cc
++++ b/chrome/browser/ui/unload_controller.cc
+@@ -36,6 +36,7 @@
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
+ #include "chrome/browser/ui/views/message_box_dialog.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
+@@ -1212,7 +1213,7 @@ bool UnloadController::CanCloseWithMultipleTabs() {
+   bool show_confirmation_last_window = flag_value == "last";
+ 
+   if (show_confirmation_last_window) {
+-    if (total_window_count >= 1 || browser_->GetTabStripModel()->count() <= 1)
++    if (total_window_count >= 1 || CountVisibleTabs(*browser_->GetTabStripModel()) <= 1)
+       return true;
+   } else {
+     if (total_window_count == 0)
+--- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
++++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ 
+ #include "base/stl_util.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -55,9 +56,21 @@ void RootTabCollectionNode::Init() {
+   tab_strip_model_->SetTabStripUI(this);
+   add_node_view_to_parent_.Run(Initialize());
+   UpdateAccessibleTabIndices();
++  hidden_tab_subscription_ = extensions::AddFirefoxHiddenTabCallback(
++      base::BindRepeating(&RootTabCollectionNode::OnFirefoxHiddenTabChanged,
++                          base::Unretained(this)));
++}
++
++void RootTabCollectionNode::OnFirefoxHiddenTabChanged(tabs::TabInterface* tab) {
++  // Invalidates the layouts of the containers around the tab too.
++  TabCollectionNode* const node = GetNodeForHandle(tab->GetHandle());
++  if (node && node->view()) {
++    node->view()->InvalidateLayout();
++  }
+ }
+ 
+ void RootTabCollectionNode::Reset() {
++  hidden_tab_subscription_ = {};
+   tab_strip_model_->Root()->RemoveObserver(this);
+   tab_strip_model_->RemoveObserver(this);
+   Deinitialize();
+--- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.h
++++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.h
+@@ -82,6 +82,10 @@ class RootTabCollectionNode : public TabCollectionNode,
+       const std::set<tabs::TabInterface*>& changed_tabs);
+   void UpdateAccessibleTabIndices();
+ 
++  // Lays the tab out again when a Firefox add-on hides or shows it.
++  void OnFirefoxHiddenTabChanged(tabs::TabInterface* tab);
++  base::CallbackListSubscription hidden_tab_subscription_;
++
+   raw_ptr<TabStripModel> tab_strip_model_;
+   SelectionHandles selected_tabs_;
+   CustomAddChildViewCallback add_node_view_to_parent_;
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_horizontal_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_horizontal_layout.cc
+@@ -51,7 +51,7 @@ int TabGroupViewHorizontalLayout::CalculateCrossoverWidth() const {
+   if (!TabGroupView().IsCollapsed()) {
+     for (const auto* child :
+          TabGroupView().collection_node_->GetDirectChildren()) {
+-      if (!CanBeVisible(child)) {
++      if (!CanBeVisible(child) || HasOnlyHiddenTabs(child)) {
+         continue;
+       }
+       auto drag_data = TabGroupView().GetVisualDataForDraggedView(*child);
+@@ -112,7 +112,7 @@ views::ProposedLayout TabGroupViewHorizontalLayout::CalculateProposedLayout(
+       base::BindRepeating(
+           [](const TabGroupViewHorizontalLayout* layout,
+              const views::View* child) {
+-            if (!layout->CanBeVisible(child)) {
++            if (!layout->CanBeVisible(child) || HasOnlyHiddenTabs(child)) {
+               return false;
+             }
+             auto drag_data =
+@@ -121,6 +121,12 @@ views::ProposedLayout TabGroupViewHorizontalLayout::CalculateProposedLayout(
+           },
+           this));
+ 
++  for (auto* child : TabGroupView().collection_node_->GetDirectChildren()) {
++    if (HasOnlyHiddenTabs(child)) {
++      layouts.child_layouts.emplace_back(child, false, gfx::Rect());
++    }
++  }
++
+   const size_t num_children = collection.visible_children.size();
+   const bool is_collapsed = TabGroupView().IsCollapsed();
+   const int header_space =
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -12,6 +12,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_group_line_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_unfocus_button.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h"
+ #include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -135,6 +136,11 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+   // Layout children in order. Children will have their preferred height and
+   // fill available width.
+   for (auto* child : children) {
++    if (HasOnlyHiddenTabs(child)) {
++      layouts.child_layouts.emplace_back(child, false,
++                                         gfx::Rect(child_x, height, 0, 0));
++      continue;
++    }
+     gfx::Rect bounds = gfx::Rect(child->GetPreferredSize(size_bounds));
+ 
+     auto drag_data = TabGroupView().GetVisualDataForDraggedView(*child);
+@@ -146,7 +152,9 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+     if (size_bounds.width().is_bounded()) {
+       bounds.set_width(size_bounds.width().value() - base_child_x);
+     }
+-    layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
++    // In an expanded group, a tab is out of sight only while it is hidden.
++    layouts.child_layouts.emplace_back(
++        child, child->GetVisible() || !TabGroupView().IsCollapsed(), bounds);
+     height += bounds.height() + kTabVerticalPadding;
+     width = std::max(width, bounds.width() + base_child_x);
+   }
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "base/check_deref.h"
+ #include "base/check_op.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
+@@ -34,8 +35,29 @@ views::ChildLayout BlendChildLayout(float progress,
+           .bounds = bounds};
+ }
+ 
++bool AllChildrenHidden(const TabCollectionNode* node) {
++  return node && !node->children().empty() &&
++         std::ranges::all_of(node->children(), [](const auto& child) {
++           return HasOnlyHiddenTabs(child->view());
++         });
++}
++
+ }  // namespace
+ 
++bool HasOnlyHiddenTabs(const views::View* child) {
++  if (const auto* tab_view = views::AsViewClass<TabView>(child)) {
++    const tabs::TabInterface* const tab = tab_view->GetTabInterface();
++    return tab && extensions::IsFirefoxHiddenTab(*tab);
++  }
++  if (const auto* split_view = views::AsViewClass<SplitTabView>(child)) {
++    return AllChildrenHidden(split_view->collection_node());
++  }
++  if (const auto* group_view = views::AsViewClass<TabGroupView>(child)) {
++    return AllChildrenHidden(group_view->collection_node());
++  }
++  return false;
++}
++
+ std::vector<int> CalculateProportionalChildWidths(
+     int available_width,
+     const std::vector<int>& child_preferred_widths,
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h
+@@ -82,6 +82,10 @@ int GetLeadingChildPadding(const views::View* child);
+ // a tab strip container.
+ int GetTrailingChildPadding(const views::View* child);
+ 
++// Whether Firefox add-ons hid the tab, or every tab of the split view or
++// group, that `child` shows (firefox_hidden_tab.h).
++bool HasOnlyHiddenTabs(const views::View* child);
++
+ // Measures preferred, crossover, and minimum widths and accumulates total
+ // layout info for all visible, non-hidden children matching `is_child_visible`.
+ TabStripCollectionLayoutInfo CollectVisibleChildLayoutInfo(
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -283,7 +283,7 @@ UnpinnedTabContainerView::LayoutManager::UnpinnedTabContainerView() const {
+ bool UnpinnedTabContainerView::LayoutManager::IsChildVisibleInContainer(
+     std::optional<tab_groups::TabGroupId> focused_group_id,
+     const views::View* child) const {
+-  if (!CanBeVisible(child)) {
++  if (!CanBeVisible(child) || HasOnlyHiddenTabs(child)) {
+     return false;
+   }
+   auto drag_data =
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -11,6 +11,7 @@
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h"
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "ui/gfx/geometry/rect.h"
+@@ -40,7 +41,7 @@ gfx::Size UnpinnedTabContainerViewVerticalLayout::GetMinimumSize(
+   int num_children = 0;
+   for (const auto* child :
+        UnpinnedTabContainerView().collection_node_->GetDirectChildren()) {
+-    bool should_show = true;
++    bool should_show = !HasOnlyHiddenTabs(child);
+     if (focused_group_id.has_value()) {
+       std::optional<tab_groups::TabGroupId> group_id =
+           GetGroupIdForChild(child);
+--- a/chrome/browser/ui/views/tabs/tab_container.cc
++++ b/chrome/browser/ui/views/tabs/tab_container.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/ui/views/tabs/tab_slot_animation_delegate.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip_controller.h"
++#include "chrome/browser/ui/views/tabs/tab_strip_layout_helper.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip_layout_types.h"
+ #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+ #include "chrome/browser/ui/views/tabs/z_orderable_tab_container_element.h"
+@@ -771,6 +772,8 @@ void TabContainer::SetTabSlotVisibility() {
+ 
+   std::set<tab_groups::TabGroupId> visibility_changed_groups;
+   bool last_tab_visible = false;
++  // The groups with a tab that no Firefox add-on hid.
++  std::set<tab_groups::TabGroupId> groups_with_shown_tab;
+   std::optional<tab_groups::TabGroupId> last_tab_group;
+   std::vector<Tab*> tabs = layout_helper_->GetTabs();
+   for (auto it = tabs.rbegin(); true; ++it) {
+@@ -785,6 +788,9 @@ void TabContainer::SetTabSlotVisibility() {
+       if (focused_group.has_value() && last_tab_group != focused_group) {
+         should_header_be_visible = false;
+       }
++      if (!groups_with_shown_tab.contains(last_tab_group.value())) {
++        should_header_be_visible = false;
++      }
+       if (should_header_be_visible != group_view->header()->GetVisible()) {
+         visibility_changed_groups.insert(last_tab_group.value());
+       }
+@@ -802,6 +808,13 @@ void TabContainer::SetTabSlotVisibility() {
+     }
+ 
+     std::optional<tab_groups::TabGroupId> current_group = tab->group();
++    // A hidden tab that closes has no tab behind its view any more, and stays
++    // out of sight.
++    const bool is_hidden =
++        IsHiddenTab(tab) || (tab->closing() && !tab->GetVisible());
++    if (current_group.has_value() && !is_hidden) {
++      groups_with_shown_tab.insert(current_group.value());
++    }
+     last_tab_visible = ShouldTabBeVisible(tab);
+     last_tab_group = tab->closing() ? std::nullopt : current_group;
+ 
+@@ -824,7 +837,7 @@ void TabContainer::SetTabSlotVisibility() {
+         controller_->IsGroupCollapsed(current_group.value());
+ 
+     const bool is_collapsed =
+-        (is_collapsed_by_group || is_collapsed_by_focus_mode) &&
++        (is_collapsed_by_group || is_collapsed_by_focus_mode || is_hidden) &&
+         (tab->bounds().width() <= tab->tab_style()->GetTabOverlap());
+     const bool should_be_visible = is_collapsed ? false : last_tab_visible;
+ 
+@@ -1488,7 +1501,7 @@ void TabContainer::UpdateClosingModeOnRemovedTab(int model_index,
+ }
+ 
+ bool TabContainer::IsTabVisible(const Tab* tab) const {
+-  if (!tab) {
++  if (!tab || IsHiddenTab(tab)) {
+     return false;
+   }
+   if (tab->data().pinned) {
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -32,6 +32,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+@@ -1185,6 +1186,9 @@ TabStrip::TabStrip(
+       drag_context_(*AddChildView(std::make_unique<TabDragContextImpl>(this))),
+       style_(TabStyle::Get()) {
+   Init();
++  hidden_tab_subscription_ =
++      extensions::AddFirefoxHiddenTabCallback(base::BindRepeating(
++          &TabStrip::OnFirefoxHiddenTabChanged, base::Unretained(this)));
+ 
+   SetProperty(views::kElementIdentifierKey, kTabStripElementId);
+ }
+@@ -1504,6 +1508,14 @@ void TabStrip::OnTabGroupFocusChanged(
+   tab_container_->AnimateToIdealBounds();
+ }
+ 
++void TabStrip::OnFirefoxHiddenTabChanged(tabs::TabInterface* tab) {
++  // Only marks the layout: the tab may change in the middle of a change to the
++  // model that this view hasn't seen yet.
++  if (tab_container_) {
++    tab_container_->InvalidateLayout();
++  }
++}
++
+ void TabStrip::OnSplitCreated(const std::vector<int>& split_indices,
+                               split_tabs::SplitTabId split_id) {
+   for (const int split_index : split_indices) {
+--- a/chrome/browser/ui/views/tabs/tab_strip.h
++++ b/chrome/browser/ui/views/tabs/tab_strip.h
+@@ -470,6 +470,10 @@ class TabStrip : public views::View,
+ 
+   base::CallbackListSubscription paint_as_active_subscription_;
+ 
++  // Lays the tabs out again when a Firefox add-on hides or shows one.
++  void OnFirefoxHiddenTabChanged(tabs::TabInterface* tab);
++  base::CallbackListSubscription hidden_tab_subscription_;
++
+   const base::CallbackListSubscription subscription_ =
+       ui::TouchUiController::Get()->RegisterCallback(
+           base::BindRepeating(&TabStrip::OnTouchUiChanged,
+--- a/chrome/browser/ui/views/tabs/tab_strip_layout_helper.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip_layout_helper.cc
+@@ -9,6 +9,7 @@
+ #include <utility>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_types.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+@@ -415,7 +416,33 @@ std::optional<int> TabStripLayoutHelper::GetAdjacentSplitTab(
+   return std::nullopt;
+ }
+ 
++bool IsHiddenTab(const TabSlotView* view) {
++  const Tab* const tab_view = views::AsViewClass<Tab>(view);
++  const tabs::TabInterface* const tab =
++      tab_view ? tab_view->tab_handle().Get() : nullptr;
++  return tab && extensions::IsFirefoxHiddenTab(*tab);
++}
++
+ bool TabStripLayoutHelper::SlotIsCollapsedTab(int i) const {
++  // A tab that a Firefox add-on hid, and the header of a group of only those.
++  if (slots_[i].type == TabSlotView::ViewType::kTab) {
++    if (IsHiddenTab(slots_[i].view)) {
++      return true;
++    }
++  } else {
++    bool has_hidden_tab = false;
++    bool has_shown_tab = false;
++    for (const TabSlot& slot : slots_) {
++      if (slot.type == TabSlotView::ViewType::kTab && !slot.state.IsClosed() &&
++          slot.view->group() == slots_[i].view->group()) {
++        (IsHiddenTab(slot.view) ? has_hidden_tab : has_shown_tab) = true;
++      }
++    }
++    if (has_hidden_tab && !has_shown_tab) {
++      return true;
++    }
++  }
++
+   const std::optional<tab_groups::TabGroupId> focused_group =
+       controller_->GetFocusedGroup();
+ 
+--- a/chrome/browser/ui/views/tabs/tab_strip_layout_helper.h
++++ b/chrome/browser/ui/views/tabs/tab_strip_layout_helper.h
+@@ -27,6 +27,9 @@ namespace tab_groups {
+ class TabGroupId;
+ }
+ 
++// Whether `view` is a tab that a Firefox add-on hid (firefox_hidden_tab.h).
++bool IsHiddenTab(const TabSlotView* view);
++
+ // Helper class for TabStrip, that is responsible for calculating and assigning
+ // layouts for tabs and group headers. It tracks animations and changes to the
+ // model so that it has all necessary information for layout purposes.
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.cc
+@@ -21,6 +21,7 @@
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
+ #include "base/trace_event/trace_event.h"
++#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
+ #include "chrome/browser/favicon/favicon_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search/search.h"
+@@ -207,6 +208,9 @@ TabSearchPageHandler::TabSearchPageHandler(
+     bubble_showing_ = true;
+   }
+   BrowserWindowInterfaceChanged();
++  hidden_tab_subscription_ = extensions::AddFirefoxHiddenTabCallback(
++      base::IgnoreArgs<tabs::TabInterface*>(base::BindRepeating(
++          &TabSearchPageHandler::ScheduleDebounce, base::Unretained(this))));
+ }
+ 
+ TabSearchPageHandler::~TabSearchPageHandler() {
+@@ -520,7 +524,7 @@ void TabSearchPageHandler::WalkContainer(
+     // entries during loading and thus has no title/URL. Skip any such
+     // pending tabs. These tabs will be added to the list later on once
+     // loading has finished.
+-    if (tab_interface &&
++    if (tab_interface && !extensions::IsFirefoxHiddenTab(*tab_interface) &&
+         tab_interface->GetContents()->GetController().GetLastCommittedEntry()) {
+       tab_search::mojom::TabPtr tab = GetTab(tab_interface);
+       tab_dedup_keys.insert(DedupKey(tab->url, tab->group_id));
+@@ -979,7 +983,7 @@ void TabSearchPageHandler::OnTabDataChanged(
+   }
+ 
+   tabs::TabInterface* const tab = event.data.ToTabHandle().Get();
+-  if (!tab) {
++  if (!tab || extensions::IsFirefoxHiddenTab(*tab)) {
+     return;
+   }
+ 
+--- a/chrome/browser/ui/webui/tab_search/tab_search_page_handler.h
++++ b/chrome/browser/ui/webui/tab_search/tab_search_page_handler.h
+@@ -224,6 +224,9 @@ class TabSearchPageHandler
+   // Notifies this when the browser window context changes.
+   base::CallbackListSubscription browser_window_changed_subscription_;
+ 
++  // Refreshes the list when a Firefox add-on hides or shows a tab.
++  base::CallbackListSubscription hidden_tab_subscription_;
++
+   std::unique_ptr<tabs_api::TabStripServiceAggregator> aggregator_;
+ };
+ 
+--- a/chrome/browser/ui/window_metadata/window_metadata_controller.cc
++++ b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_oganesson.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -148,7 +149,7 @@ std::u16string WindowMetadataController::GetWindowTitleForMaxWidth(
+                : character_elided_title;
+   }
+ 
+-  const auto num_more_tabs = browser_->tab_strip_model()->count() - 1;
++  const auto num_more_tabs = CountVisibleTabs(*browser_->tab_strip_model()) - 1;
+   const std::u16string format_string = l10n_util::GetPluralStringFUTF16(
+       IDS_BROWSER_WINDOW_TITLE_MENU_ENTRY, num_more_tabs);
+ 

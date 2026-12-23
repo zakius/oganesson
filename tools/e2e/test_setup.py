@@ -180,6 +180,11 @@ class StepsTest(SetupPageTest):
         page.eval("chrome.send('applyBrowserTrafficPreset', ['shutIn'])")
         wait_for(lambda: page.eval(f"{update}.offsetParent !== null"),
                  what="Update now on uBO's row under Shut in")
+        # The rows of Chrome Web Store extensions and of Firefox add-ons.
+        for row in ('extensions', 'firefox_extensions'):
+            self.assertEqual(page.eval(
+                f"{TRAFFIC}.shadowRoot.querySelector('#row_{row} .download').value"),
+                'onRequest')
         page.eval("chrome.send('applyBrowserTrafficPreset', ['direct'])")
         wait_for(lambda: not page.eval(f"{STEP}.shadowRoot.querySelector('#next').disabled"),
                  what='Next enabled for Direct')

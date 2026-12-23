@@ -28,9 +28,9 @@ from extension_test_utils import FirefoxTest
 
 # nsIProxyInfo.TRANSPARENT_PROXY_RESOLVES_HOST: the proxy resolves the host.
 TRANSPARENT_PROXY_RESOLVES_HOST = 1
-# How long Chromium keeps a proxy that failed out of use, in seconds
-# (ProxyList::Fallback()), where Firefox has the proxy's failoverTimeout.
-RETRY_DELAY = 300
+# The failoverTimeout, in seconds, of an add-on's proxy without one, as in
+# Firefox (proxy_internal_api.cc). The NetLog doesn't show a proxy's own.
+FAILOVER_TIMEOUT = 10
 # Chromium's proxy schemes in a proxy list, as Firefox's types.
 TYPES = {'PROXY': 'http', 'HTTPS': 'https', 'SOCKS': 'socks4', 'SOCKS5': 'socks'}
 
@@ -52,9 +52,11 @@ def loose_equal(actual, expected):
 def firefox_proxy_info(proxy_list):
     """A Chromium proxy list ("PROXY 1.2.3.4:8080;SOCKS5 foo.bar:1080;DIRECT")
     as Gecko's nsIProxyInfo, a dict whose failoverProxy is the next one; None
-    for a direct connection, as Gecko gives. Chromium's proxies carry no
-    credentials. Its SOCKS 5 proxy always resolves the host, its SOCKS 4 one
-    never does."""
+    for a direct connection, as Gecko gives. The NetLog doesn't show a
+    proxy's login, failoverTimeout or proxyDNS: oganesson's
+    FirefoxProxyLoginTest checks them at a proxy. A SOCKS 5 proxy always
+    resolves the host, a SOCKS 4 one only with proxyDNS, which no test here
+    gives it."""
     chain = None
     for entry in reversed([e.strip() for e in proxy_list.split(';') if e.strip()]):
         scheme, _, server = entry.partition(' ')
@@ -65,7 +67,7 @@ def firefox_proxy_info(proxy_list):
             proxy = {'type': TYPES.get(scheme, scheme), 'host': host.strip('[]'), 'port': int(port)}
         proxy.update(username='', password='',
                      flags=TRANSPARENT_PROXY_RESOLVES_HOST if proxy['type'] == 'socks' else 0,
-                     failoverTimeout=RETRY_DELAY, failoverProxy=chain)
+                     failoverTimeout=FAILOVER_TIMEOUT, failoverProxy=chain)
         chain = proxy
     if chain and chain['type'] == 'direct':
         return None

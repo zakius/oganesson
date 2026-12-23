@@ -3,29 +3,45 @@ APIs that Chromium lacks, as an add-on from AMO calls them. One test per API,
 each on the same small Manifest V2 add-on, as most of AMO's are. An add-on in
 the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 
+import gzip
+
+
+import base64
+import contextlib
 import hashlib
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import socket
+import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head, head_browserAction
+from firefox import (head, head_browserAction, head_containers, head_devtools, head_mochitest,
+                     head_search)
+from firefox.browser_ext_contextMenus import (
+    OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
+from firefox.head_proxy import ProxyServer
+from firefox.test_ext_dns_doh_settings import DohServer
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
 from test_browser_traffic import certificate
+from test_firefox_sync import FIND
 from test_google_lens import png
+from test_importer import png as colour_png
 
 MENUS_PAGE = f'{head.BASE}context.html'
 
@@ -125,10 +141,12 @@ class FirefoxAddOnsTest(FirefoxAddOn):
             self.browser.close_target(page)
 
     def test_menus_is_context_menus(self):
-        # The same object under both names. An add-on that reaches both, as
-        # DuckDuckGo Privacy Essentials does, stopped at the second name.
+        # The same object under both names, in browser and in chrome. An add-on
+        # that reaches both, as DuckDuckGo Privacy Essentials does, stopped at
+        # the second name.
         same = self.background_eval('''new Promise(done => {
-            const same = browser.contextMenus === browser.menus && chrome.menus === browser.menus;
+            const same = browser.contextMenus === browser.menus &&
+                chrome.contextMenus === chrome.menus && chrome.menus !== browser.menus;
             setTimeout(() => done(same), 0);
         })''')
         self.assertTrue(same)
@@ -170,10 +188,16 @@ SIDEBAR_ADD_ON = {
         'name': 'Firefox sidebar test add-on',
         'version': '1',
         'browser_specific_settings': {'gecko': {'id': 'firefox-sidebar@oganesson.test'}},
-        'sidebar_action': {'default_panel': 'panel.html', 'default_title': 'Test sidebar'},
+        'sidebar_action': {'default_panel': 'panel.html', 'default_title': 'Test sidebar',
+                           'default_icon': 'sidebar.png'},
     }),
     'panel.html': '<!doctype html><title>Test sidebar</title><p>The sidebar panel</p>',
+    'other.html': '<!doctype html><title>Other</title><p>The other panel</p>',
+    'tab.html': '<!doctype html><title>Tab</title><p>The add-on in a tab</p>',
+    'sidebar.png': colour_png((255, 0, 0)),
+    'other.png': colour_png((0, 0, 160)),
 }
+SIDEBAR_IMAGES = {'sidebar.png': (255, 0, 0), 'other.png': (0, 0, 160)}
 
 
 class FirefoxSidebarTest(BrowserTest):
@@ -204,6 +228,8 @@ class FirefoxSidebarTest(BrowserTest):
         # The key is known: no "Unrecognized manifest key" warning.
         errors = self.browser.extension_errors(add_on)
         self.assertFalse([e for e in errors if 'sidebar_action' in e], errors)
+        # The browser started with the add-on, which doesn't open its sidebar.
+        self.assertFalse(head.sidebar_is_open(self))
         button = self.browser.toolbar_button(add_on)
         self.browser.click_view(button, button=3)
         item = wait_for(lambda: next((i for menu in self.browser.menus() for group in menu
@@ -219,6 +245,83 @@ class FirefoxSidebarTest(BrowserTest):
             self.assertEqual(page.eval('document.body.innerText'), 'The sidebar panel')
         finally:
             page.close()
+
+    def wait_sidebar(self, title, icon):
+        """The side panel's header shows `title` and the image `icon`."""
+        expected = {'title': title, 'icon': icon}
+        found = {}
+
+        def shown():
+            found['state'] = head.sidebar_state(self, SIDEBAR_IMAGES)
+            return found['state'] == expected
+        try:
+            wait_for(shown, interval=0.2, what='the header')
+        except AssertionError:
+            self.assertEqual(found.get('state'), expected)
+
+    def wait_panel(self, name):
+        """The side panel shows the add-on's page `name`."""
+        wait_for(lambda: any(target['url'].endswith(f'/{name}') for target in self.browser.targets()),
+                 what=f'{name} in the side panel')
+
+    def test_sidebar_action_api(self):
+        """sidebarAction opens and closes the panel from a click, and sets its
+        page, title and icon for a tab, a window or everywhere."""
+        address = f'chrome-extension://{extension_id(self.unpacked)}'
+        tab = self.browser.new_tab(f'{address}/tab.html')
+        # No gesture yet: one lasts a few seconds.
+        tab.wait_loaded("the add-on's tab", gesture=False)
+        for method in ('open', 'close', 'toggle'):
+            self.assertEqual(
+                tab.eval(f'browser.sidebarAction.{method}().then(() => null, e => e.message)',
+                         gesture=False),
+                f'sidebarAction.{method} may only be called from a user input handler')
+
+        def call(source):
+            return tab.eval(f'browser.sidebarAction.{source}')
+
+        call('close()')
+        self.assertFalse(call('isOpen({})'))
+        call('open()')
+        self.assertTrue(call('isOpen({})'))
+        self.wait_panel('panel.html')
+        self.wait_sidebar('Test sidebar', 'sidebar.png')
+        call('toggle()')
+        self.assertFalse(call('isOpen({})'))
+        wait_for(lambda: not head.sidebar_is_open(self), what='the side panel to close')
+        call('toggle()')
+        self.assertTrue(call('isOpen({})'))
+
+        # Everywhere, then for the active tab alone.
+        tab_id = tab.eval('browser.tabs.getCurrent().then(({id}) => id)')
+        call("setTitle({title: 'Fish & chips'})")
+        call("setIcon({path: 'other.png'})")
+        self.wait_sidebar('Fish & chips', 'other.png')
+        call(f"setTitle({{title: 'This tab', tabId: {tab_id}}})")
+        call(f"setIcon({{path: 'sidebar.png', tabId: {tab_id}}})")
+        call(f"setPanel({{panel: 'other.html', tabId: {tab_id}}})")
+        self.wait_sidebar('This tab', 'sidebar.png')
+        self.wait_panel('other.html')
+        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{address}/other.html')
+        self.assertEqual(call('getPanel({})'), f'{address}/panel.html')
+
+        # The sidebar follows the active tab.
+        other = self.browser.new_tab('about:blank')
+        self.wait_sidebar('Fish & chips', 'other.png')
+        self.wait_panel('panel.html')
+        self.browser.close_target(other)
+        self.wait_sidebar('This tab', 'sidebar.png')
+        self.wait_panel('other.html')
+
+        # Null goes back to the global values, then to the manifest's.
+        for target in (f', tabId: {tab_id}', ''):
+            for method, key in (('setTitle', 'title'), ('setIcon', 'path'), ('setPanel', 'panel')):
+                call(f'{method}({{{key}: null{target}}})')
+        self.wait_sidebar('Test sidebar', 'sidebar.png')
+        self.wait_panel('panel.html')
+        call('close()')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the side panel to close')
+        self.browser.close_target(tab)
 
 
 def mv3_add_on(name, background, files):
@@ -520,6 +623,22 @@ def locale_folder_add_on(name, locale):
         }),
         'background.js': 'self.started = true;',
     }
+
+
+class FirefoxSystemLanguageTest(FirefoxTest):
+    """i18n.getPreferredSystemLanguages() with a locale that has a modifier
+    (dubna#212), as Firefox 161 gave it for the same environment."""
+
+    browser_env = {'LC_ALL': 'ca_ES.UTF-8@valencia'}
+
+    def test_modifier(self):
+        extension = self.load_extension(background=JS("""async function background() {
+          browser.test.sendMessage(
+            "languages", await browser.i18n.getPreferredSystemLanguages());
+        }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('languages'), ['ca-ES-valencia'])
+        extension.unload()
 
 
 class FirefoxLocaleFolderTest(BrowserTest):
@@ -936,6 +1055,117 @@ class FirefoxDownloadsQueryTest(FirefoxTest):
         self.assertEqual(extension.await_message('found'),
                          [1, 1, 0, 'refused', 'refused', 'refused'])
         extension.unload()
+
+
+class FirefoxDownloadsAtOnceTest(FirefoxTest):
+    """A Firefox add-on's download exists before the server answers, and
+    follows what the add-on or the server then does (dubna#359)."""
+
+    prefs = {'download': {'prompt_for_download': False}}
+    # Lets the server answer a path.
+    answers = {path: threading.Event() for path in ('/named', '/cancelled', '/erased', '/paused')}
+
+    def slow(answer):
+        def respond(headers):
+            answer.wait()
+            return 200, {'Content-Type': 'text/plain',
+                         'Content-Disposition': 'attachment; filename="named by the server.txt"'
+                         }, b'file'
+        return respond
+
+    routes = dict(zip(answers, map(slow, answers.values())))
+
+    @classmethod
+    def tearDownClass(cls):
+        for answer in cls.answers.values():
+            answer.set()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              const created = [];
+              browser.downloads.onCreated.addListener(({id}) => created.push(id));
+              browser.test.onMessage.addListener(async (name, arg) => {
+                try {
+                  const result = await browser.downloads[name](arg);
+                  browser.test.sendMessage("result", {result, created});
+                } catch (error) {
+                  browser.test.sendMessage("result", {error: error.message});
+                }
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        self.extension.startup()
+        self.extension.await_message('ready')
+
+    def call(self, name, arg):
+        self.extension.send_message(name, arg)
+        answer = self.extension.await_message('result')
+        self.assertNotIn('error', answer)
+        return answer
+
+    def item(self, download_id):
+        [item] = self.call('search', {'id': download_id})['result']
+        return item
+
+    def wait_state(self, download_id, state):
+        return wait_for(lambda: (item := self.item(download_id))['state'] == state and item,
+                        what=f'the download to be {state}')
+
+    def start(self, path):
+        """Starts the download of a path whose server doesn't answer yet."""
+        answer = self.call('download', {'url': self.server.url(path)})
+        self.assertIn(answer['result'], answer['created'])
+        self.assertEqual(self.item(answer['result'])['state'], 'in_progress')
+        wait_for(lambda: path in self.server.requests, what=f'the request for {path}')
+        return answer['result']
+
+    def files(self):
+        return sorted(file.name for file in (self.browser.home / 'Downloads').iterdir())
+
+    def test_name_from_the_answer(self):
+        download_id = self.start('/named')
+        self.answers['/named'].set()
+        item = self.wait_state(download_id, 'complete')
+        self.assertEqual(Path(item['filename']).name, 'named by the server.txt')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'file')
+        Path(item['filename']).unlink()
+
+    def test_cancel_and_erase_before_the_answer(self):
+        before = self.files()
+        cancelled = self.start('/cancelled')
+        self.call('cancel', cancelled)
+        erased = self.start('/erased')
+        self.call('erase', {'id': erased})
+        self.answers['/cancelled'].set()
+        self.answers['/erased'].set()
+        # The time a small download would take to be there.
+        time.sleep(2)
+        item = self.item(cancelled)
+        self.assertEqual((item['state'], item['error']), ('interrupted', 'USER_CANCELED'))
+        self.assertEqual(self.call('search', {'id': erased})['result'], [])
+        self.assertEqual(self.files(), before)
+
+    def test_pause_before_the_answer(self):
+        download_id = self.start('/paused')
+        self.call('pause', download_id)
+        self.answers['/paused'].set()
+        self.assertTrue(self.wait_state(download_id, 'interrupted')['paused'])
+        self.call('resume', download_id)
+        item = self.wait_state(download_id, 'complete')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'file')
+        Path(item['filename']).unlink()
+
+    def test_no_server(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            answer = self.call('download', {
+                'url': f'http://127.0.0.1:{unused.getsockname()[1]}/file.txt'})
+            item = self.wait_state(answer['result'], 'interrupted')
+        self.assertEqual((item['error'], item['paused']), ('NETWORK_FAILED', False))
 
 
 WEB_REQUEST_ADD_ON = {
@@ -1519,21 +1749,34 @@ BROWSER_SETTINGS_ADD_ON = {
 }
 
 # Each setting's get(), then a set() and a clear() as gesture and zoom add-ons
-# call them, and the value after them.
+# call them, and the values after them.
 BROWSER_SETTINGS_CALLS = '''(async () => {
     const settings = {};
-    for (const name of Object.keys(browser.browserSettings).sort()) {
-        settings[name] = await browser.browserSettings[name].get({});
-    }
+    const read = async (object, prefix) => {
+        for (const name of Object.keys(object).sort()) {
+            if (object[name].get) {
+                settings[prefix + name] = await object[name].get({});
+            } else {
+                await read(object[name], `${prefix}${name}.`);
+            }
+        }
+    };
+    await read(browser.browserSettings, '');
     const results = [
         await browser.browserSettings.contextMenuShowEvent.set({value: 'mouseup'}),
-        // A value only Firefox takes.
+        // Firefox's older name for "auto".
         await browser.browserSettings.overrideContentColorScheme.set({value: 'system'}),
+        // Another add-on's, or nobody's: not this one's to clear.
         await browser.browserSettings.zoomSiteSpecific.clear({}),
+        // Read-only, as in Firefox.
+        await browser.browserSettings.homepageOverride.set({value: 'https://example.com/'}),
+        await browser.browserSettings.homepageOverride.clear({}),
     ];
     return {settings, results: results.map(String),
             after: (await browser.browserSettings.contextMenuShowEvent.get({})).value,
-            verticalTabs: 'verticalTabs' in browser.browserSettings,
+            colorScheme: await browser.browserSettings.overrideContentColorScheme.get({}),
+            incognito: await browser.browserSettings.overrideContentColorScheme.get(
+                {incognito: true}),
             warnings: await browser.management.getPermissionWarningsByManifest(JSON.stringify(
                 {manifest_version: 2, name: 'Warnings', version: '1',
                  permissions: ['browserSettings']}))};
@@ -1541,10 +1784,10 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
 
 
 class FirefoxBrowserSettingsTest(BrowserTest):
-    """Firefox's browserSettings, read-only: get() gives each setting's value
-    in this browser, from its pref where it has one; set() and clear() change
-    nothing and resolve without a value, which reads as Firefox's false. The
-    add-on sets contextMenuShowEvent (FirefoxContextMenuShowEventTest)."""
+    """Firefox's browserSettings: get() gives each setting's value in this
+    browser, from its pref where it has one, and who controls it; set() and
+    clear() resolve true or false, as in Firefox. What they change is in
+    FirefoxBrowserSettingsSetTest and FirefoxContextMenuShowEventTest."""
     prefs = {
         **DEVELOPER_MODE,
         'homepage': 'https://example.org/start',
@@ -1588,10 +1831,14 @@ class FirefoxBrowserSettingsTest(BrowserTest):
             'imageAnimationBehavior': 'once',
             'overrideDocumentColors': 'never',
             'webNotificationsDisabled': True,
+            'verticalTabs': False,
             # What Chromium always does, on Linux.
             'allowPopupsForUserEvents': True,
             'cacheEnabled': True,
             'closeTabsByDoubleClick': False,
+            'colorManagement.mode': 'full',
+            'colorManagement.useNativeSRGB': False,
+            'colorManagement.useWebRenderCompositor': False,
             'contextMenuShowEvent': 'mousedown',
             'ftpProtocolEnabled': False,
             'openBookmarksInNewTabs': False,
@@ -1602,16 +1849,118 @@ class FirefoxBrowserSettingsTest(BrowserTest):
             'zoomFullPage': True,
             'zoomSiteSpecific': True,
         })
-        controls = {name: setting['levelOfControl'] for name, setting in result['settings'].items()}
-        self.assertEqual(controls.pop('contextMenuShowEvent'), 'controllable_by_this_extension')
-        self.assertEqual(set(controls.values()), {'not_controllable'})
-        self.assertEqual(result['results'], ['true', 'undefined', 'undefined'])
+        read_only = {name for name, setting in result['settings'].items()
+                     if setting['levelOfControl'] == 'not_controllable'}
+        self.assertEqual(read_only,
+                         {'ftpProtocolEnabled', 'homepageOverride', 'newTabPageOverride'})
+        self.assertEqual({setting['levelOfControl'] for name, setting in result['settings'].items()
+                          if name not in read_only}, {'controllable_by_this_extension'})
+        self.assertEqual(result['results'], ['true', 'true', 'false', 'false', 'false'])
         self.assertEqual(result['after'], 'mouseup')
-        # Tree Style Tab checks for it: this browser has no equal.
-        self.assertFalse(result['verticalTabs'])
+        self.assertEqual(result['colorScheme'],
+                         {'value': 'auto', 'levelOfControl': 'controlled_by_this_extension'})
+        self.assertEqual(result['incognito'],
+                         {'value': 'auto', 'levelOfControl': 'not_controllable'})
         # Firefox's warning.
         self.assertEqual(result['warnings'], ['Read and modify browser settings'])
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxBrowserSettingsSetTest(FirefoxTest):
+    """browserSettings.set(), clear() and onChange (dubna#149): an add-on's
+    webNotificationsDisabled decides whether a page may ask for notifications,
+    and its verticalTabs changes the layout, over the user's own choice. onChange fires
+    once a change, also for newTabPosition, which is two prefs here, and gives
+    another add-on the setting's level for it. clear(), and the add-on's
+    removal, bring the user's settings back."""
+    # New tabs next to the current one: "afterCurrent".
+    prefs = {'helium': {'browser': {'new_tab_next_to_active': True}}}
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>')}
+    BACKGROUND = JS("""function background() {
+      const settings = browser.browserSettings;
+      const changes = [];
+      for (const name of ["newTabPosition", "verticalTabs", "zoomFullPage"]) {
+        settings[name].onChange.addListener(details => changes.push([name, details]));
+      }
+      browser.test.onMessage.addListener(async (method, name, value) => {
+        if (method == "changes") {
+          browser.test.sendMessage(method, changes.splice(0));
+          return;
+        }
+        const result = await settings[name][method](method == "set" ? {value} : {});
+        browser.test.sendMessage(method, result);
+      });
+    }""")
+
+    @staticmethod
+    def call(extension, method, *args):
+        extension.send_message(method, *args)
+        return extension.await_message(method)
+
+    def changes(self, extension):
+        """The add-on's onChange events, once there is one."""
+        return wait_for(lambda: self.call(extension, 'changes'), what='onChange')
+
+    def notifications(self):
+        """The page's permission for notifications. A page on this computer is
+        secure without HTTPS; others would always be denied."""
+        page = self.browser.new_tab(self.server.url('/page'))
+        try:
+            wait_for(lambda: title(page) == 'Page', what='the page')
+            return page.eval("navigator.permissions.query({name: 'notifications'})"
+                             '.then(status => status.state)')
+        finally:
+            self.browser.close_target(page)
+
+    def layout(self):
+        return self.browser.profile_prefs()['helium']['browser']['layout']['value']
+
+    def test_set_and_clear(self):
+        extension, other = (self.load_extension(manifest={'permissions': ['browserSettings']},
+                                                background=self.BACKGROUND) for _ in range(2))
+        # The one loaded last wins in Chromium, so `other`, which sets nothing,
+        # sees what the first controls.
+        extension.startup()
+        other.startup()
+        before = self.notifications()
+
+        for disabled, permission in ((False, 'prompt'), (True, 'denied')):
+            self.assertIs(self.call(extension, 'set', 'webNotificationsDisabled', disabled), True)
+            self.assertEqual(self.notifications(), permission)
+        self.assertIs(self.call(extension, 'clear', 'webNotificationsDisabled'), True)
+        self.assertEqual(self.notifications(), before)
+        self.assertIs(self.call(extension, 'clear', 'webNotificationsDisabled'), False)
+
+        self.assertIs(self.call(extension, 'set', 'verticalTabs', True), True)
+        self.assertEqual(self.layout(), 2)
+        self.assertEqual(self.changes(extension), [['verticalTabs', {
+            'value': True, 'levelOfControl': 'controlled_by_this_extension'}]])
+        self.assertEqual(self.changes(other), [['verticalTabs', {
+            'value': True, 'levelOfControl': 'controllable_by_this_extension'}]])
+
+        self.assertIs(self.call(extension, 'set', 'newTabPosition', 'atEnd'), True)
+        position = {'value': 'atEnd', 'levelOfControl': 'controlled_by_this_extension'}
+        self.assertEqual(self.changes(extension), [['newTabPosition', position]])
+        self.assertEqual(self.call(extension, 'get', 'newTabPosition'), position)
+
+        # Stored without effect: get() and onChange give it back.
+        self.assertIs(self.call(extension, 'set', 'zoomFullPage', False), True)
+        zoom = {'value': False, 'levelOfControl': 'controlled_by_this_extension'}
+        self.assertEqual(self.changes(extension), [['zoomFullPage', zoom]])
+        self.assertEqual(self.call(extension, 'get', 'zoomFullPage'), zoom)
+
+        self.assertIs(self.call(extension, 'clear', 'newTabPosition'), True)
+        self.assertEqual(self.call(extension, 'get', 'newTabPosition'),
+                         {'value': 'afterCurrent',
+                          'levelOfControl': 'controllable_by_this_extension'})
+
+        # The removal drops the rest.
+        extension.unload()
+        self.assertEqual(self.layout(), 0)
+        for name, value in (('verticalTabs', False), ('zoomFullPage', True)):
+            self.assertEqual(self.call(other, 'get', name), {
+                'value': value, 'levelOfControl': 'controllable_by_this_extension'})
+        other.unload()
 
 
 # Logs the right button's events in `seen`; the page leaves the context menu
@@ -1647,12 +1996,230 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDottedHostCookieTest(FirefoxTest):
+    """cookies.set() with a URL whose host starts with a dot (dubna#211), as
+    Yandex's add-ons call it: a cookie of the whole domain."""
+
+    def test_domain_cookie(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['cookies', '<all_urls>']},
+            background=JS("""async function background() {
+              const {name, value, domain, hostOnly} = await browser.cookies.set(
+                {url: "http://.example.com/", name: "ys", value: "1"});
+              const found = await browser.cookies.get({url: "http://a.example.com/", name: "ys"});
+              browser.test.sendMessage("cookie", {name, value, domain, hostOnly,
+                                                  found: found && found.value});
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('cookie'),
+                         {'name': 'ys', 'value': '1', 'domain': '.example.com',
+                          'hostOnly': False, 'found': '1'})
+        extension.unload()
+
+
+class FirefoxSearchTest(FirefoxTest):
+    """search.get() and search.search() (dubna#72): the engines, the default
+    among them, and a search with a named one. The add-on cancels the searches,
+    so none reaches the network."""
+
+    def test_search(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['search', 'webRequest', 'webRequestBlocking', '<all_urls>']},
+            background=JS("""async function background() {
+              let searched;
+              browser.webRequest.onBeforeRequest.addListener(({url, tabId}) => {
+                if (url.includes("climbquery")) {
+                  searched({host: new URL(url).hostname, tabId});
+                  return {cancel: true};
+                }
+              }, {urls: ["<all_urls>"], types: ["main_frame"]}, ["blocking"]);
+              const search = properties => new Promise((resolve, reject) => {
+                searched = resolve;
+                browser.search.search({query: "climbquery", ...properties}).catch(reject);
+              });
+              const error = properties => browser.search.search(
+                {query: "climbquery", ...properties}).then(() => null, e => e.message);
+
+              const engines = await browser.search.get();
+              const byDefault = engines.find(engine => engine.isDefault);
+              const other = engines.find(engine => !engine.isDefault);
+              const tab = await browser.tabs.create({url: "about:blank"});
+              browser.test.sendMessage("result", {
+                engines,
+                tab: tab.id,
+                unnamed: await search({}),
+                byDefault: await search({engine: byDefault.name}),
+                other: await search({engine: other.name, tabId: tab.id}),
+                unknown: await error({engine: "No such engine"}),
+                both: await error({tabId: tab.id, disposition: "NEW_TAB"}),
+              });
+            }"""))
+        extension.startup()
+        result = extension.await_message('result')
+        self.assertEqual([e['isDefault'] for e in result['engines']].count(True), 1)
+        for engine in result['engines']:
+            self.assertTrue(engine['name'])
+            self.assertRegex(engine.get('favIconUrl', 'data:'), '^(data|https?):')
+        self.assertEqual(result['unnamed']['host'], result['byDefault']['host'])
+        self.assertNotEqual(result['unnamed']['tabId'], result['tab'])
+        self.assertNotEqual(result['other']['host'], result['byDefault']['host'])
+        self.assertEqual(result['other']['tabId'], result['tab'])
+        self.assertEqual(result['unknown'], 'No such engine was not found')
+        self.assertEqual(result['both'], "Cannot set both 'disposition' and 'tabId'")
+        extension.unload()
+
+
+class FirefoxSearchEngineTest(FirefoxTest):
+    """An add-on's search engine, chrome_settings_overrides.search_provider
+    (dubna#391): it is in the browser's list while the add-on is enabled, and
+    only the user makes it the default. Firefox's own tests are in
+    firefox/test_ext_settings_overrides_search.py and firefox/browser_ext_search*.py."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>Results</title>')}
+
+    def provider(self, **changes):
+        return {'name': 'Climb Search',
+                'search_url': self.server.url('/', host='localhost'),
+                'search_url_get_params': 'q={searchTerms}&from=climb', **changes}
+
+    def set_enabled(self, extension, enabled):
+        """The user turns the add-on off or on in chrome://extensions."""
+        page = self.open_tab('chrome://extensions')
+        try:
+            page.eval(f'chrome.management.setEnabled({json.dumps(extension.id)}, '
+                      f'{json.dumps(enabled)})')
+        finally:
+            self.browser.close_target(page)
+
+    def test_engine(self):
+        first = head_search.default_engine(self)
+        extension = self.load_extension(
+            manifest={'permissions': ['search', 'tabs'],
+                      'chrome_settings_overrides': {
+                          'homepage': 'https://example.com/home',
+                          'startup_pages': ['https://example.com/start'],
+                          'search_provider': self.provider(keyword=['@Climb', '@other'],
+                                                           is_default=True)}},
+            background=JS("""function background() {
+              browser.tabs.onUpdated.addListener((id, {status}, {url}) => {
+                if (status === "complete" && url.includes("climbquery")) {
+                  browser.test.sendMessage("searched", url);
+                }
+              });
+              browser.test.onMessage.addListener(async () => {
+                browser.test.sendMessage("engines", await browser.search.get());
+                await browser.search.search({query: "climbquery", engine: "Climb Search"});
+              });
+            }"""))
+        extension.startup()
+        engines = head_search.engines(self)
+        self.assertEqual([name for name, engine in engines.items() if engine['default']], [first])
+        engine = engines['Climb Search']
+        self.assertEqual(engine['keyword'], '@climb')
+        self.assertTrue(engine['canBeDefault'])
+        # It would come back with the add-on's next start.
+        self.assertFalse(engine['canBeRemoved'])
+
+        if sys.platform == 'linux':
+            # Chromium has the home page and startup pages of an add-on on
+            # Windows and macOS only.
+            settings = self.open_tab('chrome://settings/onStartup')
+            for pref in ('homepage', 'session.startup_urls'):
+                value = settings.eval(f'chrome.settingsPrivate.getPref({pref!r})')
+                self.assertNotIn('extensionId', value)
+                self.assertNotIn('example.com', json.dumps(value))
+            self.browser.close_target(settings)
+
+        extension.send_message('search')
+        self.assertIn({'name': 'Climb Search', 'isDefault': False, 'alias': '@climb'},
+                      extension.await_message('engines'))
+        self.assertEqual(extension.await_message('searched'),
+                         self.server.url('/?q=climbquery&from=climb', host='localhost'))
+
+        self.set_enabled(extension, False)
+        wait_for(lambda: 'Climb Search' not in head_search.engines(self),
+                 what="the disabled add-on's engine to go")
+        self.set_enabled(extension, True)
+        wait_for(lambda: 'Climb Search' in head_search.engines(self),
+                 what="the enabled add-on's engine")
+        extension.unload()
+        self.assertNotIn('Climb Search', head_search.engines(self))
+
+    def test_default(self):
+        first = head_search.default_engine(self)
+        extension = self.load_extension(
+            manifest={'chrome_settings_overrides': {'search_provider': self.provider()}},
+            use_addon_manager='permanent')
+        extension.startup()
+        self.assertEqual(head_search.default_engine(self), first)
+
+        # The user's pick stays over a restart.
+        head_search.make_default(self, 'Climb Search')
+        self.restart_browser()
+        self.assertEqual(head_search.default_engine(self), 'Climb Search')
+
+        # With the add-on off, the browser's own default is back, and stays.
+        self.set_enabled(extension, False)
+        wait_for(lambda: head_search.default_engine(self) == first, what="the browser's default")
+        self.assertNotIn('Climb Search', head_search.engines(self))
+        self.set_enabled(extension, True)
+        wait_for(lambda: 'Climb Search' in head_search.engines(self), what="the add-on's engine")
+        self.assertEqual(head_search.default_engine(self), first)
+
+        # A removed add-on leaves nothing in the profile.
+        head_search.make_default(self, 'Climb Search')
+        extension.unload()
+        for _ in range(2):
+            self.assertNotIn('Climb Search', head_search.engines(self))
+            self.assertEqual(head_search.default_engine(self), first)
+            self.restart_browser()
+
+    def test_gone_after_restart(self):
+        """An add-on that isn't there any more as the browser starts: a
+        temporary one, whose engine is still in the profile."""
+        first = head_search.default_engine(self)
+        self.load_extension(
+            manifest={'chrome_settings_overrides': {'search_provider': self.provider()}}).startup()
+        head_search.make_default(self, 'Climb Search')
+        self.restart_browser()
+        wait_for(lambda: head_search.default_engine(self) == first, what="the browser's default")
+        self.assertNotIn('Climb Search', head_search.engines(self))
+
+    def test_same_keyword(self):
+        """Two engines with one keyword would hide each other in Settings."""
+        extensions = [
+            self.load_extension(manifest={'chrome_settings_overrides': {
+                'search_provider': self.provider(name=name, keyword='climb')}})
+            for name in ('Climb One', 'Climb Two')]
+        for extension in extensions:
+            extension.startup()
+        engines = head_search.engines(self)
+        self.assertEqual([engines['Climb One']['keyword'], engines['Climb Two']['keyword']],
+                         ['climb', 'climb2'])
+        for extension in extensions:
+            extension.unload()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Chromium adds the engine there')
+    def test_chrome_extension(self):
+        """Chromium has the key on Windows and macOS only."""
+        extension = self.load_extension(files={'manifest.json': {
+            'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+            'chrome_settings_overrides': {'search_provider': self.provider(
+                keyword='climb', encoding='UTF-8', is_default=True,
+                favicon_url='https://example.com/icon.png')}}})
+        extension.startup()
+        self.assertNotIn('Climb Search', head_search.engines(self))
+        extension.unload()
+
+
 class FirefoxNativeMessagingErrorsTest(FirefoxTest):
     """Native messaging's errors (dubna#352) that Firefox's
     test_ext_native_messaging.js doesn't check: sendNativeMessage() to an
     application that exits without a reply or replies with too big a message,
     and a name that Chromium doesn't take and Firefox does."""
 
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
     APPS = {
         'exits': 'import sys; sys.exit(0)',
         'too_big': 'import struct, sys\n'
@@ -1691,6 +2258,25 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
                        'which exceeds the limit of 1048576 bytes.',
             'Not.Installed': 'No such native application Not.Installed',
         })
+        extension.unload()
+
+    def test_content_script(self):
+        # dubna#380: a content script has the function, which always fails.
+        extension = self.load_extension(
+            manifest={'permissions': ['nativeMessaging'],
+                      'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            files={'content.js': """
+                browser.runtime.sendNativeMessage("any", {}).then(
+                    () => null, error => error.message).then(promise =>
+                  chrome.runtime.sendNativeMessage("any", {}, () =>
+                    browser.test.sendMessage(
+                      "errors", [promise, chrome.runtime.lastError?.message])));"""})
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertEqual(extension.await_message('errors'),
+                         ['An unexpected error occurred'] * 2)
+        self.browser.close_target(page)
         extension.unload()
 
 
@@ -1782,7 +2368,7 @@ class FirefoxContextMenuShowEventTest(FirefoxTest):
 
         extension.send_message('clear')
         self.assertEqual(extension.await_message('clear'), {
-            'result': None,
+            'result': True,
             'setting': {'value': 'mousedown', 'levelOfControl': 'controllable_by_this_extension'}})
         self.menu_on_press()
 
@@ -1847,8 +2433,8 @@ def brightness(color):
 
 
 class FirefoxThemeTest(BrowserTest):
-    """Firefox's theme API, read-only: getCurrent() gives the colours of the
-    browser's theme in Firefox's key names, for the last focused window or a
+    """Firefox's theme API without the theme permission, read-only:
+    getCurrent() gives the colours of the browser's theme in Firefox's key names, for the last focused window or a
     given one, and onUpdated fires with the new colours when the browser
     switches from light to dark. Images and properties are null, as in
     Firefox's empty theme."""
@@ -1870,23 +2456,32 @@ class FirefoxThemeTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
-    def set_dark(self, background, light_toolbar):
-        """Switches the browser to dark, as the appearance settings' mode menu
-        does, and waits for an onUpdated with another toolbar colour."""
+    def open_settings(self):
         settings = self.browser.new_tab('chrome://settings/appearance')
+        # The new tab starts on about:blank, where chrome://resources doesn't
+        # load.
+        wait_for(lambda: settings.eval('location.href.startsWith("chrome://settings/")'
+                                       ' && document.readyState === "complete"'),
+                 what='the settings page')
+        return settings
+
+    @staticmethod
+    def set_color_scheme(settings, mode):
+        """Sets the mode, kLight or kDark, as the settings page's menu does."""
+        settings.eval('''(async () => {
+            const {browserProxyFactory, ColorSchemeMode} = await import(
+                'chrome://resources/cr_components/customize_color_scheme_mode/' +
+                'customize_color_scheme_mode.mojom-webui.js');
+            browserProxyFactory.getInstance().handler.setColorSchemeMode(
+                ColorSchemeMode.%s);
+        })()''' % mode)
+
+    def set_dark(self, background, light_toolbar):
+        """Switches the browser to dark, and waits for an onUpdated with
+        another toolbar colour."""
+        settings = self.open_settings()
         try:
-            # The new tab starts on about:blank, where chrome://resources
-            # doesn't load.
-            wait_for(lambda: settings.eval('location.href.startsWith("chrome://settings/")'
-                                           ' && document.readyState === "complete"'),
-                     what='the settings page')
-            settings.eval('''(async () => {
-                const {browserProxyFactory, ColorSchemeMode} = await import(
-                    'chrome://resources/cr_components/customize_color_scheme_mode/' +
-                    'customize_color_scheme_mode.mojom-webui.js');
-                browserProxyFactory.getInstance().handler.setColorSchemeMode(
-                    ColorSchemeMode.kDark);
-            })()''')
+            self.set_color_scheme(settings, 'kDark')
             wait_for(lambda: background.eval(
                 f'self.updates.some(u => u.theme.colors.toolbar !== {json.dumps(light_toolbar)})'),
                 what='theme.onUpdated with the dark theme')
@@ -1904,6 +2499,7 @@ class FirefoxThemeTest(BrowserTest):
                 await browser.theme.getCurrent(987654).catch(e => { error = e.message; });
                 return {theme: await browser.theme.getCurrent(),
                         window: await browser.theme.getCurrent(window.id), error,
+                        update: typeof browser.theme.update, reset: typeof browser.theme.reset,
                         // Throws for a permission this browser doesn't know.
                         permission: await browser.permissions.contains({permissions: ['theme']}),
                         warnings: await browser.management.getPermissionWarningsByManifest(
@@ -1927,6 +2523,7 @@ class FirefoxThemeTest(BrowserTest):
         # The permission that theme.update() needs is known, not granted here,
         # and warns of nothing, as in Firefox.
         self.assertFalse(light['permission'])
+        self.assertEqual([light['update'], light['reset']], ['undefined', 'undefined'])
         self.assertEqual(light['warnings'], [])
         self.assertGreater(brightness(colors['toolbar']), 0.6)
         self.assertLess(brightness(colors['toolbar_text']), 0.4)
@@ -1942,6 +2539,450 @@ class FirefoxThemeTest(BrowserTest):
         for update in dark['updates'][:-1]:
             self.assertEqual(update, {'theme': light['theme']})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxThemeIncognitoTest(FirefoxThemeTest):
+    """theme.onUpdated with an incognito window focused (dubna#98): an add-on
+    that may see it gets the window's colours, which are dark whatever the
+    browser's are, as its getCurrent() gives them. One that may not see it gets
+    the regular window's."""
+
+    test_theme = None
+
+    def last_update(self, background):
+        return background.eval('self.updates.length ? self.updates.at(-1).theme : null')
+
+    def test_incognito(self):
+        add_on = extension_id(self.unpacked)
+        settings = self.open_settings()
+        try:
+            for allowed in (False, True):
+                with self.subTest(allowed=allowed):
+                    self.check_incognito(add_on, settings, allowed)
+        finally:
+            self.browser.close_target(settings)
+
+    def check_incognito(self, add_on, settings, allowed):
+        self.set_color_scheme(settings, 'kLight')
+        if allowed:
+            page = self.browser.new_tab('chrome://extensions')
+            try:
+                wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+                page.eval('chrome.developerPrivate.updateExtensionConfiguration('
+                          f'{{extensionId: {json.dumps(add_on)}, incognitoAccess: true}})')
+            finally:
+                self.browser.close_target(page)
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'
+                                             ' && browser.extension.isAllowedIncognitoAccess()')
+                     == allowed, what='the background script')
+            window = background.eval(
+                '(async () => (await browser.windows.getLastFocused()).id)()')
+            wait_for(lambda: background.eval('''browser.theme.getCurrent()
+                .then(theme => theme.colors.toolbar)''') == background.eval(
+                    f'browser.theme.getCurrent({window}).then(theme => theme.colors.toolbar)'),
+                     what="the regular window's theme")
+            background.eval('browser.windows.create({incognito: true}).then(() => true)')
+            if allowed:
+                wait_for(lambda: background.eval(
+                    'browser.windows.getLastFocused().then(window => window.incognito)'),
+                    what='the incognito window')
+            background.eval('self.updates.length = 0')
+            self.set_color_scheme(settings, 'kDark')
+            regular = f'browser.theme.getCurrent({window})'
+            wait_for(lambda: brightness(background.eval(regular)['colors']['toolbar']) < 0.4,
+                     what='the dark theme')
+            wait_for(lambda: self.last_update(background), what='theme.onUpdated')
+            current = background.eval('browser.theme.getCurrent()')
+            wait_for(lambda: self.last_update(background) == current,
+                     what="onUpdated with getCurrent()'s theme")
+            if not allowed:
+                self.assertEqual(current, background.eval(regular))
+        finally:
+            background.eval('''browser.windows.getAll().then(windows => Promise.all(
+                windows.filter(w => w.incognito).map(w => browser.windows.remove(w.id))))
+                .then(() => true)''')
+            background.close()
+
+
+THEME_UPDATE_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox theme update test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-theme-update@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['theme'],
+    }),
+    'background.js': 'self.started = true;',
+}
+# Wider than the window: Firefox shows a frame image once, at the right top.
+FRAME_IMAGE_SIZE = 2048
+RED_SQUARE = 'data:image/png;base64,' + base64.b64encode(png(FRAME_IMAGE_SIZE)).decode()
+
+
+def svg_url(*args, **kwargs):
+    """svg() as a data: URL."""
+    return 'data:image/svg+xml;base64,' + base64.b64encode(svg(*args, **kwargs).encode()).decode()
+
+
+def frame_pixel(browser):
+    """The screen's colour of the frame right of the tabs and the new tab
+    button, where a theme's frame image shows."""
+    tab = max((v.bounds for v in browser.views('Tab') if v.visible), key=lambda b: b['x'])
+    return browser.pixel(tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2)
+
+
+class FirefoxThemeUpdateTest(BrowserTest):
+    """theme.update() and theme.reset() of a Firefox add-on: the windows show
+    the add-on's colours, dark or light and images, in all windows or one, and the browser's own theme is back after reset(), when the add-on is
+    disabled and after a crash."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-theme-update-'))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (cls.folder / name).write_text(text)
+        cls.add_on = extension_id(cls.folder)
+        cls.browser_args = (f'--load-extension={cls.folder}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def background(self):
+        page = self.browser.extension_background(self.add_on)
+        wait_for(lambda: page.eval('self.started === true'), what='the background script')
+        return page
+
+    def call(self, expression):
+        """The result of `expression` in the add-on's background."""
+        page = self.background()
+        try:
+            return page.eval(f'(async () => {{ return {expression}; }})()')
+        finally:
+            page.close()
+
+    def wait_frame(self, page, color):
+        wait_for(lambda: head.frame_color(page) == color, what=f'a frame in {color}')
+
+    def toolbar_pixel(self):
+        """The toolbar's colour on the screen, at its left edge, before the
+        first button."""
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        return self.browser.pixel(toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2)
+
+    def wait_toolbar(self, color):
+        wait_for(lambda: near(self.toolbar_pixel(), color), what=f'the toolbar in rgb{color}')
+
+    def test_update_and_reset(self):
+        first = head.colors_page(self.browser)
+        own_frame, own_toolbar = head.frame_color(first), self.toolbar_pixel()
+        theme = {'colors': {'frame': '#204060', 'toolbar': 'rgb(160, 40, 40)',
+                            'tab_background_text': [255, 255, 255], 'bookmark_text': '#fff'}}
+        self.call(f'browser.theme.update({json.dumps(theme)})')
+        self.wait_frame(first, '#204060')
+        self.wait_toolbar((160, 40, 40))
+        self.assertEqual(self.call('browser.theme.getCurrent()'),
+                         {**theme, 'images': None, 'properties': None})
+        # The pages stay light, as nothing says that the theme is dark.
+        dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        self.assertFalse(first.eval(dark))
+
+        # One window.
+        window = self.call('(await browser.windows.getLastFocused()).id')
+        second = head.colors_page(self.browser, new_window=True)
+        self.wait_frame(second, '#204060')
+        other = self.call('(await browser.windows.getAll()).map(w => w.id)'
+                          f'.find(id => id !== {window})')
+        self.call(f"browser.theme.update({other}, {{colors: {{frame: '#106010'}},"
+                  " properties: {color_scheme: 'dark'}})")
+        self.wait_frame(second, '#106010')
+        wait_for(lambda: second.eval(dark), what='a dark page')
+        self.assertEqual(head.frame_color(first), '#204060')
+        self.assertFalse(first.eval(dark))
+        self.call(f'browser.theme.reset({other})')
+        self.wait_frame(second, '#204060')
+        wait_for(lambda: not second.eval(dark), what='a light page')
+        self.browser.close_window(second.id)
+
+        self.call('browser.theme.reset()')
+        self.wait_frame(first, own_frame)
+        self.wait_toolbar(own_toolbar)
+        self.assertFalse(self.browser.extension_errors(self.add_on))
+        self.browser.close_target(first)
+
+    def test_frame_image(self):
+        green_square = svg_url((0, 160, 0), size=FRAME_IMAGE_SIZE)
+        for image, color in (RED_SQUARE, (255, 0, 0)), (green_square, (0, 160, 0)):
+            self.call(f"browser.theme.update({{images: {{theme_frame: '{image}'}},"
+                      " colors: {frame: '#204060', tab_background_text: '#fff'}})")
+            try:
+                wait_for(lambda: near(frame_pixel(self.browser), color),
+                         what=f'the frame image in rgb{color}')
+            finally:
+                self.call('browser.theme.reset()')
+
+    def test_backgrounds(self):
+        green, blue, frame = (0, 160, 0), (0, 0, 160), (32, 64, 96)
+        tile = svg_url(blue, size=16)
+        small = svg_url(green, size=16)
+        large = svg_url(green, size=FRAME_IMAGE_SIZE)
+        gradient = {'linear-gradient': 'to right, rgb(0, 160, 0), rgb(0, 160, 0)'}
+        cases = (
+            ('a tile', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat']}, blue),
+            ('one image at the left', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_alignment': ['left top']}, frame),
+            ('a tile under a small theme_frame',
+             {'theme_frame': small, 'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat'],
+              'additional_backgrounds_alignment': ['left center']}, blue),
+            ('a tile under a large theme_frame',
+             {'theme_frame': large, 'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat']}, green),
+            ('the first of two images', {'additional_backgrounds': [large, tile]},
+             {'additional_backgrounds_tiling': ['repeat', 'repeat']}, green),
+            ('a gradient', {'additional_backgrounds': [gradient]}, {}, green),
+            # Four times as wide as high, so it is as wide as the window.
+            ('an SVG with only a viewBox',
+             {'theme_frame': svg_url(blue, view_box='0 0 64 16')}, {}, blue),
+        )
+        for what, images, properties, color in cases:
+            theme = {'images': images, 'properties': properties,
+                     'colors': {'frame': '#204060', 'tab_background_text': '#fff'}}
+            # Another frame first, so that no case sees the last one's.
+            self.call("browser.theme.update({colors: {frame: '#c0c000'}})")
+            wait_for(lambda: near(frame_pixel(self.browser), (192, 192, 0)), what='a yellow frame')
+            self.call(f'browser.theme.update({json.dumps(theme)})')
+            try:
+                wait_for(lambda: near(frame_pixel(self.browser), color), what=what)
+            finally:
+                self.call('browser.theme.reset()')
+
+    def test_menu_and_panel_colors(self):
+        page = head.colors_page(self.browser)
+        panels = ('bubble-background', 'side-panel-content-background')
+
+        def update(**colors):
+            theme = {'colors': {'frame': '#204060', 'toolbar': '#304050', **colors}}
+            self.call(f'browser.theme.update({json.dumps(theme)})')
+
+        def shows(**colors):
+            names = [name.replace('_', '-') for name in colors]
+            wait_for(lambda: head.window_colors(page, *names) == list(colors.values()),
+                     what=f'{colors}, not {head.window_colors(page, *names)}')
+
+        update()
+        shows(frame_active='#204060')
+        own_panels = head.window_colors(page, *panels)
+
+        update(popup='#102030', popup_text='#f0e0d0', popup_border='#405060', sidebar='#101010',
+               tab_line='#ff0000', tab_loading='#00c000', toolbar_bottom_separator='#3366cc',
+               toolbar_field='#ffffff', toolbar_field_text='#000000',
+               toolbar_field_focus='#ffffe0', toolbar_field_highlight='#f89919',
+               toolbar_field_highlight_text='#9400ff',
+               popup_highlight='#8000ff', popup_highlight_text='#ffff00',
+               ntp_background='#00008b', ntp_text='#add8e6', ntp_card_background='#000040')
+        shows(menu_background='#102030', menu_item_foreground='#f0e0d0', menu_border='#405060',
+              app_menu_block_button_background='#102030',
+              app_menu_block_button_foreground='#f0e0d0',
+              tab_outline='#ff0000', tab_throbber='#00c000',
+              toolbar_content_area_separator='#3366cc',
+              omnibox_results_background='#ffffe0',
+              omnibox_selection_background='#f89919', omnibox_selection_foreground='#9400ff',
+              omnibox_results_background_selected='#8000ff',
+              omnibox_results_text_selected='#ffff00',
+              new_tab_page_background='#00008b', new_tab_page_text='#add8e6',
+              new_tab_page_most_visited_foreground='#add8e6',
+              new_tab_page_most_visited_tile_background='#000040')
+        # The browser is light, so its texts in panels are dark: dark panels
+        # would hide them.
+        self.assertEqual(head.window_colors(page, *panels), own_panels)
+
+        update(popup='#f0fff0', popup_text='#203020', sidebar='#fff8f0')
+        shows(menu_background='#f0fff0', menu_item_foreground='#203020',
+              bubble_background='#f0fff0', side_panel_content_background='#fff8f0')
+
+        update()
+        wait_for(lambda: head.window_colors(page, *panels) == own_panels, what="the browser's panels")
+        self.call('browser.theme.reset()')
+        self.browser.close_target(page)
+
+    def test_user_theme_after_disable_and_crash(self):
+        page = head.colors_page(self.browser)
+        own_frame = head.frame_color(page)
+        update = "browser.theme.update({colors: {frame: '#204060'}})"
+        self.call(update)
+        self.wait_frame(page, '#204060')
+
+        extensions = self.browser.new_tab('chrome://extensions')
+        extensions.wait_loaded('chrome://extensions')
+        extensions.eval(f"chrome.management.setEnabled('{self.add_on}', false)")
+        self.wait_frame(page, own_frame)
+        extensions.eval(f"chrome.management.setEnabled('{self.add_on}', true)")
+        self.browser.close_target(extensions)
+
+        self.call(update)
+        self.wait_frame(page, '#204060')
+        self.browser.proc.kill()
+        self.browser.proc.wait(timeout=30)
+        self.browser.start()
+        self.background().close()
+        page = head.colors_page(self.browser)
+        self.assertEqual(head.frame_color(page), own_frame)
+        self.browser.close_target(page)
+
+
+class FirefoxStaticThemeTest(BrowserTest):
+    """A Firefox static theme, with Firefox's keys and CSS colours: the
+    browser shows its colours, frame image and dark pages, also after a
+    restart, theme.update() and reset() of an add-on give way to it again, and
+    the settings' button for the default theme ends it."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-static-theme-'))
+        theme, updater = cls.folder / 'theme', cls.folder / 'updater'
+        theme.mkdir()
+        updater.mkdir()
+        (theme / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox static theme test',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': 'static-theme@oganesson.test'}},
+            'theme': {
+                'images': {'theme_frame': 'frame.png'},
+                'colors': {'frame': '#204060', 'tab_background_text': 'white',
+                           'toolbar': 'rgba(160, 40, 40, 1)'},
+                'properties': {'color_scheme': 'dark'},
+            },
+        }))
+        (theme / 'frame.png').write_bytes(png(FRAME_IMAGE_SIZE))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (updater / name).write_text(text)
+        cls.updater = extension_id(updater)
+        cls.browser_args = (f'--load-extension={theme},{updater}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def check_theme(self):
+        """The browser shows the theme. Returns the page that read it."""
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#204060', what="the theme's frame")
+        wait_for(lambda: page.eval("matchMedia('(prefers-color-scheme: dark)').matches"),
+                 what='a dark page')
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        x, y = toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2
+        wait_for(lambda: near(self.browser.pixel(x, y), (160, 40, 40)), what='the toolbar')
+        wait_for(lambda: near(frame_pixel(self.browser), (255, 0, 0)), what='the frame image')
+        return page
+
+    def test_static_theme(self):
+        self.check_theme()
+        self.browser.quit()
+        self.browser.start()
+        page = self.check_theme()
+
+        background = self.browser.extension_background(self.updater)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            current = background.eval('browser.theme.getCurrent()')
+            background.eval("browser.theme.update({colors: {frame: '#106010'}})")
+            wait_for(lambda: head.frame_color(page) == '#106010', what="the add-on's frame")
+            background.eval('browser.theme.reset()')
+            wait_for(lambda: head.frame_color(page) == '#204060', what="the theme's frame again")
+            self.assertEqual(background.eval('browser.theme.getCurrent()'), current)
+        finally:
+            background.close()
+        self.assertEqual(current['colors'], {'frame': '#204060', 'tab_background_text': 'white',
+                                             'toolbar': 'rgba(160, 40, 40, 1)'})
+        self.assertRegex(current['images']['theme_frame'],
+                         '^chrome-extension://[a-p]{32}/frame.png$')
+        self.assertEqual(current['properties'], {'color_scheme': 'dark'})
+
+        settings = self.browser.new_tab('chrome://settings/appearance')
+        settings.wait_loaded('chrome://settings/appearance')
+        settings.eval("chrome.send('useDefaultTheme')")
+        self.browser.close_target(settings)
+        wait_for(lambda: head.frame_color(page) != '#204060', what="the browser's own theme")
+
+
+class FirefoxDarkThemeTest(BrowserTest):
+    """A static theme's `dark_theme` shows in its place while the browser is
+    dark, changes with it, and theme.getCurrent() keeps giving `theme`."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-dark-theme-'))
+        theme, reader = cls.folder / 'theme', cls.folder / 'reader'
+        theme.mkdir()
+        reader.mkdir()
+        (theme / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox dark theme test',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': 'dark-theme@oganesson.test'}},
+            'theme': {'colors': {'frame': '#a0c0e0'}},
+            'dark_theme': {'colors': {'frame': '#204060'}, 'images': {'theme_frame': 'dark.png'}},
+        }))
+        (theme / 'dark.png').write_bytes(png(FRAME_IMAGE_SIZE))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (reader / name).write_text(text)
+        cls.reader = extension_id(reader)
+        cls.browser_args = (f'--load-extension={theme},{reader}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def set_mode(self, mode):
+        """The mode of the browser: 1 is light and 2 dark."""
+        settings = self.browser.new_tab('chrome://settings/appearance')
+        page = f"({FIND})('settings-appearance-page')"
+        wait_for(lambda: settings.eval(f'!!{page}'), what='the appearance page')
+        settings.eval(f'{page}.colorSchemeModeBrowserProxy_.handler.setColorSchemeMode({mode})')
+        self.browser.close_target(settings)
+
+    def current(self):
+        background = self.browser.extension_background(self.reader)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            return background.eval('browser.theme.getCurrent()')
+        finally:
+            background.close()
+
+    def test_dark_theme(self):
+        page = head.colors_page(self.browser)
+        light = {'colors': {'frame': '#a0c0e0'}, 'images': None, 'properties': None}
+        wait_for(lambda: head.frame_color(page) == '#a0c0e0', what='the theme')
+        self.assertEqual(self.current(), light)
+
+        self.set_mode(2)
+        wait_for(lambda: head.frame_color(page) == '#204060', what='the dark theme')
+        wait_for(lambda: near(frame_pixel(self.browser), (255, 0, 0)), what="the dark theme's image")
+        self.assertEqual(self.current(), light)
+
+        self.browser.quit()
+        self.browser.start()
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#204060', what='the dark theme after a restart')
+
+        self.set_mode(1)
+        wait_for(lambda: head.frame_color(page) == '#a0c0e0', what='the theme again')
+        wait_for(lambda: near(frame_pixel(self.browser), (160, 192, 224)), what='no image')
 
 
 BADGE_TEXT_COLOR_ADD_ON = {
@@ -2035,8 +3076,10 @@ PEER_CONNECTION_ADD_ON = {
 
 
 class FirefoxPeerConnectionTest(BrowserTest):
-    """Firefox's privacy.network.peerConnectionEnabled, read-only: get() gives
-    true, and set() and clear() change nothing and resolve without a value."""
+    """Firefox's privacy.network.peerConnectionEnabled (dubna#203): while an
+    add-on has it off, pages load without RTCPeerConnection, also in frames
+    that a page adds, and in private windows. clear() and turning the add-on
+    off bring it back. Only a page that was open keeps what it had."""
 
     @classmethod
     def setUpClass(cls):
@@ -2054,22 +3097,158 @@ class FirefoxPeerConnectionTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
+    # In the page, in a frame that it has just added, before that loads
+    # anything, and under WebKit's old name.
+    IN_PAGE = '''(() => {
+        const frame = document.body.appendChild(document.createElement("iframe"));
+        return [window, frame.contentWindow].map(
+            w => [typeof w.RTCPeerConnection, typeof w.webkitRTCPeerConnection]);
+    })()'''
+    ON = [['function', 'function']] * 2
+    OFF = [['undefined', 'undefined']] * 2
+
+    def in_new_page(self):
+        page = self.browser.new_tab('data:text/html,<body>page')
+        try:
+            wait_for(lambda: page.eval('document.body?.textContent') == 'page', what='the page')
+            return page.eval(self.IN_PAGE)
+        finally:
+            self.browser.close_target(page)
+
     def test_peer_connection_enabled(self):
         add_on = extension_id(self.unpacked)
+        call = '''(async () => {
+            const setting = browser.privacy.network.peerConnectionEnabled;
+            return {result: await setting.%s, get: await setting.get({})};
+        })()'''
+        on = {'value': True, 'levelOfControl': 'controllable_by_this_extension'}
+        off = {'value': False, 'levelOfControl': 'controlled_by_this_extension'}
         background = self.browser.extension_background(add_on)
         try:
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
-            result = background.eval('''(async () => {
-                const setting = browser.privacy.network.peerConnectionEnabled;
-                return {error: self.error ?? null, set: self.setResult === undefined,
-                        get: await setting.get({}),
-                        clear: (await setting.clear({})) === undefined};
-            })()''')
+            self.assertEqual(background.eval('[self.error ?? null, self.setResult]'), [None, True])
+            self.assertEqual(background.eval(call % 'get({})')['get'], off)
+            self.assertEqual(self.in_new_page(), self.OFF)
+
+            open_page = self.browser.new_tab('data:text/html,<body>page')
+            try:
+                self.assertEqual(background.eval(call % 'clear({})'), {'result': True, 'get': on})
+                wait_for(lambda: self.in_new_page() == self.ON, what='WebRTC in new pages')
+                self.assertEqual(open_page.eval('typeof RTCPeerConnection'), 'undefined')
+            finally:
+                self.browser.close_target(open_page)
+
+            self.assertEqual(background.eval(call % 'set({value: false})'),
+                             {'result': True, 'get': off})
+            wait_for(lambda: self.in_new_page() == self.OFF, what='no WebRTC in new pages')
         finally:
             background.close()
-        self.assertEqual(result, {'error': None, 'set': True, 'clear': True,
-                                  'get': {'value': True, 'levelOfControl': 'not_controllable'}})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            page.eval(f'chrome.management.setEnabled({json.dumps(add_on)}, false)')
+            wait_for(lambda: self.in_new_page() == self.ON, what='WebRTC without the add-on')
+        finally:
+            page.eval(f'chrome.management.setEnabled({json.dumps(add_on)}, true)')
+            self.browser.close_target(page)
+
+
+class FirefoxPrivacySettingsTest(FirefoxTest):
+    """Firefox's other privacy settings (dubna#204): an add-on's cookieConfig
+    changes this browser's cookie settings until its clear() or removal, and
+    the settings that Firefox or this browser doesn't let an add-on change
+    are read-only, with the value that describes this browser."""
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>')}
+    BACKGROUND = JS("""function background() {
+      const changes = [];
+      browser.privacy.websites.cookieConfig.onChange.addListener(
+        details => changes.push(details));
+      browser.test.onMessage.addListener(async (method, name, value) => {
+        if (method == "changes") {
+          browser.test.sendMessage(method, changes.splice(0));
+          return;
+        }
+        const setting = name.split(".").reduce((object, key) => object[key], browser.privacy);
+        const result = await setting[method](method == "set" ? {value} : {})
+          .catch(error => error.message);
+        browser.test.sendMessage(method, result);
+      });
+    }""")
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.load_extension(manifest={'permissions': ['privacy']},
+                                             background=self.BACKGROUND)
+        self.extension.startup()
+
+    def call(self, method, *args):
+        self.extension.send_message(method, *args)
+        return self.extension.await_message(method)
+
+    def cookie(self):
+        """What a page keeps of a cookie that it sets."""
+        page = self.browser.new_tab(self.server.url('/page'))
+        try:
+            wait_for(lambda: title(page) == 'Page', what='the page')
+            return page.eval("document.cookie = 'kept=1', document.cookie")
+        finally:
+            self.browser.close_target(page)
+
+    def third_party_mode(self):
+        return self.browser.profile_prefs()['profile']['cookie_controls_mode']['value']
+
+    def test_cookie_config(self):
+        def config(behavior, level):
+            return {'value': {'behavior': behavior, 'nonPersistentCookies': False},
+                    'levelOfControl': level}
+
+        name = 'websites.cookieConfig'
+        user = config('reject_third_party', 'controllable_by_this_extension')
+        self.assertEqual(self.call('get', name), user)
+        self.assertEqual(self.cookie(), 'kept=1')
+        # Chromium's modes: 0 allows third-party cookies, 1 blocks them. The
+        # last two block only some of them in Firefox.
+        for behavior, mode, cookie in (('allow_all', 0, 'kept=1'), ('reject_all', 1, ''),
+                                       ('allow_visited', 1, 'kept=1'),
+                                       ('reject_trackers', 1, 'kept=1')):
+            self.assertIs(self.call('set', name, {'behavior': behavior}), True)
+            now = config(behavior, 'controlled_by_this_extension')
+            # One event a change, though it is up to three prefs.
+            self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
+            self.assertEqual(self.call('get', name), now)
+            self.assertEqual(self.third_party_mode(), mode)
+            self.assertEqual(self.cookie(), cookie)
+        self.assertIs(self.call('clear', name), True)
+        self.assertEqual(self.call('get', name), user)
+
+        self.assertIs(self.call('set', name, {'behavior': 'reject_all'}), True)
+        self.extension.unload()
+        self.assertEqual(self.cookie(), 'kept=1')
+
+    def test_read_only(self):
+        for name, value in (('network.globalPrivacyControl', False),
+                            # Chromium warns before HTTP in private windows.
+                            ('network.httpsOnlyMode', 'private_browsing'),
+                            ('websites.firstPartyIsolate', False),
+                            ('websites.resistFingerprinting', False),
+                            ('websites.trackingProtectionMode', 'never')):
+            expected = {'value': value, 'levelOfControl': 'not_controllable'}
+            self.assertEqual(self.call('get', name), expected)
+            other = {'never': 'always', 'private_browsing': 'never', False: True}[value]
+            self.assertIs(self.call('set', name, other), False)
+            self.assertIs(self.call('clear', name), False)
+            self.assertEqual(self.call('get', name), expected)
+        for method in ('get', 'set', 'clear'):
+            self.assertEqual(self.call(method, 'network.tlsVersionRestriction', {}),
+                             'tlsVersionRestriction can be set by privileged extensions only.')
+        # The user's changes in Settings.
+        head_containers.set_pref(self, 'helium.global_privacy_control', True)
+        self.assertIs(self.call('get', 'network.globalPrivacyControl')['value'], True)
+        head_containers.set_pref(self, 'https_only_mode_enabled', True)
+        self.assertEqual(self.call('get', 'network.httpsOnlyMode')['value'], 'always')
+        self.extension.unload()
 
 
 WEBRTC_PROXY_ONLY_ADD_ON = {
@@ -2238,10 +3417,10 @@ class FirefoxContentScriptsTest(BrowserTest):
                     .map(script => script.id);
                 // Without IDs: all of the scripting API's, none of contentScripts'.
                 await browser.scripting.unregisterContentScripts();
-                // Add-ons have no containers yet: Firefox's error for an unknown one.
+                // Firefox's error for a container that doesn't exist.
                 const container = await browser.contentScripts.register({
                     matches: ['http://127.0.0.1/*'], js: [{code: 'self.container = true;'}],
-                    cookieStoreId: 'firefox-container-1'}).then(() => null, error => error.message);
+                    cookieStoreId: 'firefox-container-99'}).then(() => null, error => error.message);
                 return {unregister: typeof self.isolated.unregister, listed, container,
                         left: (await browser.scripting.getRegisteredContentScripts()).length};
             })()''')
@@ -2726,7 +3905,7 @@ CONTEXTUAL_IDENTITIES_CALLS = '''(async () => {
     return {
         all: await browser.contextualIdentities.query({}),
         named: await browser.contextualIdentities.query({name: 'Work'}),
-        work: await browser.contextualIdentities.get('firefox-container-work'),
+        work: await browser.contextualIdentities.get('firefox-container-2'),
         errors: [await error(browser.contextualIdentities.get('firefox-container-none')),
                  await error(browser.contextualIdentities.get('firefox-default'))],
         // The cookies API takes Firefox's IDs of its two stores.
@@ -2780,13 +3959,13 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
     def test_query_get_and_events(self):
         result = self.background_eval(CONTEXTUAL_IDENTITIES_CALLS)
         self.assertEqual([c['cookieStoreId'] for c in result['all']],
-                         ['firefox-container-personal', 'firefox-container-work',
-                          'firefox-container-banking', 'firefox-container-shopping'])
+                         ['firefox-container-1', 'firefox-container-2',
+                          'firefox-container-3', 'firefox-container-4'])
         self.assertEqual(result['all'][0], {
             'name': 'Personal', 'icon': 'fingerprint',
             'iconUrl': 'resource://usercontext-content/fingerprint.svg',
             'color': 'blue', 'colorCode': '#455fe7',
-            'cookieStoreId': 'firefox-container-personal'})
+            'cookieStoreId': 'firefox-container-1'})
         self.assertEqual(result['named'], [result['work']])
         self.assertEqual(result['work']['colorCode'], '#f4682c')
         self.assertEqual(result['errors'], ['Invalid contextual identity: firefox-container-none',
@@ -2800,13 +3979,15 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             "chrome.settingsPrivate.getPref('containers.list').then(p => p.value)")
         changed = [dict(c, name='Job') if c['id'] == 'work' else c
                    for c in original if c['id'] != 'shopping']
+        # Its cookieStoreId's number is a hash of 'test' (dubna's
+        # FirefoxContainerStoreId()).
         changed.append({'id': 'test', 'name': 'Test', 'icon': 'tree', 'color': 'green'})
         self.set_pref('containers.list', changed)
         try:
             events = wait_for(lambda: (lambda e: len(e) >= 3 and e)(
                 self.background_eval('self.events')), what='the three events')
             self.assertEqual(self.background_eval(
-                "browser.contextualIdentities.get('firefox-container-test').then(c => c.colorCode)"),
+                "browser.contextualIdentities.get('firefox-container-605072156').then(c => c.colorCode)"),
                 '#008865')
         finally:
             self.set_pref('containers.list', original)
@@ -2814,12 +3995,12 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         # and none fires twice.
         events = wait_for(lambda: (lambda e: len(e) >= 6 and e)(
             self.background_eval('self.events')), what='the events of putting the list back')
-        self.assertEqual(sorted(events[:3]), [['onCreated', 'firefox-container-test', 'Test'],
-                                              ['onRemoved', 'firefox-container-shopping', 'Shopping'],
-                                              ['onUpdated', 'firefox-container-work', 'Job']])
-        self.assertEqual(sorted(events[3:]), [['onCreated', 'firefox-container-shopping', 'Shopping'],
-                                              ['onRemoved', 'firefox-container-test', 'Test'],
-                                              ['onUpdated', 'firefox-container-work', 'Work']])
+        self.assertEqual(sorted(events[:3]), [['onCreated', 'firefox-container-605072156', 'Test'],
+                                              ['onRemoved', 'firefox-container-4', 'Shopping'],
+                                              ['onUpdated', 'firefox-container-2', 'Job']])
+        self.assertEqual(sorted(events[3:]), [['onCreated', 'firefox-container-4', 'Shopping'],
+                                              ['onRemoved', 'firefox-container-605072156', 'Test'],
+                                              ['onUpdated', 'firefox-container-2', 'Work']])
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
 
     def test_site_associations(self):
@@ -2834,7 +4015,7 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         try:
             self.background_eval(
                 "browser.contextualIdentities.setSiteAssociation("
-                "{site: 'Shop.Example', cookieStoreId: 'firefox-container-shopping'})")
+                "{site: 'Shop.Example', cookieStoreId: 'firefox-container-4'})")
             self.assertIn({'url_filter': '.shop.example', 'container': 'shopping', 'enabled': True},
                           rules())
             # As the user adds rules in Settings: one for a host alone, an
@@ -2845,12 +4026,12 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             events = wait_for(lambda: (lambda e: len(e) >= 2 and e)(
                 self.background_eval('self.siteEvents')), what='the two association events')
             self.assertEqual(events, [
-                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'},
-                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'}])
+                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'},
+                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'}])
             self.assertEqual(
                 self.background_eval('browser.contextualIdentities.querySiteAssociations({})'),
-                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'},
-                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'}])
+                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'},
+                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'}])
         finally:
             self.set_pref('containers.traffic_control', original)
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
@@ -2867,7 +4048,7 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             self.set_pref('containers.new_tab', '')
         self.assertEqual(set(before.values()), {'firefox-default'})
         self.assertEqual({store for tab, store in after.items() if tab not in before},
-                         {'firefox-container-work'})
+                         {'firefox-container-2'})
 
 
 
@@ -2961,7 +4142,7 @@ UPDATE_FILTER_ADD_ON = {
         listen('hidden', {properties: ['hidden']});
         listen('urls', {urls: ['http://127.0.0.1/filtered*']});
         listen('default', {cookieStoreId: 'firefox-default'});
-        listen('container', {cookieStoreId: 'firefox-container-work'});
+        listen('container', {cookieStoreId: 'firefox-container-2'});
         listen('noWindow', {windowId: 2147483647});
         listen('current', {windowId: browser.windows.WINDOW_ID_CURRENT});
         // Patterns that don't parse here throw nothing, as in Firefox, and
@@ -3130,7 +4311,7 @@ class FirefoxUpdateFilterTest(BrowserTest):
         self.assertEqual([c for c in calls['current'] if c[0] in ours],
                          [c for c in calls['all'] if c[0] in ours])
         self.assertTrue(ours <= page_tabs)
-        self.assertEqual(blank_stores, ['firefox-container-work'] * 2)
+        self.assertEqual(blank_stores, ['firefox-container-2'] * 2)
         self.assertEqual(tabs('urls'), {filtered})
         self.assertEqual(tabs(f'tab{filtered}'), {filtered})
         self.assertEqual(tabs(f'tab{other}'), {other})
@@ -3266,15 +4447,22 @@ PROXY_ADD_ON = {
                 case 'later.test': return {type: 'gopher'};
             }
         };
-        // A request's type, tab and window aren't known: they filter nothing.
         self.typedListener = details => { self.typed.push(details.url); };
+        // No request comes from a tab or a window with these IDs.
+        self.elsewhere = [];
+        self.elsewhereListener = details => { self.elsewhere.push(details.url); };
         browser.proxy.onRequest.addListener(self.answer, {urls: ['*://*/*']}, ['requestHeaders']);
         browser.proxy.onRequest.addListener(self.onlyPromised, {urls: ['http://promised.test/*']});
         browser.proxy.onRequest.addListener(self.last, {urls: ['<all_urls>']});
         browser.proxy.onRequest.addListener(
-            self.typedListener, {urls: ['<all_urls>'], types: ['main_frame'], tabId: 5, windowId: 1});
+            self.typedListener, {urls: ['<all_urls>'], types: ['main_frame']});
+        browser.proxy.onRequest.addListener(
+            self.elsewhereListener, {urls: ['<all_urls>'], tabId: 0});
+        browser.proxy.onRequest.addListener(
+            self.elsewhereListener, {urls: ['<all_urls>'], windowId: 0});
         for (const filter of [{}, {urls: []}, {urls: ['<all_urls>'], properties: ['title']},
-                              {urls: ['<all_urls>'], incognito: 'no'}]) {
+                              {urls: ['<all_urls>'], incognito: 'no'},
+                              {urls: ['<all_urls>'], types: ['page']}]) {
             try {
                 browser.proxy.onRequest.addListener(() => {}, filter);
                 self.refused.push(null);
@@ -3306,9 +4494,8 @@ class FirefoxProxyTest(BrowserTest):
     a request, as far as their filters' URLs reach. Each answer builds on the
     one before, as in Firefox. An answer Firefox refuses, or a promise that
     rejects, goes to proxy.onError as an Error and changes nothing.
-    WebSockets are asked about too, and a filter's types, tabId and windowId,
-    which aren't known of a request, filter nothing. Without listeners,
-    nothing is asked."""
+    WebSockets are asked about too, and a filter's types, tabId and windowId
+    keep a listener to their requests. Without listeners, nothing is asked."""
 
     @classmethod
     def setUpClass(cls):
@@ -3372,11 +4559,13 @@ class FirefoxProxyTest(BrowserTest):
             # Without listeners, nothing is asked, and the request goes direct,
             # where .test names don't resolve.
             typed = background.eval('self.typed')
+            elsewhere = background.eval('self.elsewhere')
             background.eval('''
                 browser.proxy.onRequest.removeListener(self.answer);
                 browser.proxy.onRequest.removeListener(self.onlyPromised);
                 browser.proxy.onRequest.removeListener(self.last);
-                browser.proxy.onRequest.removeListener(self.typedListener);''')
+                browser.proxy.onRequest.removeListener(self.typedListener);
+                browser.proxy.onRequest.removeListener(self.elsewhereListener);''')
             after = background.eval(f'{PROXY_FETCH}("http://proxied.test/page")')
             seen_after = background.eval('self.seen.length')
         finally:
@@ -3398,13 +4587,15 @@ class FirefoxProxyTest(BrowserTest):
             [True, 'ProxyInfoData: proxyData must be an object or array of objects'],
             [True, 'ProxyInfoData: Invalid proxy server type: "gopher"']])
         self.assertIn('ws://socket.test/chat', [d['url'] for d in seen])
-        self.assertIn('http://proxied.test/page', typed)
+        self.assertEqual(typed, ['http://proxied.test/page'])
+        self.assertEqual(elsewhere, [])
         self.assertEqual(filtered, ['http://promised.test/page'])
         first = next(d for d in seen if d['url'] == 'http://proxied.test/page')
         self.assertIsInstance(first.pop('requestId'), str)
         self.assertIsInstance(first.pop('timeStamp'), (int, float))
-        self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'other',
-                                 'tabId': -1, 'frameId': -1, 'parentFrameId': -1,
+        self.assertGreater(first.pop('tabId'), 0)
+        self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'main_frame',
+                                 'method': 'GET', 'frameId': 0, 'parentFrameId': -1,
                                  'incognito': False, 'thirdParty': False, 'fromCache': False,
                                  'cookieStoreId': 'firefox-default'})
         self.assertEqual(refused_filters, [
@@ -3414,11 +4605,406 @@ class FirefoxProxyTest(BrowserTest):
             'Type error for parameter filter (Unexpected property "properties") for '
             'proxy.onRequest.',
             'Type error for parameter filter (Error processing incognito: Expected boolean) for '
-            'proxy.onRequest.'])
+            'proxy.onRequest.',
+            'Type error for parameter filter (Error processing types.0: Invalid enumeration value '
+            '"page") for proxy.onRequest.'])
         self.assertTrue(after.startswith('failed'), after)
         self.assertEqual(seen_after, len(seen))
         self.assertEqual(self.proxy.requests.count('/page'), pages)
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxProxySettingsTest(FirefoxTest):
+    """Firefox's proxy.settings (dubna#140): an add-on's manual proxy takes the
+    pages, but not the hosts of its passthrough, a domain with its subdomains.
+    onChange fires once, with Firefox's value. A PAC script at a blob: URL,
+    which PAC add-ons (ZeroOmega) make and revoke, decides too, and a set() or
+    clear() right after it wins. clear() gives the settings back."""
+    hosts = ('example.com', 'example.org', 'www.example.org')
+    host_rules = ('MAP far.test ~NOTFOUND',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'},
+                        b'<!doctype html><title>Direct</title>')}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = ProxyServer(answer=(200, {'Content-Type': 'text/html'},
+                                        b'<!doctype html><title>Proxied</title>'))
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+
+    def way(self, host):
+        """How the browser loads a page of `host`: "Direct" or "Proxied"."""
+        page = self.browser.new_tab(f'http://{host}/page')
+        try:
+            return wait_for(lambda: title(page) in ('Direct', 'Proxied') and title(page),
+                            what=f'the page of {host}')
+        finally:
+            self.browser.close_target(page)
+
+    def test_proxy_settings(self):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              const settings = browser.proxy.settings;
+              const changes = [];
+              settings.onChange.addListener(details => changes.push(details));
+              const pac = () => {
+                const script = `function FindProxyForURL(url, host) {
+                  return host == "example.com" ? "PROXY 127.0.0.1:${port}" : "DIRECT";
+                }`;
+                return URL.createObjectURL(
+                  new Blob([script], {type: "application/x-ns-proxy-autoconfig"}));
+              };
+              const steps = {
+                get: () => settings.get({}),
+                manual: () => settings.set({value: {
+                  proxyType: "manual", http: `127.0.0.1:${port}`, passthrough: "example.org"}}),
+                changes: () => changes.splice(0),
+                pac: () => {
+                  const autoConfigUrl = pac();
+                  const set = settings.set({value: {proxyType: "autoConfig", autoConfigUrl}});
+                  URL.revokeObjectURL(autoConfigUrl);
+                  return set;
+                },
+                pacThenNone: async () => {
+                  settings.set({value: {proxyType: "autoConfig", autoConfigUrl: pac()}});
+                  await settings.set({value: {proxyType: "none"}});
+                  return (await settings.get({})).value.proxyType;
+                },
+                clear: () => settings.clear({}),
+              };
+              browser.test.onMessage.addListener(
+                async step => browser.test.sendMessage(step, await steps[step]()));
+            }""", str(self.proxy.port)))
+        extension.startup()
+
+        def run(step):
+            extension.send_message(step)
+            return extension.await_message(step)
+        before = run('get')
+        self.assertEqual(before['levelOfControl'], 'controllable_by_this_extension')
+        self.assertEqual(before['value']['proxyType'], 'system')
+        self.assertEqual(self.way('example.com'), 'Direct')
+
+        self.assertIs(run('manual'), True)
+        self.assertEqual(self.way('example.com'), 'Proxied')
+        self.assertEqual(self.way('example.org'), 'Direct')
+        self.assertEqual(self.way('www.example.org'), 'Direct')
+        manual = run('get')
+        self.assertEqual(manual, {
+            'levelOfControl': 'controlled_by_this_extension',
+            'value': {'proxyType': 'manual', 'http': f'127.0.0.1:{self.proxy.port}', 'ssl': '',
+                      'socks': '', 'socksVersion': 5, 'proxyDNS': True, 'httpProxyAll': False,
+                      'passthrough': 'example.org', 'autoConfigUrl': '', 'autoLogin': False}})
+        self.assertEqual(run('changes'), [manual])
+
+        self.assertIs(run('pac'), True)
+        self.assertEqual(self.way('example.com'), 'Proxied')
+        self.assertEqual(self.way('example.org'), 'Direct')
+        self.assertTrue(run('get')['value']['autoConfigUrl'].startswith('blob:'))
+
+        self.assertEqual(run('pacThenNone'), 'none')
+        self.assertEqual(self.way('example.com'), 'Direct')
+
+        self.assertIs(run('clear'), True)
+        self.assertEqual(run('get'), before)
+        self.assertIs(run('clear'), False)
+        extension.unload()
+
+    def test_chromium_value(self):
+        """An add-on that takes this browser for Chrome by its extension URLs, as
+        FoxyProxy does, sets Chromium's value. It needs no access to private
+        windows for that, where Firefox's value does."""
+        extension = self.load_extension(
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              const settings = browser.proxy.settings;
+              const values = {
+                chromium: {mode: "fixed_servers", rules: {
+                  singleProxy: {scheme: "http", host: "127.0.0.1", port}}},
+                system: {mode: "system"},
+                firefox: {proxyType: "none"},
+              };
+              browser.test.onMessage.addListener(async name => {
+                const set = settings.set({value: values[name], scope: "regular"});
+                browser.test.sendMessage(
+                  "set", await set.then(() => "set", error => error.message));
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        for name, result, way in (
+                ('chromium', 'set', 'Proxied'), ('system', 'set', 'Direct'),
+                ('firefox', 'proxy.settings requires private browsing permission.', 'Direct')):
+            with self.subTest(name):
+                extension.send_message(name)
+                self.assertEqual(extension.await_message('set'), result)
+                self.assertEqual(self.way('example.com'), way)
+        extension.unload()
+
+    def test_proxy_dns(self):
+        """proxyDNS says who looks up the host for a SOCKS proxy: the proxy
+        gets the host's name or, from the browser, its address. By default a
+        SOCKS 5 proxy looks it up and a SOCKS 4 one doesn't. webRequest's
+        proxyInfo says the same."""
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy', 'webRequest', '<all_urls>']},
+            background=JS("""function background(port) {
+              browser.webRequest.onBeforeRequest.addListener(
+                ({proxyInfo}) => browser.test.sendMessage("proxyDNS", proxyInfo.proxyDNS),
+                {urls: ["http://*/*"], types: ["main_frame"]});
+              browser.test.onMessage.addListener(async value => {
+                await browser.proxy.settings.set({value: {
+                  proxyType: "manual", socks: `127.0.0.1:${port}`, ...value}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        # example.com is 127.0.0.1 in this browser, and far.test nowhere.
+        for value, remote in (({'socksVersion': 4}, False),
+                              ({'socksVersion': 4, 'proxyDNS': True}, True),
+                              ({'socksVersion': 5}, True),
+                              ({'socksVersion': 5, 'proxyDNS': False}, False)):
+            with self.subTest(value):
+                extension.send_message(value)
+                extension.await_message('set')
+                host = 'far.test' if remote else 'example.com'
+                del self.proxy.requests[:]
+                page = self.browser.new_tab(f'http://{host}/page')
+                self.assertIs(extension.await_message('proxyDNS'), remote)
+                # The browser's own requests go through the proxy too.
+                kind = 'socks' if value['socksVersion'] == 5 else 'socks4'
+                target = 'far.test:80' if remote else '127.0.0.1:80'
+                wait_for(lambda: (kind, target) in [r[:2] for r in self.proxy.requests],
+                         what=f'a request for {target} at the {kind} proxy')
+                self.browser.close_target(page)
+        extension.unload()
+
+    def test_proxy_dns_of_pac_script(self):
+        """With an add-on's PAC script, Firefox has a SOCKS 5 proxy look up the
+        host whatever proxyDNS says, and a SOCKS 4 one unless it is false."""
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              browser.test.onMessage.addListener(async (type, value) => {
+                const script =
+                  `function FindProxyForURL() { return "${type} 127.0.0.1:${port}"; }`;
+                await browser.proxy.settings.set({value: {
+                  proxyType: "autoConfig",
+                  autoConfigUrl: "data:application/x-ns-proxy-autoconfig," +
+                    encodeURIComponent(script),
+                  ...value}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        # "SOCKS" is SOCKS 4 in a PAC script.
+        for name, value, request in (
+                ('SOCKS', {}, ('socks4', 'far.test:80')),
+                ('SOCKS', {'proxyDNS': False}, ('socks4', '127.0.0.1:80')),
+                ('SOCKS5', {'proxyDNS': False}, ('socks', 'far.test:80'))):
+            with self.subTest(name, **value):
+                extension.send_message(name, value)
+                extension.await_message('set')
+                host = 'far.test' if request[1] == 'far.test:80' else 'example.com'
+                del self.proxy.requests[:]
+                page = self.browser.new_tab(f'http://{host}/page')
+                wait_for(lambda: request in [r[:2] for r in self.proxy.requests],
+                         what=f'the request {request} at the proxy')
+                self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxProxyAutoLoginTest(FirefoxTest):
+    """The autoLogin of Firefox's proxy.settings: a proxy that asks for a login
+    gets the saved one without the dialog. Without autoLogin, or once the proxy
+    refused that login, the dialog shows."""
+    host_rules = ('MAP *.test ~NOTFOUND',)
+    prefs = {'https_only_mode_enabled': False}  # The proxy speaks plain HTTP.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.logins = []
+        cls.accepts = 'user:pass'
+
+        def answer(headers):
+            given = headers.get('proxy-authorization')
+            login = given and base64.b64decode(given.split()[1]).decode()
+            cls.logins.append((headers.get('host'), login))
+            if login == cls.accepts:
+                return (200, {'Content-Type': 'text/html', 'Connection': 'close'},
+                        b'<!doctype html><link rel="icon" href="data:,"><title>Proxied</title>')
+            return (407, {'Content-Type': 'text/html', 'Connection': 'close',
+                          'Proxy-Authenticate': 'Basic realm="office"'}, b'')
+
+        cls.proxy = ProxyServer(answer=answer)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+
+    def save_login(self):
+        """Saves user:pass for the proxy, as its dialog would."""
+        passwords = self.browser.new_tab('chrome://password-manager')
+        wait_for(lambda: passwords.eval('!!chrome.passwordsPrivate'),
+                 what='chrome://password-manager')
+        passwords.eval("chrome.passwordsPrivate.addPassword({url: 'https://proxy.example/', "
+                       "username: 'user', password: 'pass', note: '', useAccountStore: false})")
+        self.browser.quit()
+        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
+            changed = db.execute(
+                "UPDATE logins SET scheme = 1, signon_realm = ?, origin_url = ? "  # 1: Basic
+                "WHERE username_value = 'user'",
+                (f'127.0.0.1:{self.proxy.port}/office', f'http://127.0.0.1:{self.proxy.port}/'))
+            self.assertEqual(changed.rowcount, 1)
+        self.browser.start()
+
+    def test_auto_login(self):
+        self.save_login()
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              browser.test.onMessage.addListener(async autoLogin => {
+                await browser.proxy.settings.set({value: {
+                  proxyType: "manual", http: `127.0.0.1:${port}`, autoLogin}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+
+        def set_auto_login(value):
+            extension.send_message(value)
+            extension.await_message('set')
+
+        def asked(host):
+            """The logins the proxy gets for a page before the dialog shows."""
+            page = self.browser.new_tab(f'http://{host}/')
+            self.browser.wait_view('LoginView')
+            self.browser.close_target(page)
+            wait_for(lambda: not self.browser.views('LoginView'), what='the dialog to go')
+            return [login for asked_host, login in self.logins if asked_host == host and login]
+
+        set_auto_login(False)
+        self.assertEqual(asked('off.test'), [])
+
+        set_auto_login(True)
+        page = self.browser.new_tab('http://on.test/')
+        wait_for(lambda: title(page) == 'Proxied', what='the page through the proxy')
+        self.assertEqual(self.browser.views('LoginView'), [])
+        self.assertIn(('on.test', 'user:pass'), self.logins)
+        self.browser.close_target(page)
+
+        # The saved login isn't sent over and over.
+        type(self).accepts = None
+        self.assertLessEqual(len(asked('refused.test')), 3)
+        extension.unload()
+
+
+PROXY_DETAILS_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxy details test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-details@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['proxy', 'cookies', 'tabs', '<all_urls>'],
+    }),
+    'background.js': '''
+        self.seen = [];
+        self.images = [];
+        browser.proxy.onRequest.addListener(details => {
+            self.seen.push(details);
+            return {type: 'http', host: '127.0.0.1', port: self.port};
+        }, {urls: ['<all_urls>']});
+        browser.proxy.onRequest.addListener(
+            details => { self.images.push(details.url); },
+            {urls: ['<all_urls>'], types: ['image']});
+        self.started = true;
+    ''',
+}
+
+
+class FirefoxProxyDetailsTest(BrowserTest):
+    """The details of Firefox's proxy.onRequest: the tab, the frame, the type,
+    the method and the full URL of a request, and its container, by which
+    add-ons such as Multi-Account Containers and Container Proxy pick a proxy.
+    The proxy is resolved in the network service, which knows none of them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = Server({
+            '/page': (200, {'Content-Type': 'text/html'}, b'''<!doctype html>
+                <title>In a container</title><img src="http://image.test/image">
+                <script>
+                    new WebSocket('ws://socket.test/chat');
+                    fetch('https://secure.test/path?query', {method: 'POST', mode: 'no-cors'})
+                        .catch(() => {});
+                </script>'''),
+            '/image': (200, {'Content-Type': 'image/svg+xml'},
+                       b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        })
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-details-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_DETAILS_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_details_in_a_container(self):
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        urls = {'http://page.test/page': ('main_frame', 'GET', False),
+                'http://image.test/image': ('image', 'GET', True),
+                'ws://socket.test/chat': ('websocket', 'GET', True),
+                'https://secure.test/path?query': ('xmlhttprequest', 'POST', True)}
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval(f'self.port = {self.proxy.port}')
+            tab = background.eval("""browser.tabs.create({
+                url: 'http://page.test/page', cookieStoreId: 'firefox-container-2',
+            }).then(tab => tab.id)""")
+            wait_for(lambda: set(urls) <= {d['url'] for d in background.eval('self.seen')},
+                     what='the page\'s requests to ask the add-on')
+            seen = background.eval('self.seen')
+            images = background.eval('self.images')
+            background.eval(f'browser.tabs.remove({tab})')
+        finally:
+            background.close()
+
+        for url, (kind, method, third_party) in urls.items():
+            # Before each request, uBlock Origin's DNS lookup asks for its
+            # proxy, which has no more than the URL and the container.
+            details = next(d for d in seen if d['url'] == url and d['type'] != 'speculative')
+            with self.subTest(url=url):
+                self.assertEqual(details['type'], kind)
+                self.assertEqual(details['method'], method)
+                self.assertEqual(details['thirdParty'], third_party)
+                self.assertEqual(details['tabId'], tab)
+                self.assertEqual(details['frameId'], 0)
+                self.assertEqual(details['cookieStoreId'], 'firefox-container-2')
+        # Every request to these hosts names the container, a connection opened
+        # ahead of a request and uBlock Origin's lookups among them: a host of
+        # a container's proxy must not go to the local DNS.
+        ours = [d for d in seen if re.match(r'\w+://(page|image|socket|secure)\.test/', d['url'])]
+        self.assertEqual({d['cookieStoreId'] for d in ours}, {'firefox-container-2'})
+        self.assertIn('http://image.test/image', images)
+        self.assertNotIn('http://page.test/page', images)
 
 
 class FirefoxProxyBypassTest(BrowserTest):
@@ -3476,6 +5062,187 @@ class FirefoxProxyBypassTest(BrowserTest):
         self.assertEqual(self.proxy.headers['/page']['Host'], 'proxied.test')
         self.assertEqual(self.proxy.requests, ['/page'])
 
+
+
+PROXY_INFO_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxyInfo test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-info@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['proxy', 'webRequest', 'webRequestBlocking', '<all_urls>'],
+    }),
+    # self.port is the test's proxy, and self.closedPort a port that
+    # nothing listens on.
+    'background.js': """
+        self.asked = [];
+        self.events = [];
+        browser.proxy.onRequest.addListener(details => {
+            self.asked.push(details.url);
+            switch (new URL(details.url).hostname) {
+                case 'direct.test': return {type: 'direct'};
+                case 'closed.test': return {type: 'http', host: '127.0.0.1', port: self.closedPort};
+                default: return {type: 'http', host: '127.0.0.1', port: self.port};
+            }
+        }, {urls: ['<all_urls>']});
+        for (const name of ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders',
+                            'onHeadersReceived', 'onResponseStarted', 'onCompleted',
+                            'onErrorOccurred']) {
+            browser.webRequest[name].addListener(details => {
+                self.events.push({name, url: details.url, proxyInfo: details.proxyInfo});
+            }, {urls: ['<all_urls>']});
+        }
+        browser.webRequest.onBeforeRequest.addListener(
+            () => ({redirectUrl: 'http://proxied.test/page?redirected'}),
+            {urls: ['http://redirected.test/*']}, ['blocking']);
+        self.started = true;
+    """,
+}
+
+
+class FirefoxProxyInfoTest(BrowserTest):
+    """proxyInfo in webRequest's events before the response: as in Firefox,
+    the proxy is asked of proxy.onRequest, once, before onBeforeRequest."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = Server({
+            '/page': (200, {'Content-Type': 'text/html', 'Access-Control-Allow-Origin': '*'},
+                      b'<!doctype html>proxied'),
+        })
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-info-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_INFO_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_events(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            closed = unused.getsockname()[1]
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        self.addCleanup(background.close)
+        wait_for(lambda: background.eval('self.started === true'), what='the background script')
+        background.eval(f'self.port = {self.proxy.port}; self.closedPort = {closed}')
+
+        def events(url, last):
+            """The proxy's port in each event of the request to `url`, up to
+            the event `last`: None for a direct connection, and 'missing' in an
+            event without proxyInfo."""
+            def ours():
+                return [e for e in background.eval('self.events') if e['url'] == url]
+            wait_for(lambda: any(e['name'] == last for e in ours()), what=f'{last} for {url}')
+            return {e['name']: e['proxyInfo'] and e['proxyInfo']['port']
+                    if 'proxyInfo' in e else 'missing' for e in ours()}
+
+        background.eval(f'{PROXY_FETCH}("http://proxied.test/page")')
+        self.assertEqual(events('http://proxied.test/page', 'onCompleted'), {
+            name: self.proxy.port
+            for name in ('onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders',
+                         'onHeadersReceived', 'onResponseStarted', 'onCompleted')})
+        # The network service's question took the answer of the first one.
+        self.assertEqual(background.eval('self.asked').count('http://proxied.test/page'), 1)
+
+        # .test names don't resolve.
+        background.eval(f'{PROXY_FETCH}("http://direct.test/page").catch(() => {{}})')
+        seen = events('http://direct.test/page', 'onErrorOccurred')
+        self.assertEqual((seen['onBeforeRequest'], seen['onErrorOccurred']), (None, None))
+
+        background.eval(f'{PROXY_FETCH}("http://closed.test/page").catch(() => {{}})')
+        seen = events('http://closed.test/page', 'onErrorOccurred')
+        self.assertEqual((seen['onBeforeRequest'], seen['onErrorOccurred']), (closed, closed))
+
+        # A redirect has another URL, whose proxy is asked too.
+        background.eval(f'{PROXY_FETCH}("http://redirected.test/page")')
+        seen = events('http://proxied.test/page?redirected', 'onCompleted')
+        self.assertEqual(seen['onBeforeRequest'], self.proxy.port)
+        self.assertEqual(
+            background.eval('self.asked').count('http://proxied.test/page?redirected'), 1)
+
+        background.eval("""new Promise(done => {
+            const socket = new WebSocket('ws://socket.test/chat');
+            socket.onerror = socket.onclose = () => done();
+        })""")
+        self.assertEqual(events('ws://socket.test/chat', 'onErrorOccurred')['onBeforeRequest'],
+                         self.proxy.port)
+
+
+class FirefoxProxyStartTest(BrowserTest):
+    """Firefox's proxy.onRequest from the browser's start: a tab restored at
+    the start waits for the background of an add-on that listened before, and
+    loads through its proxy."""
+
+    # Continue where you left off, so that a restart restores the tab.
+    prefs = {'session': {'restore_on_startup': 1}}
+
+    @classmethod
+    def setUpClass(cls):
+        # A page from the cache would ask no proxy.
+        headers = {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}
+        cls.server = Server({
+            '/page': (200, headers, b'<!doctype html><title>Direct</title>direct')})
+        cls.proxy = Server({
+            '/page': (200, headers, b'<!doctype html><title>Through the proxy</title>proxied')})
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-start-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            archive.writestr('manifest.json', json.dumps({
+                'manifest_version': 2,
+                'name': 'Firefox proxy start test add-on',
+                'version': '1',
+                'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-start@oganesson.test'}},
+                'background': {'scripts': ['background.js']},
+                'permissions': ['proxy', '<all_urls>'],
+            }))
+            # It is slow to start, so that the tab's request always comes first.
+            archive.writestr('background.js', f"""
+                const start = Date.now();
+                while (Date.now() - start < 3000) {{}}
+                browser.proxy.onRequest.addListener(
+                    () => ({{type: 'http', host: '127.0.0.1', port: {cls.proxy.port}}}),
+                    {{urls: ['http://start.test/*']}});
+                self.started = true;
+            """)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',
+                            f'--host-resolver-rules=MAP start.test 127.0.0.1:{cls.server.port}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_restored_tab(self):
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+        finally:
+            background.close()
+        page = self.browser.new_tab('http://start.test/page')
+        wait_for(lambda: title(page) == 'Through the proxy', what='the page through the proxy')
+        self.assertEqual(self.proxy.requests.count('/page'), 1)
+
+        self.browser.quit()
+        self.browser.start()
+        page = self.browser.page('http://start.test/page')
+        wait_for(lambda: title(page) in ('Through the proxy', 'Direct'), timeout=30,
+                 what='the restored tab to load')
+        self.assertEqual(title(page), 'Through the proxy')
+        self.assertEqual(self.proxy.requests.count('/page'), 2)
+        self.assertNotIn('/page', self.server.requests)
 
 PROXY_AUTHORIZATION_ADD_ON = {
     'manifest.json': json.dumps({
@@ -3632,6 +5399,260 @@ class FirefoxProxyAuthorizationTest(BrowserTest):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn('ProxyInfoData: Invalid proxy server authorization header', errors[0])
         self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
+
+
+class RecordingSocksProxy:
+    """A SOCKS 4 and 5 proxy that keeps its connections open. `requests` has
+    the path of each HTTP request through it, with the host it was asked for,
+    the login (username and password for SOCKS 5, the username for SOCKS 4,
+    None for none) and the connection (the browser's port). `logins` has each
+    SOCKS 5 login; it refuses those with the password "wrong"."""
+
+    def __init__(self):
+        self.requests = {}
+        self.logins = []
+        proxy = self
+
+        class Handler(socketserver.StreamRequestHandler):
+
+            def read(self, size):
+                data = self.rfile.read(size)
+                if len(data) < size:
+                    raise ConnectionError('closed')
+                return data
+
+            def text(self):
+                return self.read(self.read(1)[0]).decode()
+
+            def until_null(self):
+                data = b''
+                while (byte := self.read(1)) != b'\0':
+                    data += byte
+                return data.decode()
+
+            def socks4(self):
+                address = self.read(7)[3:]
+                login = self.until_null()
+                # SOCKS 4a: 0.0.0.x, and the host's name follows.
+                host = (self.until_null() if address[:3] == b'\0\0\0'
+                        else socket.inet_ntoa(address))
+                self.wfile.write(b'\0\x5a' + b'\0' * 6)
+                return login, host
+
+            def socks5(self):
+                login = None
+                if 2 in self.read(self.read(1)[0]):
+                    self.wfile.write(b'\x05\x02')
+                    self.read(1)
+                    login = (self.text(), self.text())
+                    proxy.logins.append(login)
+                    if login[1] == 'wrong':
+                        self.wfile.write(b'\x01\x01')
+                        raise ConnectionError('refused')
+                    self.wfile.write(b'\x01\x00')
+                else:
+                    self.wfile.write(b'\x05\x00')
+                self.read(4)
+                host = self.text()
+                self.read(2)
+                self.wfile.write(b'\x05\x00\x00\x01' + b'\0' * 6)
+                return login, host
+
+            def handle(self):
+                try:
+                    login, host = self.socks4() if self.read(1) == b'\x04' else self.socks5()
+                    while line := self.rfile.readline():
+                        while self.rfile.readline().strip():
+                            pass
+                        path = line.split()[1].decode()
+                        proxy.requests[path] = (host, login, self.client_address[1])
+                        self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nproxied')
+                except ConnectionError:
+                    pass
+
+        self.server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# An add-on that only watches the requests whose proxies another one chooses.
+PROXY_WATCHER_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxy watcher test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-watcher@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['webRequest', '<all_urls>'],
+    }),
+    'background.js': 'self.started = true;',
+}
+
+# Keeps the proxyInfo of each request in self.infos.
+RECORD_PROXY_INFO = """
+    self.infos = {};
+    for (const name of ['onBeforeRequest', 'onCompleted']) {
+        browser.webRequest[name].addListener(
+            ({url, proxyInfo}) => { self.infos[name + ' ' + new URL(url).pathname] = proxyInfo; },
+            {urls: ['http://page.test/*']});
+    }
+    0
+"""
+
+
+class FirefoxProxyLoginTest(BrowserTest):
+    """The username, password, connectionIsolationKey, failoverTimeout and
+    proxyDNS of a proxy.onRequest answer. A SOCKS 5 proxy gets the login, the
+    NetLog doesn't, and webRequest gives all of it but the password to the
+    add-on that chose the proxy and nothing to another; connections with
+    different logins or isolation keys are never shared; a proxy that refused
+    the login is tried again after its failoverTimeout."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.socks = RecordingSocksProxy()
+        cls.http = RecordingProxy()
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-login-'))
+
+        def unpacked(add_on, name):
+            xpi = cls.folder / f'{name}.xpi'
+            with zipfile.ZipFile(xpi, 'w') as archive:
+                for file, text in add_on.items():
+                    archive.writestr(file, text)
+            return unpack_xpi(xpi, cls.folder / name)
+
+        cls.unpacked = unpacked(PROXY_AUTHORIZATION_ADD_ON, 'chooser')
+        cls.watcher = unpacked(PROXY_WATCHER_ADD_ON, 'watcher')
+        cls.net_log = cls.folder / 'net.json'
+        # Only local.test resolves in the browser.
+        cls.browser_args = (
+            f'--load-extension={cls.unpacked},{cls.watcher}', f'--log-net-log={cls.net_log}',
+            '--host-resolver-rules=MAP local.test 127.0.0.1, MAP *.test ~NOTFOUND',
+            '--disable-features=HttpsUpgrades')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.socks.stop()
+        cls.http.stop()
+        shutil.rmtree(cls.folder)
+
+    def setUp(self):
+        self.background = self.browser.extension_background(extension_id(self.unpacked))
+        self.addCleanup(self.background.close)
+        wait_for(lambda: self.background.eval('self.started === true'),
+                 what='the background script')
+
+    def fetch(self, url, answer):
+        """What a request to `url` gets when the add-on answers `answer`."""
+        host = url.split('/')[2]
+        self.background.eval(f'self.answers[{json.dumps(host)}] = {json.dumps(answer)}, 0')
+        return self.background.eval(f'{PROXY_FETCH}({json.dumps(url)})')
+
+    def proxy(self, kind='socks', **options):
+        port = (self.http if kind == 'http' else self.socks).port
+        return {'type': kind, 'host': '127.0.0.1', 'port': port, **options}
+
+    def test_login_and_isolation_key(self):
+        watcher = self.browser.extension_background(extension_id(self.watcher))
+        self.addCleanup(watcher.close)
+        wait_for(lambda: watcher.eval('self.started === true'), what="the watcher's script")
+        for add_on in (self.background, watcher):
+            add_on.eval(RECORD_PROXY_INFO)
+        one = {'username': 'one-secret-name', 'password': 'one-secret'}
+        two = {'username': 'one-secret-name', 'password': 'two-secret'}
+        key = {**one, 'connectionIsolationKey': 'key-secret'}
+        for path, options in (('one', one), ('two', two), ('key', key), ('key-again', key),
+                              ('one-again', one), ('none', {})):
+            self.assertEqual(self.fetch(f'http://same.test/{path}', self.proxy(**options)),
+                             'proxied', path)
+        for path, options in (('a', {'connectionIsolationKey': 'a'}),
+                              ('b', {'connectionIsolationKey': 'b'}), ('none', {})):
+            self.assertEqual(self.fetch(f'http://http.test/{path}', self.proxy('http', **options)),
+                             'proxied', path)
+        # A web page's request, because an add-on sees none of another's.
+        self.background.eval(f'self.answers["page.test"] = {json.dumps(self.proxy(**key))}, 0')
+        page = self.browser.new_tab('http://page.test/page')
+        for add_on in (self.background, watcher):
+            wait_for(lambda: add_on.eval('"onCompleted /page" in self.infos'),
+                     what="the page's proxyInfo")
+        self.browser.close_target(page)
+        infos, watched = self.background.eval('self.infos'), watcher.eval('self.infos')
+
+        # The browser writes its NetLog in batches: more requests push the
+        # first ones out.
+        def logged():
+            self.fetch('http://more.test/more', self.proxy())
+            return 'http://same.test/none' in self.net_log.read_text(errors='replace')
+
+        wait_for(logged, what='the requests in the NetLog')
+
+        requests = {path: request for path, request in self.socks.requests.items()
+                    if request[0] == 'same.test'}
+        login_one, login_two = tuple(one.values()), tuple(two.values())
+        self.assertEqual({path: login for path, (_, login, _) in requests.items()}, {
+            '/one': login_one, '/two': login_two, '/key': login_one, '/key-again': login_one,
+            '/one-again': login_one, '/none': None})
+        connections = {path: request[2] for path, request in requests.items()}
+        self.assertEqual(connections['/one'], connections['/one-again'])
+        self.assertEqual(connections['/key'], connections['/key-again'])
+        self.assertEqual(
+            len({connections[path] for path in ('/one', '/two', '/key', '/none')}), 4, connections)
+        http_connections = {connection for target, _, connection in self.http.requests
+                            if target.startswith('http://http.test/')}
+        self.assertEqual(len(http_connections), 3, self.http.requests)
+        plain = {'host': '127.0.0.1', 'port': self.socks.port, 'type': 'socks', 'proxyDNS': True}
+        for event in ('onBeforeRequest', 'onCompleted'):
+            self.assertEqual(infos[f'{event} /page'], {
+                **plain, 'username': 'one-secret-name', 'connectionIsolationKey': 'key-secret',
+                'proxyAuthorizationHeader': '', 'failoverTimeout': 10})
+            self.assertEqual(watched[f'{event} /page'], {**plain, 'username': ''})
+        self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
+
+    def test_refused_login_and_failover_timeout(self):
+        wrong = self.proxy(username='retry', password='wrong', failoverTimeout=5)
+        self.assertEqual(self.fetch('http://refused.test/', wrong), 'failed: TypeError')
+
+        def tries():
+            return self.socks.logins.count(('retry', 'wrong'))
+
+        proxies = [wrong, self.proxy()]
+        self.assertEqual(self.fetch('http://retry.test/first', proxies), 'proxied')
+        first = tries()
+        self.assertGreaterEqual(first, 2)
+        self.assertEqual(self.fetch('http://retry.test/second', proxies), 'proxied')
+        self.assertEqual(tries(), first)
+        # Less than the 10 s of a proxy without a failoverTimeout.
+        time.sleep(5.5)
+        self.assertEqual(self.fetch('http://retry.test/third', proxies), 'proxied')
+        self.assertGreater(tries(), first)
+
+    def test_socks4(self):
+        """The proxy looks up the host with proxyDNS, the browser without."""
+        remote = self.proxy('socks4', username='four', proxyDNS=True)
+        self.assertEqual(self.fetch('http://remote.test/remote', remote), 'proxied')
+        self.assertEqual(self.socks.requests['/remote'][:2], ('remote.test', 'four'))
+        local = self.proxy('socks4', username='four')
+        self.assertEqual(self.fetch('http://local.test/local', local), 'proxied')
+        self.assertEqual(self.socks.requests['/local'][:2], ('127.0.0.1', 'four'))
+
+    def test_too_long(self):
+        self.background.eval('self.errors = [], 0')
+        for proxy in (self.proxy(username='x' * 256), self.proxy(username='x', password='x' * 256),
+                      self.proxy('http', proxyAuthorizationHeader='x' * 20000),
+                      self.proxy(connectionIsolationKey='x' * 20000)):
+            self.assertEqual(self.fetch('http://long.test/', proxy), 'failed: TypeError')
+        wait_for(lambda: self.background.eval('self.errors.length === 4'), what='proxy.onError')
+        for error, what in zip(self.background.eval('self.errors'), (
+                'server username', 'server password', 'server authorization header',
+                'connection isolation key')):
+            self.assertIn(f'ProxyInfoData: Invalid proxy {what}', error)
 
 
 GECKO_ID = 'gecko-id@oganesson.test'
@@ -3886,7 +5907,8 @@ BOOKMARK_IDS_CALLS = """(async () => {
 
 class FirefoxBookmarkIdsTest(BrowserTest):
     """The bookmarks API takes Firefox's fixed folder IDs: "toolbar_____" is
-    the bookmarks bar, "menu________" and "unfiled_____" Other bookmarks,
+    the bookmarks bar, "menu________" the Bookmarks Menu folder
+    (FirefoxBookmarksMenuTest), "unfiled_____" Other bookmarks,
     "mobile______" Mobile bookmarks and "root________" the root."""
 
     @classmethod
@@ -3909,12 +5931,12 @@ class FirefoxBookmarkIdsTest(BrowserTest):
             result = background.eval(BOOKMARK_IDS_CALLS)
         finally:
             background.close()
-        other = {'folder': 'other', 'children': ['menu________', 'unfiled_____'], 'subTree': True}
         self.assertEqual(result['read'], {
             'toolbar_____': {'folder': 'bookmarks-bar', 'children': ['toolbar_____'],
                              'subTree': True},
-            'menu________': other,
-            'unfiled_____': other,
+            # An ordinary folder, so Chromium gives it no folderType.
+            'menu________': {'children': ['menu________'], 'subTree': True},
+            'unfiled_____': {'folder': 'other', 'children': ['unfiled_____'], 'subTree': True},
         })
         self.assertTrue(result['root'])
         self.assertEqual(result['moved'], 'other')
@@ -3927,6 +5949,288 @@ class FirefoxBookmarkIdsTest(BrowserTest):
         self.assertEqual(result['mobile'], 'parentGuid must be valid')
         self.assertEqual(result['chromiumMobile'], result['mobile'])
         self.assertFalse(self.browser.extension_errors(extension_id(self.folder)))
+
+
+class FirefoxBookmarksMenuTest(FirefoxTest):
+    """Firefox's Bookmarks Menu is a folder in Other bookmarks, made for the
+    first bookmark that an add-on puts into it. The add-on sees it in the root,
+    as in Firefox, also before it is there, and doesn't see it in the folder
+    that holds it. The folders have Firefox's titles for the add-on only."""
+
+    BACKGROUND = JS(r'''function background() {
+      const events = [];
+      const {bookmarks} = browser;
+      bookmarks.onCreated.addListener((id, node) =>
+        events.push(["created", node.title, node.parentId, node.index]));
+      bookmarks.onMoved.addListener((id, info) =>
+        events.push(["moved", info.oldParentId, info.oldIndex, info.parentId, info.index]));
+      bookmarks.onChanged.addListener((id, info) => events.push(["changed", info.title]));
+      bookmarks.onRemoved.addListener((id, info) =>
+        events.push(["removed", info.node.title, info.parentId, info.index]));
+
+      const titles = nodes => nodes.map(node => node.title);
+      const steps = {
+        async look() {
+          const [root] = await bookmarks.getTree();
+          const [menu] = await bookmarks.get("menu________");
+          const [subTree] = await bookmarks.getSubTree("menu________");
+          return {
+            root: root.children.map(f => [f.id, f.title, f.parentId, f.index, titles(f.children)]),
+            rootChildren: (await bookmarks.getChildren("root________")).map(f => f.id),
+            menu: [menu.id, menu.title, menu.type, menu.parentId, menu.index],
+            menuChildren: titles(await bookmarks.getChildren("menu________")),
+            subTree: titles(subTree.children),
+            search: titles(await bookmarks.search({})),
+          };
+        },
+        async change() {
+          const error = call => call.then(() => null, e => e.message);
+          return [
+            await error(bookmarks.update("menu________", {title: "x"})),
+            await error(bookmarks.move("menu________", {parentId: "toolbar_____"})),
+            await error(bookmarks.removeTree("menu________")),
+          ];
+        },
+        async create() {
+          const add = (title, details) =>
+            bookmarks.create({title, url: "https://example.com/" + title, ...details});
+          const a = await add("a", {});
+          await add("m", {parentId: "menu________"});
+          await add("b", {});
+          await add("c", {index: 1});
+          const before = titles(await bookmarks.getChildren("unfiled_____"));
+          const moved = await bookmarks.move(a.id, {index: 3});
+          const after = (await bookmarks.getChildren("unfiled_____")).map(b => [b.title, b.index]);
+          return {before, moved: moved.index, after};
+        },
+        async removeTree() {
+          const [folder] = await bookmarks.search({title: "Folder"});
+          const children = titles(await bookmarks.getChildren(folder.id));
+          await bookmarks.removeTree(folder.id);
+          return children;
+        },
+      };
+      browser.test.onMessage.addListener(async step => {
+        const result = await steps[step]();
+        browser.test.sendMessage(step, {result, events: events.splice(0)});
+      });
+    }''')
+
+    def user(self, source):
+        """Runs `source` on the bookmark manager's page, with `other`, Other
+        bookmarks as the user has it."""
+        page = self.open_tab('chrome://bookmarks')
+        try:
+            return page.eval('''(async () => {
+              const [root] = await chrome.bookmarks.getTree();
+              const other = root.children.find(folder => folder.folderType == "other");
+              ''' + source + '''
+            })()''')
+        finally:
+            self.browser.close_target(page)
+
+    def user_tree(self):
+        return self.user('''
+              const show = node => node.children ? [node.title, node.children.map(show)] : node.title;
+              return show(other);''')
+
+    def run_step(self, name):
+        self.extension.send_message(name)
+        answer = self.extension.await_message(name)
+        return answer['result'], answer['events']
+
+    def check_root(self, menu, other):
+        result, _ = self.run_step('look')
+        self.assertEqual(result['root'], [
+            ['menu________', 'Bookmarks Menu', 'root________', 0, menu],
+            ['toolbar_____', 'Bookmarks Toolbar', 'root________', 1, []],
+            ['unfiled_____', 'Other Bookmarks', 'root________', 2, other],
+        ])
+        self.assertEqual(result['rootChildren'], ['menu________', 'toolbar_____', 'unfiled_____'])
+        self.assertEqual(result['menu'],
+                         ['menu________', 'Bookmarks Menu', 'folder', 'root________', 0])
+        self.assertEqual(result['menuChildren'], menu)
+        self.assertEqual(result['subTree'], menu)
+        self.assertEqual(sorted(result['search']), sorted(menu + other))
+
+    def check_no_change(self):
+        special = "Can't modify the root bookmark folders."
+        self.assertEqual(self.run_step('change'), ([
+            special,
+            "It's not possible to move Places root folders.",
+            'Invalid bookmark: {"guid":"menu________"}',
+        ], []))
+
+    def test_bookmarks_menu(self):
+        self.extension = self.load_extension(
+            background=self.BACKGROUND, manifest={'permissions': ['bookmarks']})
+        self.extension.startup()
+
+        # Looking at the folder doesn't make it.
+        self.check_root(menu=[], other=[])
+        self.check_no_change()
+        self.assertEqual(self.user_tree(), ['Other bookmarks', []])
+
+        result, events = self.run_step('create')
+        self.assertEqual(result, {
+            'before': ['a', 'c', 'b'],
+            'moved': 2,
+            'after': [['c', 0], ['b', 1], ['a', 2]],
+        })
+        self.assertEqual(events, [
+            ['created', 'a', 'unfiled_____', 0],
+            ['created', 'm', 'menu________', 0],
+            ['created', 'b', 'unfiled_____', 1],
+            ['created', 'c', 'unfiled_____', 1],
+            ['moved', 'unfiled_____', 0, 'unfiled_____', 2],
+        ])
+        self.check_root(menu=['m'], other=['c', 'b', 'a'])
+        self.check_no_change()
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', [['Bookmarks Menu', ['m']], 'c', 'b', 'a']])
+
+        # The user renames the folder and moves it into another one. An add-on
+        # that removes that one, which is empty to it, doesn't remove the
+        # Bookmarks Menu.
+        self.user('''
+              const menu = other.children.find(node => node.title == "Bookmarks Menu");
+              const folder = await chrome.bookmarks.create({parentId: other.id, title: "Folder"});
+              await chrome.bookmarks.update(menu.id, {title: "Mine"});
+              await chrome.bookmarks.move(menu.id, {parentId: folder.id});''')
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', ['c', 'b', 'a', ['Folder', [['Mine', ['m']]]]]])
+        self.check_root(menu=['m'], other=['c', 'b', 'a', 'Folder'])
+        result, events = self.run_step('removeTree')
+        self.assertEqual(result, [])
+        self.assertEqual(events, [['removed', 'Folder', 'unfiled_____', 3]])
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', ['c', 'b', 'a', ['Mine', ['m']]]])
+        self.extension.unload()
+
+
+class FirefoxBookmarkSeparatorsTest(FirefoxTest):
+    """An add-on's separator is a bookmark of its own URL and title here, which
+    the bookmark bar and a folder's menu show as a line that opens nothing. A
+    bookmark that the user gave the URL as a heading isn't one."""
+
+    LINE = '──────────'
+    BACKGROUND = JS(r'''function background() {
+      const events = [];
+      const {bookmarks} = browser;
+      bookmarks.onCreated.addListener((id, node) =>
+        events.push(["created", node.type, node.title, node.url]));
+      bookmarks.onRemoved.addListener((id, {node}) =>
+        events.push(["removed", node.type, node.title, node.url]));
+
+      const bar = {parentId: "toolbar_____"};
+      const show = nodes => nodes.map(({type, title, url}) => [type, title, url]);
+      const error = call => call.then(() => null, e => e.message);
+      const separator = async () => (await bookmarks.getChildren(bar.parentId))[1];
+      const steps = {
+        async create() {
+          await bookmarks.create({...bar, title: "a", url: "https://a.example/"});
+          await bookmarks.create({...bar, title: "b", url: "https://b.example/"});
+          await bookmarks.create({...bar, type: "separator", index: 1});
+          const folder = await bookmarks.create({...bar, title: "Folder"});
+          await bookmarks.create({parentId: folder.id, title: "c", url: "https://c.example/"});
+          await bookmarks.create({parentId: folder.id, type: "separator"});
+          return {
+            children: show(await bookmarks.getChildren(bar.parentId)),
+            recent: (await bookmarks.getRecent(10)).map(node => node.title),
+          };
+        },
+        async change() {
+          const {id} = await separator();
+          const same = await bookmarks.update(id, {title: ""});
+          return {
+            errors: [
+              await error(bookmarks.create({type: "separator", title: "x"})),
+              await error(bookmarks.update(id, {title: "x"})),
+              await error(bookmarks.update(id, {url: "https://x.example/"})),
+            ],
+            same: show([same])[0],
+          };
+        },
+        async remove() {
+          await bookmarks.remove((await separator()).id);
+          return show(await bookmarks.getChildren(bar.parentId));
+        },
+      };
+      browser.test.onMessage.addListener(async step => {
+        const result = await steps[step]();
+        browser.test.sendMessage(step, {result, events: events.splice(0)});
+      });
+    }''')
+
+    def run_step(self, name):
+        self.extension.send_message(name)
+        answer = self.extension.await_message(name)
+        return answer['result'], answer['events']
+
+    def bar_buttons(self, count):
+        def buttons():
+            found = sorted((v for v in self.browser.views('BookmarkButton') if v.visible),
+                           key=lambda v: v.bounds['x'])
+            return found if len(found) == count else None
+        return self.browser.wait_settled(buttons, what=f'{count} bookmarks in the bookmark bar')
+
+    def page_urls(self):
+        return sorted(t['url'] for t in self.browser.targets() if t['type'] == 'page')
+
+    def test_separators(self):
+        self.extension = self.load_extension(
+            background=self.BACKGROUND, manifest={'permissions': ['bookmarks']})
+        self.extension.startup()
+        separator = ['separator', '', 'data:']
+        result, events = self.run_step('create')
+        self.assertEqual(result['children'], [
+            ['bookmark', 'a', 'https://a.example/'], separator,
+            ['bookmark', 'b', 'https://b.example/'], ['folder', 'Folder', None]])
+        self.assertEqual(sorted(result['recent']), ['a', 'b', 'c'])
+        self.assertEqual(events[2], ['created', *separator])
+
+        self.assertEqual(self.run_step('change'), ({
+            'errors': [
+                'Invalid bookmark: {"title":"x","type":3,"parentGuid":"unfiled_____"}',
+                "Bookmarks.sys.mjs: update: Invalid value for property 'title': \"x\"",
+                "Bookmarks.sys.mjs: update: Invalid value for property 'url': "
+                '"https://x.example/"',
+            ],
+            'same': separator,
+        }, []))
+
+        # What the user has: a bookmark with a line for its title, and a heading
+        # of their own.
+        page = self.open_tab('chrome://bookmarks')
+        nodes = page.eval('''(async () => {
+          await chrome.bookmarks.create({parentId: "1", index: 3, title: "News", url: "data:"});
+          return (await chrome.bookmarks.getChildren("1")).map(node => [node.title, node.url]);
+        })()''')
+        self.assertEqual(nodes[1], [self.LINE, 'data:'])
+
+        head.toggle_bookmarks_toolbar(self, True)
+        self.addCleanup(head.toggle_bookmarks_toolbar, self, False)
+        buttons = self.bar_buttons(4)
+        self.assertEqual([button['Text'] for button in buttons], ['a', '│', 'b', 'News'])
+        before = self.page_urls()
+        self.browser.click_view(buttons[1])
+        time.sleep(2)
+        self.assertEqual(self.page_urls(), before, 'a click on the separator opens nothing')
+
+        folder = next(v for v in self.browser.views('BookmarkFolderButton')
+                      if v.visible and v['Text'] == 'Folder')
+        self.browser.click_view(folder)
+        menus = wait_for(self.browser.menus, what="the folder's menu")
+        self.assertEqual([head.label_of(item) for group in menus[0] for item in group],
+                         ['c', self.LINE])
+        self.browser.key('Escape')
+        wait_for(lambda: not self.browser.menus(), what='the menu to close')
+
+        result, events = self.run_step('remove')
+        self.assertEqual([title for _, title, _ in result], ['a', 'b', 'News', 'Folder'])
+        self.assertEqual(result[2][0], 'bookmark')
+        self.assertEqual(events[-1], ['removed', *separator])
+        self.extension.unload()
 
 
 
@@ -3980,20 +6284,24 @@ def localized_xpi():
 
 
 THEME_GECKO_ID = 'xpi-theme@oganesson.test'
+THEME_FRAME_COLOR = (160, 90, 40)
 
 
 def theme_xpi():
-    """A signed theme's .xpi. ZipFileInstaller unzips only a theme's images
-    and JSON files, and its signature in META-INF/ too since the review of
-    zakius/dubna#219."""
+    """A signed theme's .xpi, whose icon and frame image are SVG files.
+    Chromium's ZipFileInstaller unzips only a theme's raster images and JSON
+    files; dubna's also the signature in META-INF/ and SVG files."""
     return zipped(amo_signed({
         'manifest.json': json.dumps({
             'manifest_version': 2,
             'name': 'Firefox .xpi install test theme',
             'version': '1',
             'browser_specific_settings': {'gecko': {'id': THEME_GECKO_ID}},
-            'theme': {'colors': {'frame': [40, 90, 160]}},
+            'icons': {'48': 'icon.svg'},
+            'theme': {'colors': {'frame': [40, 90, 160]}, 'images': {'theme_frame': 'frame.svg'}},
         }),
+        'icon.svg': svg(THEME_FRAME_COLOR),
+        'frame.svg': svg(THEME_FRAME_COLOR, size=FRAME_IMAGE_SIZE),
     }, THEME_GECKO_ID))
 
 
@@ -4469,6 +6777,9 @@ class FirefoxXpiInstallTest(BrowserTest):
         self.assertEqual(info[0]['state'], 'ENABLED')
 
     def test_signed_theme(self):
+        # The other tests' tabs fill the tab strip, and with it the frame.
+        self.browser.quit()
+        self.browser.start()
         add_on = gecko_extension_id(THEME_GECKO_ID)
         self.browser.download(self.server.url('/'), '/theme.xpi')
 
@@ -4478,6 +6789,16 @@ class FirefoxXpiInstallTest(BrowserTest):
         # chrome://extensions doesn't list themes: the installed theme's folder.
         wait_for(lambda: (self.browser.profile / 'Default/Extensions' / add_on).is_dir(),
                  timeout=30, what='the installed theme')
+        # Its colour is in Chromium's form, which Firefox takes too.
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#285aa0', what="the theme's frame")
+        wait_for(lambda: near(frame_pixel(self.browser), THEME_FRAME_COLOR),
+                 what='the SVG frame image')
+        self.browser.quit()
+        self.browser.start()
+        self.assertEqual(head.frame_color(head.colors_page(self.browser)), '#285aa0')
+        wait_for(lambda: near(frame_pixel(self.browser), THEME_FRAME_COLOR),
+                 what='the SVG frame image after a restart')
 
     def test_no_gesture(self):
         self.browser.download(self.server.url('/'), '/no-gesture.xpi', gesture=False)
@@ -4683,15 +7004,18 @@ def gecko_extension_id(gecko_id):
     return digest.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
 
 
-def svg(color, view_box='0 0 16 16'):
-    """An SVG icon in one colour, as Firefox add-ons ship them."""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}">'
+def svg(color, view_box='0 0 16 16', size=None):
+    """An SVG icon in one colour, as Firefox add-ons ship them: with only a
+    viewBox, or `size` px wide and high too."""
+    own_size = f' width="{size}" height="{size}"' if size else ''
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}"{own_size}>'
             f'<rect width="100%" height="100%" fill="rgb{color}"/></svg>')
 
 
-def svg_xpi(gecko_id, action, color):
+def svg_xpi(gecko_id, action, color, background={'page': 'background/background.html'}):
     """A .xpi whose icons and `action`'s icon are one SVG in `color`, as
-    Pouch's are, signed by the test root."""
+    Pouch's are, signed by the test root. `background` is the manifest's, or
+    None."""
     manifest = {
         'manifest_version': 2,
         'name': f'Firefox SVG icons test add-on {gecko_id}',
@@ -4699,15 +7023,19 @@ def svg_xpi(gecko_id, action, color):
         'browser_specific_settings': {'gecko': {'id': gecko_id}},
         'icons': {size: 'icons/icon.svg' for size in ('16', '32', '48', '96', '128')},
         action: {'default_icon': {'48': 'icons/icon.svg'}, 'default_title': action},
-        'background': {'page': 'background/background.html'},
     }
+    if background:
+        manifest['background'] = background
     files = {
         'manifest.json': json.dumps(manifest),
         'icons/icon.svg': svg(color),
         # Taller than wide, with only a viewBox: drawn at the middle.
         'icons/tall.svg': svg(SVG_SET_COLOR, view_box='0 0 8 16'),
         'background/background.html': '<!doctype html><script src="background.js"></script>',
-        'background/background.js': 'self.started = true;',
+        # Without a listener, an event page starts with the browser.
+        'background/background.js': '''
+            browser.runtime.onUpdateAvailable.addListener(() => {});
+            self.started = true;''',
     }
     return zipped(amo_signed(files, gecko_id))
 
@@ -4720,6 +7048,8 @@ def near(color, other):
 SVG_BROWSER_ACTION_COLOR = (0, 160, 0)
 SVG_PAGE_ACTION_COLOR = (160, 0, 160)
 SVG_SET_COLOR = (0, 0, 255)
+SVG_NO_BACKGROUND_COLOR = (200, 100, 0)
+SVG_EVENT_PAGE_COLOR = (0, 130, 130)
 
 
 class FirefoxXpiSvgIconsTest(BrowserTest):
@@ -4727,7 +7057,10 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
     download, and its toolbar button shows the SVG: the browser action's, a
     page action's, and one that setIcon() sets by its path, drawn at the
     icon's size with its aspect ratio. Cleared, that one gives way to the
-    manifest's again."""
+    manifest's again. The install prompt and chrome://extensions show the SVG
+    of `icons`. The toolbar button shows it too for an add-on without a
+    background page and for one with an event page, which it doesn't wake,
+    and again after a restart, from the image kept in the profile."""
 
     @classmethod
     def setUpClass(cls):
@@ -4739,6 +7072,12 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
                 'svg-browser-action@oganesson.test', 'browser_action', SVG_BROWSER_ACTION_COLOR)),
             '/page-action.xpi': (200, {'Content-Type': xpi}, svg_xpi(
                 'svg-page-action@oganesson.test', 'page_action', SVG_PAGE_ACTION_COLOR)),
+            '/no-background.xpi': (200, {'Content-Type': xpi}, svg_xpi(
+                'svg-no-background@oganesson.test', 'browser_action', SVG_NO_BACKGROUND_COLOR,
+                background=None)),
+            '/event-page.xpi': (200, {'Content-Type': xpi}, svg_xpi(
+                'svg-event-page@oganesson.test', 'browser_action', SVG_EVENT_PAGE_COLOR,
+                background={'scripts': ['background/background.js'], 'persistent': False})),
         })
         super().setUpClass()
 
@@ -4805,6 +7144,64 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
         finally:
             background.close()
         self.icon_color(gecko_id, 'page_action', SVG_PAGE_ACTION_COLOR)
+
+    def test_no_background(self):
+        self.check_icons('/no-background.xpi', 'svg-no-background@oganesson.test',
+                         SVG_NO_BACKGROUND_COLOR)
+
+    def test_event_page(self):
+        self.check_icons('/event-page.xpi', 'svg-event-page@oganesson.test', SVG_EVENT_PAGE_COLOR)
+
+    def check_icons(self, path, gecko_id, color):
+        """Installs the .xpi at `path` and finds `color` in the install
+        prompt, on chrome://extensions and in the toolbar button, there also
+        after a restart."""
+        add_on = gecko_extension_id(gecko_id)
+        self.browser.download(self.server.url('/'), path)
+        self.browser.wait_view('MdTextButton', match=lambda v: v['Text'] == 'Add extension')
+        # Nothing else shows the icon before the add-on is installed.
+        wait_for(lambda: any(near(self.browser.pixel(*image.center), color)
+                             for image in self.browser.views('ImageView') if image.visible),
+                 what="the prompt's icon")
+        self.browser.accept_install_prompt()
+        self.assertTrue(near(self.page_icon_color(add_on), color))
+        self.icon_color(gecko_id, 'browser_action', color)
+
+        images = self.browser.profile / 'Default/Firefox SVG Images' / add_on
+
+        def drawn():
+            return {file.name: file.stat().st_mtime_ns for file in images.glob('*.png')}
+        before = wait_for(drawn, what='the kept images')
+        self.browser.quit()
+        self.browser.start()
+        self.icon_color(gecko_id, 'browser_action', color)
+        # Read, not drawn again.
+        after = drawn()
+        self.assertEqual({name: after.get(name) for name in before}, before)
+        self.assertFalse([target for target in self.browser.targets()
+                          if target['url'].startswith(f'chrome-extension://{add_on}/')])
+
+    def page_icon_color(self, add_on):
+        """The colour of the middle of the add-on's icon on
+        chrome://extensions, once the add-on is there."""
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            url = wait_for(lambda: page.eval(
+                'chrome.developerPrivate.getExtensionsInfo({includeDisabled: true})'
+                f".then(all => all.find(info => info.id === '{add_on}')?.iconUrl)"),
+                           timeout=30, what='the installed add-on')
+            return page.eval(f"""(async () => {{
+                const image = new Image();
+                image.src = {json.dumps(url)};
+                await image.decode();
+                const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+                context.drawImage(image, 0, 0);
+                return [...context.getImageData(image.width / 2, image.height / 2, 1, 1).data]
+                    .slice(0, 3);
+            }})()""")
+        finally:
+            self.browser.close_target(page)
 
 
 FIRST_PARTY_DOMAIN_ADD_ON = {
@@ -4887,6 +7284,85 @@ class FirefoxFirstPartyDomainTest(BrowserTest):
             'left': [],
         })
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+PARTITIONED_COOKIE = """{url: 'http://third.example.net/', name: 'kept', value: '1',
+    expirationDate: Date.now() / 1000 + 3600,
+    partitionKey: {topLevelSite: 'http://first.example.com'}}"""
+
+
+class FirefoxPartitionedCookieTest(FirefoxTest):
+    """A Firefox add-on's cookies.set() makes a partitioned cookie without
+    Secure (dubna#370), which the browser keeps across a restart and gives to
+    the site's frame under that top-level site alone. A page and a Chrome
+    extension still can't make one."""
+
+    hosts = ('first.example.com', 'other.example.org', 'third.example.net')
+    routes = {
+        '/top': (200, {'Content-Type': 'text/html'}, b"""<!doctype html>
+            <script>onmessage = e => { document.title = `frame: [${e.data}]`; };</script>
+            <iframe src="//third.example.net/frame"></iframe>"""),
+        '/frame': (200, {'Content-Type': 'text/html',
+                         'Set-Cookie': 'header=1; path=/; Partitioned'}, b"""<!doctype html>
+            <script>
+                document.cookie = 'script=1; path=/; Partitioned';
+                parent.postMessage(document.cookie, '*');
+            </script>"""),
+    }
+    # A cookie without SameSite reaches another site's frames, as in Firefox;
+    # Chromium takes it for SameSite=Lax otherwise.
+    prefs = {'profile': {'cookie_controls_mode': 0,
+                         'default_content_setting_values': {'legacy_cookie_access': 1}}}  # Allow.
+
+    def frame_cookies(self, top_host):
+        """The cookies that the frame's request had, and those its page reads."""
+        page = self.open_tab(f'http://{top_host}/top')
+        try:
+            read = wait_for(lambda: title(page).startswith('frame: ') and title(page),
+                            what="the frame's cookies")
+        finally:
+            self.browser.close_target(page)
+        return self.server.headers['/frame'].get('Cookie'), read
+
+    def test_without_secure(self):
+        permissions = ['cookies', 'http://third.example.net/*']
+        firefox = self.load_extension(
+            manifest={'permissions': permissions},
+            background=JS(f"""async function background() {{
+                const details = {PARTITIONED_COOKIE};
+                const {{url, name, partitionKey}} = details;
+                const found = await browser.cookies.get({{url, name, partitionKey}});
+                const cookie = found || await browser.cookies.set(details);
+                browser.test.sendMessage('cookie', [
+                    !!found, cookie.value, cookie.secure, JSON.stringify(cookie.partitionKey)]);
+            }}"""),
+            use_addon_manager='permanent')
+        cookie = ['1', False,
+                  '{"topLevelSite":"http://example.com","hasCrossSiteAncestor":true}']
+        firefox.startup()
+        self.assertEqual(firefox.await_message('cookie'), [False, *cookie])
+        self.assertEqual(self.frame_cookies('first.example.com'), ('kept=1', 'frame: [kept=1]'))
+
+        self.restart_browser()
+        self.assertEqual(firefox.await_message('cookie'), [True, *cookie])
+        self.assertEqual(self.frame_cookies('first.example.com'), ('kept=1', 'frame: [kept=1]'))
+        self.assertEqual(self.frame_cookies('other.example.org'), (None, 'frame: []'))
+        page = self.open_tab('http://third.example.net/frame')
+        self.assertEqual(page.eval('document.cookie'), '')
+        self.browser.close_target(page)
+
+        chrome = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['cookies'],
+                              'host_permissions': ['http://third.example.net/*'],
+                              'background': {'service_worker': 'worker.js'}},
+            'worker.js': f"""chrome.cookies.set({{...{PARTITIONED_COOKIE}, name: 'chrome'}}).then(
+                () => chrome.test.sendMessage('set', 'made'),
+                e => chrome.test.sendMessage('set', e.message));""",
+        })
+        chrome.startup()
+        self.assertEqual(chrome.await_message('set'),
+                         'Failed to parse or set cookie named "chrome".')
 
 
 AMO_HOST = 'addons.mozilla.org'
@@ -5002,6 +7478,339 @@ class FirefoxAmoUserAgentTest(BrowserTest):
             self.assertEqual(self.server.requests.count('/redirected'), 1)
         finally:
             self.browser.close_target(page)
+
+
+class FirefoxAmoUpdateTest(BrowserTest):
+    """A packed Firefox add-on updates from addons.mozilla.org (AMO), as in
+    Firefox: the browser asks AMO's API for the add-on's current version, by
+    its Gecko ID and without cookies, and installs a higher one that AMO signed
+    for that ID. It keeps the add-on's storage. While the browser traffic
+    settings' Firefox add-ons row is On request, only "Update now" does. One
+    that asks for more permissions is disabled until the user accepts them. A
+    lower version, one that isn't signed for the add-on or isn't the version
+    AMO said, and a file from another host don't install. An unpacked add-on
+    isn't looked up. One with an update_url for Firefox updates from that
+    server's JSON update manifest instead, over https only, and with AMO's
+    signature too (dubna#151). A local HTTPS server stands in for AMO and for
+    the other host."""
+
+    UNPACKED_GECKO_ID = 'amo-unpacked@oganesson.test'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-amo-update-'))
+        # AMO has a persistent cookie of the user's.
+        page = (200, {'Content-Type': 'text/html',
+                      'Set-Cookie': 'user=1; Max-Age=3600; Secure; SameSite=None'},
+                b'<p>add-ons</p>')
+        cls.server = Server({'/': page}, tls=certificate(cls.folder, AMO_HOST))
+        unpacked = cls.folder / 'unpacked'
+        unpacked.mkdir()
+        for name, text in cls.add_on(cls.UNPACKED_GECKO_ID, '1.0').items():
+            (unpacked / name).write_text(text)
+        cls.browser_args = (signature_root_arg(), f'--load-extension={unpacked}',
+                            f'--host-resolver-rules=MAP {AMO_HOST} 127.0.0.1:{cls.server.port},'
+                            f'MAP {OTHER_HOST} 127.0.0.1:{cls.server.port}',
+                            '--ignore-certificate-errors')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    @staticmethod
+    def add_on(gecko_id, version, permissions=('storage',), **gecko):
+        """The files of an add-on, unsigned. `gecko` adds to its
+        browser_specific_settings.gecko."""
+        return {
+            'manifest.json': json.dumps({
+                'manifest_version': 2,
+                'name': f'Firefox update test add-on {gecko_id}',
+                'version': version,
+                'browser_specific_settings': {'gecko': {'id': gecko_id, **gecko}},
+                'background': {'scripts': ['background.js']},
+                'permissions': list(permissions),
+            }),
+            'background.js': 'self.started = true;',
+        }
+
+    @staticmethod
+    def api_path(gecko_id):
+        return f'/api/v5/addons/addon/{urllib.parse.quote(gecko_id, safe="")}/'
+
+    def serve(self, path, files):
+        self.server.routes[path] = (200, {'Content-Type': 'application/x-xpinstall'},
+                                    zipped(files))
+
+    def install(self, gecko_id, **gecko):
+        """Installs version 1.0 of the add-on from AMO's page, and returns
+        its ID."""
+        self.serve('/old.xpi', amo_signed(self.add_on(gecko_id, '1.0', **gecko), gecko_id))
+        self.browser.download(f'https://{AMO_HOST}/', '/old.xpi')
+        self.browser.accept_install_prompt()
+        add_on = gecko_extension_id(gecko_id)
+        self.background_eval(add_on, 'true')
+        return add_on
+
+    @staticmethod
+    def file_path(gecko_id):
+        return f'/new/{gecko_id}.xpi'
+
+    def list_on_amo(self, gecko_id, version, files, host=AMO_HOST):
+        """AMO's current version of the add-on is `version`, a .xpi with
+        `files` on `host`."""
+        path = self.file_path(gecko_id)
+        self.serve(path, files)
+        self.server.routes[self.api_path(gecko_id)] = (
+            200, {'Content-Type': 'application/json'}, json.dumps({'current_version': {
+                'version': version, 'file': {'url': f'https://{host}{path}'}}}).encode())
+        self.server.requests.clear()
+
+    def background_eval(self, add_on, js):
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            return background.eval(js)
+        finally:
+            background.close()
+
+    def version(self, add_on):
+        return self.browser.extension_info(add_on)['version']
+
+    def wait_version(self, add_on, version):
+        wait_for(lambda: self.version(add_on) == version, timeout=60, interval=0.5,
+                 what=f'version {version}')
+
+    def restart(self, on_request=False):
+        """Restarts the browser, which checks for updates at its start, or
+        doesn't with the Firefox add-ons row On request."""
+        self.browser.quit()
+        path = self.browser.profile / 'Local State'
+        state = json.loads(path.read_text())
+        state['browser_traffic'].setdefault('firefox_extensions', {})['download'] = int(on_request)
+        path.write_text(json.dumps(state))
+        self.browser.start()
+
+    def update_from_extensions_page(self):
+        """The Update button on chrome://extensions, until the check ends."""
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            page.eval('chrome.developerPrivate.autoUpdate()')
+        finally:
+            self.browser.close_target(page)
+
+    def test_update_keeps_storage(self):
+        gecko_id = 'amo-update@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.assertIn('user=1', self.server.headers['/old.xpi'].get('Cookie', ''))
+        self.background_eval(add_on, "browser.storage.local.set({kept: 'from version 1.0'})")
+        self.list_on_amo(gecko_id, '2.0', amo_signed(self.add_on(gecko_id, '2.0'), gecko_id))
+
+        self.restart()
+        self.wait_version(add_on, '2.0')
+        self.assertEqual(self.background_eval(add_on, "browser.storage.local.get('kept')"),
+                         {'kept': 'from version 1.0'})
+        self.assertEqual(self.browser.extension_info(add_on)['state'], 'ENABLED')
+        for path in (self.api_path(gecko_id), self.file_path(gecko_id)):
+            self.assertNotIn('Cookie', self.server.headers[path])
+
+    def test_on_request(self):
+        gecko_id = 'amo-on-request@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.list_on_amo(gecko_id, '2.0', amo_signed(self.add_on(gecko_id, '2.0'), gecko_id))
+
+        self.restart(on_request=True)
+        self.background_eval(add_on, 'true')
+        # The check at the start would have come by now.
+        time.sleep(5)
+        self.assertNotIn(self.api_path(gecko_id), self.server.requests)
+
+        # Update now, on the Firefox add-ons row.
+        page = self.browser.new_tab('chrome://settings/updates')
+        wait_for(lambda: page.eval("!!customElements.get('settings-browser-traffic-page')"),
+                 what='the Browser traffic page')
+        self.assertTrue(page.eval(
+            "import('chrome://resources/js/cr.js').then(cr => "
+            "cr.sendWithPromise('updateBrowserTrafficNow', 'firefox_extensions'))"))
+        self.assertEqual(self.version(add_on), '2.0')
+
+    def test_more_permissions(self):
+        gecko_id = 'amo-permissions@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.list_on_amo(gecko_id, '2.0', amo_signed(
+            self.add_on(gecko_id, '2.0', permissions=('storage', 'tabs')), gecko_id))
+        self.update_from_extensions_page()
+        info = self.browser.extension_info(add_on)
+        self.assertEqual((info['version'], info['state']), ('2.0', 'DISABLED'))
+
+    def test_refused_updates(self):
+        gecko_id = 'amo-refused@oganesson.test'
+        other_id = 'amo-refused-other@oganesson.test'
+        file = self.file_path(gecko_id)
+        add_on = self.install(gecko_id)
+        new = self.add_on(gecko_id, '2.0')
+        signed = amo_signed(new, gecko_id)
+        for case, files in {
+                'unsigned': new,
+                'signed by another root': amo_signed(new, gecko_id, signing_root('other')),
+                'changed after signing': {**signed, 'background.js': 'self.started = 1;'},
+                'signed for another ID': amo_signed(new, other_id),
+                'another add-on': amo_signed(self.add_on(other_id, '2.0'), other_id),
+                'another version than AMO said': amo_signed(self.add_on(gecko_id, '3.0'), gecko_id),
+        }.items():
+            with self.subTest(case):
+                self.list_on_amo(gecko_id, '2.0', files)
+                self.update_from_extensions_page()
+                self.assertIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        for case, version in {'the same version': '1.0', 'a lower version': '0.9',
+                              "a version Chromium can't parse": 'new'}.items():
+            with self.subTest(case):
+                self.list_on_amo(gecko_id, version, signed)
+                self.update_from_extensions_page()
+                self.assertIn(self.api_path(gecko_id), self.server.requests)
+                self.assertNotIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        with self.subTest('a file on another host'):
+            self.list_on_amo(gecko_id, '2.0', signed, OTHER_HOST)
+            self.update_from_extensions_page()
+            self.assertIn(self.api_path(gecko_id), self.server.requests)
+            self.assertNotIn(file, self.server.requests)
+            self.assertEqual(self.version(add_on), '1.0')
+
+        with self.subTest('a redirect to another host'):
+            self.list_on_amo(gecko_id, '2.0', signed)
+            self.serve('/elsewhere.xpi', signed)
+            self.server.routes[file] = (
+                302, {'Location': f'https://{OTHER_HOST}/elsewhere.xpi'}, b'')
+            self.update_from_extensions_page()
+            self.assertIn(file, self.server.requests)
+            self.assertNotIn('/elsewhere.xpi', self.server.requests)
+            self.assertEqual(self.version(add_on), '1.0')
+
+        # The same file, as AMO serves it.
+        self.list_on_amo(gecko_id, '2.0', signed)
+        self.update_from_extensions_page()
+        self.assertEqual(self.version(add_on), '2.0')
+
+    def test_not_looked_up(self):
+        gecko_id = 'amo-looked-up@oganesson.test'
+        insecure_id = 'amo-insecure-update-url@oganesson.test'
+        self.install(gecko_id)
+        insecure = self.install(insecure_id, update_url=f'http://{OTHER_HOST}/insecure.json')
+        for each in (gecko_id, insecure_id, self.UNPACKED_GECKO_ID):
+            self.list_on_amo(each, '2.0', amo_signed(self.add_on(each, '2.0'), each))
+        self.update_from_extensions_page()
+        self.assertIn(self.api_path(gecko_id), self.server.requests)
+        for each in (insecure_id, self.UNPACKED_GECKO_ID):
+            self.assertNotIn(self.api_path(each), self.server.requests)
+        self.assertNotIn('/insecure.json', self.server.requests)
+        self.assertEqual(self.version(insecure), '1.0')
+
+    def list_on_own_server(self, gecko_id, *updates):
+        """The add-on's own update manifest, on the other host, with
+        `updates`."""
+        self.server.routes[self.own_path(gecko_id)] = (
+            200, {'Content-Type': 'application/json'},
+            json.dumps({'addons': {gecko_id: {'updates': updates}}}).encode())
+        self.server.requests.clear()
+
+    @staticmethod
+    def own_path(gecko_id):
+        return f'/own/{gecko_id}.json'
+
+    def own_url(self, gecko_id):
+        return f'https://{OTHER_HOST}{self.own_path(gecko_id)}'
+
+    def test_own_server(self):
+        gecko_id = 'own-server@oganesson.test'
+        url = self.own_url(gecko_id)
+        file = self.file_path(gecko_id)
+        link = f'https://{OTHER_HOST}{file}'
+        add_on = self.install(gecko_id, update_url=url)
+        self.assertEqual(self.browser.extension_info(add_on)['updateUrl'], url)
+        new = self.add_on(gecko_id, '2.0', update_url=url)
+        signed = amo_signed(new, gecko_id)
+        update = {'version': '2.0', 'update_link': link}
+
+        for case, updates in {
+                'no update': [],
+                'the same version': [{**update, 'version': '1.0'}],
+                'no link': [{'version': '2.0'}],
+                'an http link': [{**update, 'update_link': f'http://{OTHER_HOST}{file}'}],
+                'a later Firefox': [{**update, 'applications': {
+                    'gecko': {'strict_min_version': '9999.0'}}}],
+                'an earlier Firefox': [{**update, 'applications': {
+                    'gecko': {'strict_max_version': '60.*'}}}],
+                'another application': [{**update, 'applications': {'other': {}}}],
+                'not an update': ['2.0'],
+        }.items():
+            with self.subTest(case):
+                self.serve(file, signed)
+                self.list_on_own_server(gecko_id, *updates)
+                self.update_from_extensions_page()
+                self.assertIn(self.own_path(gecko_id), self.server.requests)
+                self.assertNotIn(self.api_path(gecko_id), self.server.requests)
+                self.assertNotIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        for case, files, changes in (
+                ('unsigned', new, {}),
+                ('another hash', signed, {'update_hash': 'sha256:' + '0' * 64}),
+                ('an unknown hash', signed, {'update_hash': 'md5:' + '0' * 32})):
+            with self.subTest(case):
+                self.serve(file, files)
+                self.list_on_own_server(gecko_id, {**update, **changes})
+                self.update_from_extensions_page()
+                self.assertIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        # The highest that runs here, wherever it stands in the list.
+        self.serve(file, signed)
+        digest = hashlib.sha256(self.server.routes[file][2]).hexdigest()
+        self.list_on_own_server(
+            gecko_id, {**update, 'version': '1.5', 'update_link': link + '-1.5'},
+            {**update, 'update_hash': f'sha256:{digest}',
+             'applications': {'gecko': {'strict_min_version': '60.0'}}},
+            {**update, 'version': '1.6', 'update_link': link + '-1.6'})
+        self.update_from_extensions_page()
+        self.assertEqual(self.version(add_on), '2.0')
+        for path in (self.own_path(gecko_id), file):
+            self.assertNotIn('Cookie', self.server.headers[path])
+
+    def test_own_server_waits_for_listener(self):
+        """Firefox's test_ext_browserSettings.js, delay_updates: an add-on
+        that listens to runtime.onUpdateAvailable gets the new version there,
+        and updates once the browser restarts."""
+        gecko_id = 'own-server-delay@oganesson.test'
+        url = self.own_url(gecko_id)
+        old = self.add_on(gecko_id, '1.0', update_url=url)
+        old['background.js'] = """
+            browser.runtime.onUpdateAvailable.addListener(details =>
+                browser.storage.local.set({available: details.version}));
+            self.started = true;"""
+        self.serve('/old.xpi', amo_signed(old, gecko_id))
+        self.browser.download(f'https://{AMO_HOST}/', '/old.xpi')
+        self.browser.accept_install_prompt()
+        add_on = gecko_extension_id(gecko_id)
+        self.background_eval(add_on, 'true')
+        file = self.file_path(gecko_id)
+        self.serve(file, amo_signed(self.add_on(gecko_id, '2.0', update_url=url), gecko_id))
+        self.list_on_own_server(gecko_id, {'version': '2.0',
+                                           'update_link': f'https://{OTHER_HOST}{file}'})
+
+        self.restart()
+        wait_for(lambda: self.background_eval(add_on, "browser.storage.local.get('available')")
+                 == {'available': '2.0'}, timeout=60, interval=0.5, what='onUpdateAvailable')
+        self.assertEqual(self.version(add_on), '1.0')
+        self.restart()
+        self.wait_version(add_on, '2.0')
+
 
 BLANK_HASH_ADD_ON = {
     'manifest.json': json.dumps({
@@ -5293,6 +8102,68 @@ class FirefoxMenusRefreshTest(head.ContextMenuTest):
         head.close_context_menu(self)
 
 
+class FirefoxMenusOverrideTest(head.ContextMenuTest):
+    """menus.overrideContext() (dubna#221) and menus.refresh() in one menu:
+    the menu that an add-on's page opens for a tab has the add-on's items, a
+    separator and other add-ons' items, also after either add-on changed its
+    items in the open menu. Firefox's own tests of overrideContext() are
+    ported as firefox/browser_ext_menus_replace_menu*.py."""
+
+    BACKGROUND = JS('''function background() {
+      browser.test.onMessage.addListener(async (method, ...args) => {
+        await browser.menus[method](...args);
+        await browser.menus.refresh();
+        browser.test.sendMessage("refreshed");
+      });
+      browser.menus.create({id: "tab", title: browser.runtime.getManifest().description,
+                            contexts: ["tab"]}, () => browser.test.sendMessage("ready"));
+    }''')
+
+    def titles(self):
+        """The open menu's groups of items, by their labels."""
+        return [[head.label_of(item) for item in group] for group in self.browser.menus()[0]]
+
+    def test_refresh_in_the_menu_of_a_tab(self):
+        other = self.load_extension(
+            manifest={'permissions': ['menus'], 'description': 'theirs'},
+            background=self.BACKGROUND)
+        own = self.load_extension(
+            manifest={'permissions': ['menus', 'menus.overrideContext', 'tabs'],
+                      'description': 'own'},
+            files={'page.html': '<!DOCTYPE html><script src="page.js"></script><p>a tab',
+                   'page.js': '''document.addEventListener("contextmenu", () => {
+                     browser.menus.overrideContext({context: "tab", tabId});
+                   });
+                   let tabId;
+                   browser.tabs.getCurrent().then(tab => {
+                     tabId = tab.id;
+                     browser.test.sendMessage("page");
+                   });'''},
+            background=self.BACKGROUND)
+        for extension in (other, own):
+            extension.startup()
+            extension.await_message('ready')
+        page = self.open_tab(f'chrome-extension://{own.id}/page.html')
+        own.await_message('page')
+
+        head.open_context_menu(self, page, 'p')
+        self.assertEqual(self.titles(), [['own'], ['theirs']])
+        for extension, call, expected in (
+                (own, ('update', 'tab', {'title': 'own, changed'}),
+                 [['own, changed'], ['theirs']]),
+                (other, ('update', 'tab', {'title': 'theirs, changed'}),
+                 [['own, changed'], ['theirs, changed']]),
+                # No separator above or below no items.
+                (own, ('remove', 'tab'), [['theirs, changed']]),
+                (own, ('create', {'title': 'own, new', 'contexts': ['tab']}),
+                 [['own, new'], ['theirs, changed']]),
+                (other, ('remove', 'tab'), [['own, new']])):
+            extension.send_message(*call)
+            extension.await_message('refreshed')
+            wait_for(lambda: self.titles() == expected, what=f'{expected} in the menu')
+        head.close_context_menu(self)
+
+
 STORED_MENUS_ADD_ON = {
     'manifest.json': {
         'manifest_version': 2,
@@ -5426,6 +8297,38 @@ class FirefoxUpdateFilterBindingsTest(FirefoxTest):
                          ['This event does not support filters'] * 2)
 
 
+class FirefoxPopupCloseTest(FirefoxTest):
+    """A popup that asks the browser for something and closes itself at once still gets the answer,
+    as in Firefox. Multi-Account Containers' "Always Open This Site in..." does that."""
+
+    def test_answer_after_close(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Popup close', 'version': '1',
+                              'permissions': ['tabs'],
+                              'browser_action': {'default_popup': 'popup.html'},
+                              'background': {'scripts': ['background.js']}},
+            'background.js': """
+                browser.runtime.onMessage.addListener(() => {
+                    browser.test.sendMessage('asked');
+                });""",
+            'popup.html': '<!DOCTYPE html><meta charset="utf-8"><script src="popup.js"></script>',
+            'popup.js': """
+                async function sendTab() {
+                    const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                    await browser.runtime.sendMessage(tab.url);
+                }
+                function sendTabAndClose() {
+                    sendTab();
+                    window.close();
+                }"""})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        for _ in range(10):
+            popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+            popup.eval('void setTimeout(sendTabAndClose, 100)')
+            extension.await_message('asked')
+
+
 class FirefoxPopupWidthTest(FirefoxTest):
     """An add-on's popup gets Firefox's width (zakius/dubna#244) in the cases
     that Firefox's own tests don't cover. A Chrome extension's keeps
@@ -5522,6 +8425,3177 @@ class FirefoxPopupClassicScrollBarTest(FirefoxPopupWidthTest):
 
     SCROLL_BAR = 15
     browser_args = (*FirefoxPopupWidthTest.browser_args, '--disable-features=OverlayScrollbar')
+
+
+class FirefoxStorageCloneTest(FirefoxTest):
+    """A Firefox add-on's storage.local and storage.session keep values by
+    structured clone (dubna#126), and what JSON holds stays JSON on disk."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>page</p>')}
+
+    # What the add-on's pages and its content script run: `items()` makes the
+    # values, `describe()` says what came back of them.
+    VALUES = r"""
+        class Settings {
+          constructor() { this.a = 1; }
+          toJSON() { return "toJSON() was called"; }
+        }
+        const items = () => ({
+          date: new Date(5),
+          map: new Map([["k", new Set([1])]]),
+          bytes: new Uint8Array([1, 2, 255]),
+          undef: {a: undefined},
+          half: "\ud800",
+          numbers: [NaN, -0, 10n],
+          lookalike: {"dubna-structured-clone": "AAAA"},
+          plain: {n: 1.5, list: [true, null, "\u017c"], nested: {}},
+          settings: new Settings(),
+        });
+        const describe = found => ({
+          date: found.date instanceof Date && found.date.getTime(),
+          map: found.map instanceof Map && [...found.map.get("k")],
+          bytes: found.bytes instanceof Uint8Array && [...found.bytes],
+          undef: Object.keys(found.undef),
+          half: found.half.charCodeAt(0),
+          numbers: [isNaN(found.numbers[0]), Object.is(found.numbers[1], -0), String(found.numbers[2])],
+          lookalike: found.lookalike,
+          plain: found.plain,
+          settings: found.settings,
+        });
+    """
+    DESCRIBED = {
+        'date': 5,
+        'map': [1],
+        'bytes': [1, 2, 255],
+        'undef': ['a'],
+        'half': 0xd800,
+        'numbers': [True, True, '10'],
+        'lookalike': {'dubna-structured-clone': 'AAAA'},
+        'plain': {'n': 1.5, 'list': [True, None, 'ż'], 'nested': {}},
+        'settings': {'a': 1},
+    }
+
+    def load(self, **options):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['storage'],
+                'browser_specific_settings': {'gecko': {'id': 'storage-clone@oganesson.test'}},
+                'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['content.js']}],
+            },
+            background=self.VALUES,
+            files={'content.js': self.VALUES + """
+                (async () => {
+                  const found = describe(await browser.storage.local.get());
+                  await browser.storage.local.set({fromPage: new Date(6)});
+                  const error = await browser.storage.local.set({window}).catch(e => e.message);
+                  browser.test.sendMessage("content", {found, error});
+                })();"""},
+            **options)
+        extension.startup()
+        return extension
+
+    def test_areas(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            for area in ('local', 'session'):
+                with self.subTest(area):
+                    result = background.eval("""(async () => {
+                        const area = browser.storage.%s;
+                        const changed = new Promise(done => area.onChanged.addListener(done));
+                        const named = new Promise(done => browser.storage.onChanged.addListener(done));
+                        await area.set(items());
+                        const newValues = changes => describe(Object.fromEntries(
+                            Object.entries(changes).map(([key, change]) => [key, change.newValue])));
+                        const found = {
+                          all: describe(await area.get()),
+                          keys: describe(await area.get(Object.keys(items()))),
+                          callback: describe(await new Promise(done => chrome.storage.%s.get(null, done))),
+                          changed: newValues(await changed),
+                          named: newValues(await named),
+                        };
+                        const removed = new Promise(done => area.onChanged.addListener(done));
+                        await area.remove("date");
+                        const missing = await area.get({date: new Date(7), plain: 0});
+                        return {
+                          found,
+                          oldValue: (await removed).date.oldValue.getTime(),
+                          missing: [missing.date.getTime(), missing.plain.n],
+                        };
+                    })()""" % (area, area))
+                    for way, described in result['found'].items():
+                        self.assertEqual(described, self.DESCRIBED, way)
+                    self.assertEqual(result['oldValue'], 5)
+                    self.assertEqual(result['missing'], [7, 1.5])
+        finally:
+            background.close()
+        extension.unload()
+
+    def test_refused_values(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            result = background.eval("""(async () => {
+                const refused = {function: () => {}, window, element: document.body,
+                                 nested: [{f() {}}], symbol: Symbol()};
+                const errors = {};
+                for (const [name, value] of Object.entries(refused)) {
+                  errors[name] = await browser.storage.local.set({good: 1, value}).catch(e => e.message);
+                }
+                errors.callback = await new Promise(done => chrome.storage.session.set(
+                    {value: () => {}}, () => done(chrome.runtime.lastError.message)));
+                return {errors, stored: await browser.storage.local.get()};
+            })()""")
+        finally:
+            background.close()
+        for name, error in result['errors'].items():
+            self.assertEqual(error, 'DataCloneError: The object could not be cloned.', name)
+        self.assertEqual(result['stored'], {})
+        extension.unload()
+
+    def test_on_disk(self):
+        extension = self.load(use_addon_manager='permanent')
+        background = self.browser.extension_background(extension.id)
+        try:
+            background.eval('browser.storage.local.set(items())')
+            stored = background.call('Extensions.getStorageItems', id=extension.id,
+                                     storageArea='local')['data']
+            # As a browser without the format stored it.
+            background.call('Extensions.setStorageItems', id=extension.id, storageArea='local',
+                            values={'earlier': {'list': [1, {'a': None}]}})
+        finally:
+            background.close()
+        plain = {name for name, value in stored.items()
+                 if not (isinstance(value, dict) and 'dubna-structured-clone' in value)}
+        self.assertEqual(plain, {'plain', 'settings'})
+        self.assertEqual(stored['plain'], self.DESCRIBED['plain'])
+        self.assertEqual(stored['settings'], self.DESCRIBED['settings'])
+
+        self.restart_browser()
+        background = self.browser.extension_background(extension.id)
+        try:
+            wait_for(lambda: background.eval('typeof describe') == 'function', what='the background script')
+            self.assertEqual(background.eval('browser.storage.local.get().then(describe)'),
+                             self.DESCRIBED)
+            self.assertEqual(background.eval("browser.storage.local.get('earlier')"),
+                             {'earlier': {'list': [1, {'a': None}]}})
+        finally:
+            background.close()
+
+        page = self.open_tab('http://example.com/')
+        content = extension.await_message('content')
+        self.assertEqual(content['found'], self.DESCRIBED)
+        self.assertEqual(content['error'], 'DataCloneError: The object could not be cloned.')
+        background = self.browser.extension_background(extension.id)
+        try:
+            self.assertEqual(background.eval(
+                "browser.storage.local.get('fromPage').then(found => found.fromPage.getTime())"), 6)
+        finally:
+            background.close()
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_chrome_extension(self):
+        # Chromium's JSON, as before.
+        chrome = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['storage'],
+                              'background': {'service_worker': 'worker.js'}},
+            'worker.js': """(async () => {
+                await chrome.storage.local.set({date: new Date(5), f: () => {}});
+                chrome.test.sendMessage("stored", JSON.stringify(await chrome.storage.local.get()));
+            })();""",
+        })
+        chrome.startup()
+        self.assertEqual(json.loads(chrome.await_message('stored'))['date'], {})
+        chrome.unload()
+
+
+class FirefoxDiscardedTabsTest(FirefoxTest):
+    """Discarded tabs as Firefox gives them (dubna#217): tabs.discard() with
+    several tabs keeps them and their IDs, a tab that was opened discarded has
+    its URL as the title, tabs.query() finds both kinds, and tabs.onUpdated
+    says when each loads. Firefox's own tests are ported as
+    firefox/browser_ext_tabs_discard*.py."""
+
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<!DOCTYPE html><title>page {name}</title>'.encode())
+              for name in ('one', 'two', 'lazy')}
+
+    def test_discard_and_load(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS('''function background() {
+              const changes = [];
+              browser.tabs.onUpdated.addListener((tabId, change) => {
+                changes.push([tabId, change]);
+              }, {properties: ["discarded"]});
+              const seen = ({id, url, title, discarded}) => ({id, url, title, discarded});
+              const calls = {
+                changes: async () => changes.splice(0),
+                create: async options => seen(await browser.tabs.create(options)),
+                discard: ids => browser.tabs.discard(ids),
+                get: async id => seen(await browser.tabs.get(id)),
+                query: async options => (await browser.tabs.query(options)).map(tab => tab.id),
+                select: async id => void await browser.tabs.update(id, {active: true}),
+              };
+              browser.test.onMessage.addListener(async (name, ...args) => {
+                browser.test.sendMessage(name, await calls[name](...args));
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        def call(name, *args):
+            extension.send_message(name, *args)
+            return extension.await_message(name)
+
+        base = f'http://127.0.0.1:{self.server.port}'
+        tabs = []
+        for name in ('one', 'two'):
+            tab = call('create', {'url': f'{base}/{name}', 'active': False})['id']
+            loaded = {'id': tab, 'url': f'{base}/{name}', 'title': f'page {name}',
+                      'discarded': False}
+            wait_for(lambda: call('get', tab) == loaded, what=f'{name} to load')
+            tabs.append(loaded)
+        lazy = call('create', {'url': f'{base}/lazy', 'discarded': True})
+        self.assertEqual(lazy, {**lazy, 'url': f'{base}/lazy', 'title': f'{base}/lazy',
+                                'discarded': True})
+        self.assertEqual(call('changes'), [])
+
+        ids = [tab['id'] for tab in tabs]
+        call('discard', ids)
+        self.assertEqual(call('changes'), [[tab, {'discarded': True}] for tab in ids])
+        for tab in tabs:
+            self.assertEqual(call('get', tab['id']), {**tab, 'discarded': True})
+        self.assertCountEqual(call('query', {'discarded': True}), [*ids, lazy['id']])
+        self.assertFalse({*ids, lazy['id']} & {*call('query', {'discarded': False})})
+
+        tabs.append({**lazy, 'title': 'page lazy', 'discarded': False})
+        for tab in tabs:
+            call('select', tab['id'])
+            wait_for(lambda: call('changes') == [[tab['id'], {'discarded': False}]],
+                     what=f'the update of {tab["url"]}')
+            wait_for(lambda: call('get', tab['id']) == tab, what=f'{tab["url"]} to load')
+        self.assertEqual(call('query', {'discarded': True}), [])
+        extension.unload()
+
+
+class FirefoxHistoryTitleTest(FirefoxTest):
+    """history.onTitleChanged (dubna#76): a page's first title and a later one."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>first</title>')}
+
+    def test_title(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['history']},
+            background=JS("""function background() {
+              browser.history.onTitleChanged.addListener(
+                changed => browser.test.sendMessage(changed.title, changed));
+              browser.test.sendMessage("ready");
+            }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab('http://example.com/page')
+        first = extension.await_message('first')
+        self.assertEqual(first, {'id': first['id'], 'title': 'first',
+                                 'url': 'http://example.com/page'})
+        self.assertRegex(first['id'], r'^\d+$')
+        page.eval("document.title = 'second'")
+        self.assertEqual(extension.await_message('second'), {**first, 'title': 'second'})
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxTopSitesTest(FirefoxTest):
+    """topSites.get() with Firefox's options (dubna#211), and tabs.update()'s
+    loadReplace."""
+
+    hosts = ('example.com', 'www.example.com', 'example.org')
+    routes = {
+        '/one': (200, {'Content-Type': 'text/html'}, b'<title>one</title>'),
+        '/two': (200, {'Content-Type': 'text/html'}, b'<title>two</title>'),
+    }
+
+    def visit(self, page, url, times):
+        # Only an address typed in, or a bookmark's, counts as a top site.
+        for _ in range(times):
+            page.call('Page.navigate', url=url, transitionType='typed')
+            self.wait_url(page, url)
+
+    def wait_url(self, page, url):
+        wait_for(lambda: page.eval("document.readyState == 'complete' && location.href") == url,
+                 what=f'{url} to load')
+
+    def test_options(self):
+        page = self.open_tab('about:blank')
+        self.visit(page, 'http://example.com/one', 3)
+        self.visit(page, 'http://www.example.com/two', 2)
+        self.visit(page, 'http://example.org/one', 1)
+        self.browser.close_target(page)
+
+        extension = self.load_extension(
+            manifest={'permissions': ['topSites']},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async options => {
+                const sites = options ? await browser.topSites.get(options)
+                                      : await browser.topSites.get();
+                browser.test.sendMessage("sites", sites);
+              });
+            }"""))
+        extension.startup()
+
+        def sites(options=None):
+            extension.send_message(options)
+            return extension.await_message('sites')
+
+        one = {'type': 'url', 'url': 'http://example.com/one', 'title': 'one', 'favicon': None}
+        two = {'type': 'url', 'url': 'http://www.example.com/two', 'title': 'two', 'favicon': None}
+        other = {'type': 'url', 'url': 'http://example.org/one', 'title': 'one', 'favicon': None}
+        # The visits reach the history a moment after the page has loaded.
+        wait_for(lambda: len(sites({'onePerDomain': False})) == 3, what='the visits')
+        self.assertEqual(sites(), [one, other])
+        self.assertEqual(sites({'onePerDomain': False, 'includeBlocked': True, 'limit': 100}),
+                         [one, two, other])
+        self.assertEqual(sites({'providers': ['places'], 'limit': 1}), [one])
+        extension.unload()
+
+    def test_load_replace(self):
+        extension = self.load_extension(
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async (url, loadReplace) => {
+                const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                await browser.tabs.update(tab.id, {url, loadReplace});
+              });
+            }"""))
+        extension.startup()
+        first, second = 'http://example.com/one', 'http://example.com/two'
+        page = self.open_tab(first)
+        entries = page.eval('history.length')
+        extension.send_message(second, False)
+        self.wait_url(page, second)
+        self.assertEqual(page.eval('history.length'), entries + 1)
+        extension.send_message(first, True)
+        self.wait_url(page, first)
+        self.assertEqual(page.eval('history.length'), entries + 1)
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxPageCspTest(FirefoxTest):
+    """The Content Security Policy of an add-on's pages (dubna#390): Firefox
+    runs WebAssembly in every Manifest V2 add-on, and takes its default policy
+    for one that Chromium refuses."""
+
+    BACKGROUND = JS("""async function background() {
+      const script = document.createElement("script");
+      script.src = "http://localhost/remote.js";
+      const blocked = new Promise(resolve => {
+        document.addEventListener("securitypolicyviolation",
+                                  event => resolve(event.effectiveDirective), {once: true});
+      });
+      document.body.append(script);
+      let wasm;
+      try {
+        // An empty module: the magic number and the version.
+        await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+        wasm = "runs";
+      } catch (error) {
+        wasm = error.name;
+      }
+      browser.test.sendMessage("policy", {wasm, blocked: await blocked});
+    }""")
+
+    def policy(self, manifest):
+        extension = self.load_extension(manifest=manifest, background=self.BACKGROUND)
+        extension.startup()
+        policy = extension.await_message('policy')
+        extension.unload()
+        return policy
+
+    def test_wasm_in_manifest_v2(self):
+        runs = {'wasm': 'runs', 'blocked': 'script-src-elem'}
+        for csp in (None, "script-src 'self'; object-src 'self'", "default-src 'self'"):
+            with self.subTest(csp=csp):
+                manifest = {'content_security_policy': csp} if csp else {}
+                self.assertEqual(self.policy(manifest), runs)
+
+    def test_refused_policy_in_manifest_v3(self):
+        # Native MPEG-Dash + HLS Playback leaves out the semicolon.
+        for csp in ("script-src 'self' object-src 'self'",
+                    "script-src 'self' https://example.com"):
+            with self.subTest(csp=csp):
+                self.assertEqual(
+                    self.policy({'manifest_version': 3,
+                                 'content_security_policy': {'extension_pages': csp}}),
+                    {'wasm': 'CompileError', 'blocked': 'script-src-elem'})
+
+
+class FirefoxPassedOverTest(FirefoxTest):
+    """What Firefox passes over and Chromium refuses (dubna#390): the
+    manifest's externally_connectable, and an event filter that is undefined
+    or null."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_add_on_loads_and_listens(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webNavigation'],
+                      # Night Eye's: a Gecko ID without its braces.
+                      'externally_connectable': {'ids': ['c1b48edf-f3c7-4d56-aed1-b5dce75df3c6']}},
+            background=JS("""function background() {
+              const send = name => details => {
+                if (details.url == "http://example.com/page") {
+                  browser.test.sendMessage(name);
+                }
+              };
+              browser.webNavigation.onCommitted.addListener(send("undefined"), undefined);
+              browser.webNavigation.onCompleted.addListener(send("null"), null);
+              browser.test.sendMessage("ready");
+            }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab('http://example.com/page')
+        extension.await_message('undefined')
+        extension.await_message('null')
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxNotificationsTest(FirefoxTest):
+    """What Firefox's test_ext_notifications.html doesn't check of a
+    notification that Chromium refuses (dubna#77): options that don't fit the
+    type, an icon that doesn't load, and a priority below 0."""
+
+    def test_refused_by_chromium(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['notifications']},
+            background=JS("""async function background() {
+              const text = {title: "Title", message: "Message"};
+              const cases = {
+                badIcon: {...text, type: "basic", iconUrl: "missing.png"},
+                lowPriority: {...text, type: "basic", priority: -1},
+                imageWithoutImage: {...text, type: "image"},
+                listWithoutItems: {...text, type: "list"},
+                basicWithItems: {...text, type: "basic", items: [{title: "a", message: "b"}]},
+                basicWithProgress: {...text, type: "basic", progress: 50},
+              };
+              const result = {};
+              for (const [id, options] of Object.entries(cases)) {
+                const shown = new Promise(resolve => {
+                  browser.notifications.onShown.addListener(function listener(id) {
+                    browser.notifications.onShown.removeListener(listener);
+                    resolve(id);
+                  });
+                });
+                try {
+                  await browser.notifications.create(id, options);
+                  result[id] = await shown;
+                } catch (error) {
+                  result[id] = error.message;
+                }
+                await browser.notifications.clear(id);
+              }
+              browser.test.sendMessage("result", result);
+            }"""))
+        extension.startup()
+        result = extension.await_message('result')
+        self.assertEqual(len(result), 6)
+        for notification, shown in result.items():
+            self.assertEqual(shown, notification)
+        extension.unload()
+
+
+class FirefoxOpenPagesTest(FirefoxTest):
+    """A Firefox add-on's manifest content scripts run in the pages that are
+    open when it starts, as in Firefox (dubna#172)."""
+
+    hosts = ('example.com', 'other.example.com')
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!DOCTYPE html><p>page</p><iframe src="/frame"></iframe>'),
+        '/frame': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>frame</p>'),
+    }
+    # Each script adds its name to the page's <html>, which every world sees.
+    MARK = 'document.documentElement.dataset.ran = (document.documentElement.dataset.ran || "") + "%s ";'
+    RAN = 'document.documentElement.dataset.ran || ""'
+    COLOR = 'getComputedStyle(document.querySelector("p")).color'
+
+    def add_on(self, color='rgb(1, 2, 3)', **manifest):
+        matches = ['http://example.com/*']
+        return self.load_extension(
+            manifest={
+                'browser_specific_settings': {'gecko': {'id': 'open-pages@oganesson.test'}},
+                'content_scripts': [
+                    {'matches': matches, 'js': ['idle.js'], 'all_frames': True},
+                    {'matches': matches, 'js': ['end.js'], 'run_at': 'document_end'},
+                    {'matches': matches, 'js': ['start.js'], 'css': ['page.css'],
+                     'run_at': 'document_start'},
+                ],
+                **manifest,
+            },
+            files={
+                'start.js': self.MARK % 'start',
+                'end.js': self.MARK % 'end',
+                'idle.js': self.MARK % 'idle' + """
+                    globalThis.runs = (globalThis.runs || 0) + 1;
+                    browser.test.sendMessage(location.pathname, [runs, browser.runtime.id]);""",
+                'page.css': f'p {{ color: {color}; }}',
+            })
+
+    def test_start_and_update(self):
+        page = self.open_tab('http://example.com/page')
+        other = self.open_tab('http://other.example.com/page')
+
+        first = self.add_on()
+        first.startup()
+        self.assertEqual(first.await_message('/page'), [1, first.id])
+        self.assertEqual(first.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+        self.assertEqual(page.eval('frames[0].' + self.RAN), 'idle ')
+        self.assertEqual(page.eval(self.COLOR), 'rgb(1, 2, 3)')
+
+        # A page that loads later runs them once.
+        page.call('Page.reload')
+        self.assertEqual(first.await_message('/page'), [1, first.id])
+        self.assertEqual(first.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+
+        # An update: the new scripts run in a new world, and the old style
+        # sheet goes.
+        second = self.add_on(color='inherit', version='2.0')
+        second.startup()
+        self.assertEqual(second.await_message('/page'), [1, first.id])
+        self.assertEqual(second.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle start end idle ')
+        self.assertEqual(page.eval(self.COLOR), 'rgb(0, 0, 0)')
+        first.unload()
+
+        # Only where the add-on's patterns match.
+        self.assertEqual(other.eval(self.RAN), '')
+        second.unload()
+        self.browser.close_target(page)
+        self.browser.close_target(other)
+
+    def test_registered_scripts(self):
+        """Registering a script sends the page the add-on's scripts again:
+        none of them runs again there, nor does the new one."""
+        page = self.open_tab('http://example.com/page')
+        extension = self.add_on(permissions=['http://example.com/*'],
+                                background={'scripts': ['background.js']})
+        extension.files['background.js'] = """
+            browser.contentScripts.register({
+              matches: ["http://example.com/*"],
+              js: [{code: "document.documentElement.dataset.ran += 'registered ';"}],
+            }).then(() => browser.test.sendMessage("registered"));"""
+        extension.startup()
+        extension.await_message('registered')
+        extension.await_message('/page')
+        extension.await_message('/frame')
+        time.sleep(1)
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_not_in_private_windows(self):
+        """An add-on without access to private windows stays out of the open
+        ones."""
+        opener = self.load_extension(
+            background="""browser.windows.create({incognito: true, url: "http://example.com/frame"});""",
+            incognito_override='spanning')
+        opener.startup()
+        private = self.browser.page('example.com/frame')
+        private.wait_loaded('the private page')
+        page = self.open_tab('http://example.com/page')
+        extension = self.add_on()
+        extension.startup()
+        extension.await_message('/page')
+        extension.await_message('/frame')
+        time.sleep(1)
+        self.assertEqual(private.eval(self.RAN), '')
+        extension.unload()
+        self.browser.close_target(private)
+        self.browser.close_target(page)
+        opener.unload()
+
+    def test_chrome_extension(self):
+        """A Chrome extension's scripts run only in pages that load later."""
+        page = self.open_tab('http://example.com/page')
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'content_scripts': [{'matches': ['http://example.com/page'],
+                                                   'js': ['idle.js']}]},
+            'idle.js': self.MARK % 'idle'})
+        extension.startup()
+        time.sleep(1)
+        self.assertEqual(page.eval(self.RAN), '')
+        page.call('Page.reload')
+        wait_for(lambda: page.eval(self.RAN) == 'idle ', what='the content script')
+        extension.unload()
+        self.browser.close_target(page)
+
+
+class FirefoxBackgroundCrashTest(FirefoxTest):
+    """A Firefox add-on stays enabled when its background page crashes, and
+    the page starts again with its storage.session, as in Firefox
+    (dubna#128)."""
+
+    # Says how often the background has started since storage.session was
+    # last empty.
+    COUNT = """
+        browser.storage.session.get({starts: 0}).then(async ({starts}) => {
+          await browser.storage.session.set({starts: starts + 1});
+          browser.test.sendMessage("starts", starts + 1);
+        });"""
+
+    def add_on(self, persistent, background=''):
+        return self.load_extension(
+            manifest={'permissions': ['storage'], 'background': {'persistent': persistent}},
+            background=self.COUNT + background)
+
+    def state(self, extension):
+        return self.browser.extension_info(extension.id)['state']
+
+    def reload(self, extension):
+        page = self.open_tab('chrome://extensions')
+        page.eval(f'chrome.developerPrivate.reload({json.dumps(extension.id)}, {{failQuietly: true}})')
+        self.browser.close_target(page)
+
+    def test_event_page(self):
+        extension = self.add_on(False, """
+            browser.tabs.onCreated.addListener(() => browser.test.sendMessage("tab"));""")
+        tabs = []
+        extension.on_message('tab', lambda: tabs.append(True))
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+
+        extension.crash_background()
+        time.sleep(2)
+        prefix = f'chrome-extension://{extension.id}/'
+        self.assertFalse([t for t in self.browser.targets() if t['url'].startswith(prefix)],
+                         'the event page waits for its next event')
+
+        # The event that starts it reaches it.
+        page = self.open_tab('about:blank')
+        self.assertEqual(extension.await_message('starts'), 2)
+        self.wait_reports(lambda: tabs, "the new tab's event")
+        self.assertEqual(self.state(extension), 'ENABLED')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_event_page_without_listeners(self):
+        """No event would start it, so it starts at once."""
+        extension = self.add_on(False)
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+        extension.crash_background()
+        self.assertEqual(extension.await_message('starts'), 2)
+        extension.unload()
+
+    def test_persistent_page_that_keeps_crashing(self):
+        """It starts again at once, up to Firefox's five crashes in 30
+        seconds. Then the add-on stops until the user loads it again, which
+        empties storage.session."""
+        extension = self.add_on(True)
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+        for starts in range(2, 7):
+            extension.crash_background()
+            self.assertEqual(extension.await_message('starts'), starts)
+        extension.crash_background()
+        self.assertEqual(self.state(extension), 'TERMINATED')
+        self.reload(extension)
+        self.assertEqual(extension.await_message('starts'), 1)
+        extension.unload()
+
+    def test_chrome_extension(self):
+        """A Chrome extension stops at its first crash."""
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'scripts': ['background.js']}},
+            'background.js': 'chrome.test.sendMessage("started");'})
+        extension.startup()
+        extension.await_message('started')
+        extension.crash_background()
+        self.assertEqual(self.state(extension), 'TERMINATED')
+        self.reload(extension)
+        extension.await_message('started')
+
+
+class FirefoxTabSuccessorsTest(FirefoxTest):
+    """What Firefox's browser_ext_tabs_successors.js doesn't check of
+    tabs.moveInSuccession() (dubna#42): which tab becomes active when several
+    tabs of a succession close at once, and when the active tab moves to
+    another window."""
+
+    def test_active_tab_after_closing(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS("""async function background() {
+              const create = async () =>
+                (await browser.tabs.create({url: "about:blank"})).id;
+              const ids = [];
+              for (let i = 0; i < 6; i++) {
+                ids.push(await create());
+              }
+              const {windowId} = await browser.tabs.get(ids[0]);
+              const activeTab = async () =>
+                ids.indexOf((await browser.tabs.query({windowId, active: true}))[0].id);
+              const successor = async i =>
+                ids.indexOf((await browser.tabs.get(ids[i])).successorTabId);
+              const result = {};
+
+              await browser.tabs.moveInSuccession([ids[0], ids[4], ids[2], ids[5]]);
+              await browser.tabs.update(ids[0], {active: true});
+              await browser.tabs.remove([ids[0], ids[4]]);
+              result.severalClosed = await activeTab();
+
+              // Tab 1 takes over tab 2's successor when tab 2 leaves the window.
+              await browser.tabs.update(ids[1], {successorTabId: ids[2]});
+              const other = await browser.windows.create({tabId: ids[2]});
+              result.moved = await activeTab();
+              result.handedOn = await successor(1);
+              result.movedTabsOwn = await successor(2);
+
+              // A background tab that closes leaves the active tab alone.
+              await browser.tabs.remove(ids[1]);
+              result.backgroundClosed = await activeTab();
+
+              await browser.windows.remove(other.id);
+              await browser.tabs.remove([ids[3], ids[5]]);
+              browser.test.sendMessage("result", result);
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('result'),
+                         {'severalClosed': 2, 'moved': 5, 'handedOn': 5, 'movedTabsOwn': -1,
+                          'backgroundClosed': 5})
+        extension.unload()
+
+
+
+class FirefoxSessionValuesTest(FirefoxTest):
+    """What Firefox's sessions tests don't check of the values that an add-on
+    keeps with tabs and windows, and of forgetClosedTab() (dubna#39): they are
+    the same after a restart that restores the session."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><title>example.com</title>')}
+    # Continue where you left off.
+    prefs = {'session': {'restore_on_startup': 1}}
+
+    # Longer than an entry of Chromium's session file.
+    LONG = 200_000
+    MANIFEST = {'permissions': ['sessions', 'tabs'],
+                'browser_specific_settings': {'gecko': {'id': 'session-values@oganesson.test'}}}
+    BACKGROUND = """function background() {
+        // Waits for the tab, which a restored session brings back a little later.
+        const find = async query => {
+            for (;;) {
+                const [tab] = await browser.tabs.query({url: `http://example.com/?${query}`});
+                if (tab) {
+                    return tab;
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        };
+        const read = async tab => ({
+            tab: await browser.sessions.getTabValue(tab.id, "tab"),
+            window: await browser.sessions.getWindowValue(tab.windowId, "window"),
+        });
+        const restore = async session => {
+            const {tab, window} = await browser.sessions.restore(session.sessionId);
+            return read(tab || window.tabs[0]);
+        };
+        const closed = async () =>
+            (await browser.sessions.getRecentlyClosed()).map(s => s.tab || s.window);
+        const actions = {
+            async set(length) {
+                const tab = await find("kept");
+                await browser.sessions.setTabValue(tab.id, "tab",
+                    {long: "\u0105".repeat(length), date: new Date(0), none: undefined});
+                await browser.sessions.setTabValue(tab.id, "short", "a".repeat(length));
+                await browser.sessions.setTabValue(tab.id, "short", "b");
+                await browser.sessions.setTabValue(tab.id, "gone", 1);
+                await browser.sessions.removeTabValue(tab.id, "gone");
+                await browser.sessions.setWindowValue(tab.windowId, "window", [1, null, "x"]);
+            },
+            async get() {
+                const tab = await find("kept");
+                const {tab: value, window} = await read(tab);
+                return {
+                    long: value?.long == "\u0105".repeat(value?.long?.length),
+                    length: value?.long?.length, date: value?.date, keys: Object.keys(value || {}),
+                    short: await browser.sessions.getTabValue(tab.id, "short"),
+                    gone: typeof await browser.sessions.getTabValue(tab.id, "gone"),
+                    window,
+                };
+            },
+            async closeTab(query, value) {
+                const tab = await find(query);
+                await browser.sessions.setTabValue(tab.id, "tab", value);
+                await browser.tabs.remove(tab.id);
+            },
+            async closed() {
+                return (await closed()).map(s => s.url).filter(url => url);
+            },
+            async forget(query) {
+                const tab = (await closed()).find(s => s.url?.endsWith(`?${query}`));
+                await browser.sessions.forgetClosedTab(tab.windowId, tab.sessionId);
+            },
+            async reopen(query) {
+                const tab = (await closed()).find(s => s.url?.endsWith(`?${query}`));
+                return (await restore(tab)).tab;
+            },
+            async window() {
+                const {id, tabs} = await browser.windows.create(
+                    {url: ["http://example.com/?window1", "http://example.com/?window2"]});
+                let loaded;
+                do {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    loaded = await browser.tabs.query({windowId: id, status: "complete"});
+                } while (loaded.filter(t => t.url.startsWith("http:")).length < 2);
+                await browser.sessions.setTabValue(tabs[0].id, "tab", "in a window");
+                await browser.sessions.setWindowValue(id, "window", "closed");
+                await browser.windows.remove(id);
+                while ((await browser.windows.getAll()).some(w => w.id == id)) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                }
+                return restore((await closed())[0]);
+            },
+        };
+        browser.test.onMessage.addListener(async (action, ...args) => {
+            try {
+                browser.test.sendMessage("done", {result: await actions[action](...args)});
+            } catch (error) {
+                browser.test.sendMessage("done", {error: String(error)});
+            }
+        });
+        browser.test.sendMessage("ready");
+    }"""
+
+    def run_action(self, extension, *args):
+        extension.send_message(*args)
+        answer = extension.await_message('done')
+        self.assertNotIn('error', answer, args)
+        return answer.get('result')
+
+    def test_values_and_forgotten_tabs_after_restart(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=JS(self.BACKGROUND),
+                                        use_addon_manager='permanent')
+        extension.startup()
+        extension.await_message('ready')
+        self.open_tab('http://example.com/?kept')
+        expected = {'long': True, 'length': self.LONG, 'date': '1970-01-01T00:00:00.000Z',
+                    'keys': ['date', 'long'], 'short': 'b', 'gone': 'undefined',
+                    'window': [1, None, 'x']}
+        self.run_action(extension, 'set', self.LONG)
+        self.assertEqual(self.run_action(extension, 'get'), expected)
+        self.assertEqual(self.run_action(extension, 'window'),
+                         {'tab': 'in a window', 'window': 'closed'})
+
+        for query in ('forgotten', 'reopened'):
+            self.open_tab(f'http://example.com/?{query}')
+            self.run_action(extension, 'closeTab', query, query)
+        self.run_action(extension, 'forget', 'forgotten')
+        self.assertNotIn('http://example.com/?forgotten', self.run_action(extension, 'closed'))
+
+        self.restart_browser()
+        extension.await_message('ready')
+        self.assertEqual(self.run_action(extension, 'get'), expected)
+        closed = self.run_action(extension, 'closed')
+        self.assertIn('http://example.com/?reopened', closed)
+        self.assertNotIn('http://example.com/?forgotten', closed)
+        self.assertEqual(self.run_action(extension, 'reopen', 'reopened'), 'reopened')
+        extension.unload()
+
+
+class FirefoxCaptureTabTest(FirefoxTest):
+    """What Firefox's test_ext_tabs_captureTab.html doesn't check of
+    tabs.captureTab (dubna#71): that a background tab's image shows that tab,
+    also an area outside its viewport and its page, and in a zoomed tab; and
+    that captureVisibleTab shows what the add-on has just changed."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/background': (200, {'Content-Type': 'text/html'}, b"""<!DOCTYPE html>
+            <body style="margin: 0; background: #0f0">
+            <div style="position: absolute; top: 3000px; width: 100px; height: 100px;
+                        background: #00f"></div>"""),
+        '/active': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><body style="background: #f00">'),
+    }
+    BACKGROUND = """async function background() {
+      // The image's size, and its colours at `points`.
+      async function read(url, points) {
+        const image = new Image();
+        // decode() waits for a frame, which this page never draws.
+        await new Promise((done, failed) => {
+          image.onload = done;
+          image.onerror = failed;
+          image.src = url;
+        });
+        const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        context.drawImage(image, 0, 0);
+        return {
+          size: [image.width, image.height],
+          colors: points.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data].join()),
+        };
+      }
+      const [tab] = await browser.tabs.query({url: "http://example.com/background"});
+      const rect = {x: -10, y: 2990, width: 50, height: 50};
+      const corners = [[5, 50], [30, 5], [30, 60]];
+      const result = {
+        active: tab.active,
+        tab: [tab.width, tab.height],
+        viewport: await read(await browser.tabs.captureTab(tab.id, {scale: 1}), [[5, 5]]),
+        area: await read(await browser.tabs.captureTab(tab.id, {rect, scale: 2}), corners),
+      };
+      await browser.tabs.setZoom(tab.id, 2);
+      // The zoom reaches a background tab's page a moment later.
+      let ratio = 0;
+      while (ratio !== 2) {
+        [ratio] = await browser.tabs.executeScript(tab.id, {code: "devicePixelRatio"});
+      }
+      result.zoomed = await read(
+        await browser.tabs.captureTab(tab.id, {rect, scale: 1}), corners);
+      await browser.tabs.executeScript({code: "document.body.style.background = '#ff0'; 0"});
+      result.changed = await read(await browser.tabs.captureVisibleTab(), [[50, 50]]);
+      browser.test.sendMessage("result", result);
+    }"""
+
+    def test_capture(self):
+        background = self.open_tab('http://example.com/background')
+        active = self.open_tab('http://example.com/active')
+        extension = self.load_extension(manifest={'permissions': ['tabs', '<all_urls>']},
+                                        background=JS(self.BACKGROUND))
+        extension.startup()
+        result = extension.await_message('result')
+        green, blue, white = '0,255,0,255', '0,0,255,255', '255,255,255,255'
+        self.assertFalse(result['active'])
+        self.assertEqual(result['viewport'], {'size': result['tab'], 'colors': [green]})
+        area = {'size': [100, 100], 'colors': [white, green, blue]}
+        self.assertEqual(result['area'], area)
+        self.assertEqual(result['zoomed'], area)
+        self.assertEqual(result['changed']['colors'], ['255,255,0,255'])
+        self.browser.close_target(active)
+        self.browser.close_target(background)
+        extension.unload()
+
+
+class FirefoxPrintTest(FirefoxTest):
+    """What Firefox's tests don't check of its print functions (dubna#73):
+    that saveAsPDF follows its page settings, and that print() opens the
+    print dialog."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><title>Title</title><p>First</p>'
+                    b'<p style="break-before: page">Second</p>')}
+
+    def words(self, name, settings):
+        """The words of the PDF file that saveAsPDF(settings) makes, with
+        their places on the page in points: for each page its size and
+        {word: (left, top)}."""
+        extension = self.load_extension(background=JS(
+            """async settings => {
+              browser.test.sendMessage("status", await browser.tabs.saveAsPDF(settings));
+            }""", json.dumps({'toFileName': name, **settings})))
+        extension.startup()
+        self.browser.answer_save_dialog()
+        self.assertEqual(extension.await_message('status'), 'saved')
+        extension.unload()
+        html = subprocess.run(
+            ['pdftotext', '-bbox', self.browser.home / 'Downloads' / f'{name}.pdf', '-'],
+            capture_output=True, text=True, check=True).stdout
+        return [((round(float(width)), round(float(height))),
+                 {word: (float(left), float(top)) for left, top, word in re.findall(
+                     r'<word xMin="([^"]+)" yMin="([^"]+)"[^>]*>([^<]*)<', page)})
+                for width, height, page in re.findall(
+                    r'<page width="([^"]+)" height="([^"]+)">(.*?)</page>', html, re.S)]
+
+    def test_1_default_settings(self):
+        page = self.open_tab('http://example.com/')
+        pages = self.words('default', {})
+        self.browser.close_target(page)
+        self.assertEqual([size for size, _ in pages], [(612, 792)] * 2)
+        first, second = (words for _, words in pages)
+        # In the corners: the title and the URL, "1 of 2" and the date.
+        self.assertLess(first['Title'][1], 36)
+        self.assertLess(first['Title'][0], 36)
+        self.assertLess(first['http://example.com/'][1], 36)
+        self.assertGreater(first['http://example.com/'][0], 306)
+        self.assertGreater(first['of'][1], 792 - 36)
+        self.assertLess(first['of'][0], 36)
+        self.assertGreaterEqual(first['First'][0], 36)
+        self.assertIn('Second', second)
+
+    def test_2_page_settings(self):
+        page = self.open_tab('http://example.com/')
+        pages = self.words('settings', {
+            'paperSizeUnit': 1, 'paperWidth': 127, 'paperHeight': 254, 'orientation': 1,
+            'marginTop': 1, 'marginLeft': 2, 'edgeTop': 0.5, 'edgeLeft': 1,
+            'headerLeft': '<b>&L', 'headerCenter': 'Center', 'headerRight': '',
+            'footerLeft': '', 'footerRight': ''})
+        self.browser.close_target(page)
+        self.assertEqual([size for size, _ in pages], [(720, 360)] * 2)
+        words = pages[0][1]
+        self.assertEqual(set(words), {'&lt;b&gt;2', 'Center', 'First'})
+        left, top = words['&lt;b&gt;2']
+        self.assertAlmostEqual(left, 72, delta=2)
+        self.assertAlmostEqual(top, 36, delta=4)
+        self.assertAlmostEqual(words['First'][0], 144, delta=8)
+        self.assertGreater(words['First'][1], 72)
+
+    def test_3_print(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(background=JS('() => browser.tabs.print()'))
+        extension.startup()
+        self.browser.page('chrome://print').close()
+        extension.unload()
+        self.browser.close_target(page)
+
+
+class FirefoxReaderModeTest(FirefoxTest):
+    """What Firefox's browser_ext_tabs_readerMode.js doesn't check of reader
+    mode (dubna#78): what the user sees, and that an add-on toggles it from a
+    message's sender.tab, as Gesturefy does."""
+
+    # Without it, reader mode is off on the desktop (firefox_reader_mode.cc).
+    browser_args = (*FirefoxTest.browser_args, '--enable-dom-distiller')
+    hosts = ('example.com',)
+    routes = {'/article': (200, {'Content-Type': 'text/html'}, (
+        b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
+        b'<article><h1>Title</h1>' + (b'<p>' + b'A sentence of the article, with some words. ' * 12
+                                      + b'</p>') * 4 + b'</article>'))}
+
+    def test_toggle(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs'], 'content_scripts': [
+                {'matches': ['http://example.com/*'], 'js': ['content.js']}]},
+            background=JS("""function () {
+              browser.runtime.onMessage.addListener(async (message, {tab}) => {
+                if (tab.isArticle || tab.isInReaderMode) {
+                  await browser.tabs.toggleReaderMode(tab.id);
+                }
+              });
+              browser.test.onMessage.addListener(async message => {
+                if (message === "toggle") {
+                  await browser.tabs.toggleReaderMode();
+                }
+                const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                browser.test.sendMessage("tab", tab);
+              });
+            }"""),
+            files={'content.js': """document.addEventListener('gesture',
+                () => browser.runtime.sendMessage('toggle'));"""})
+        extension.startup()
+        page = self.open_tab('http://example.com/article')
+
+        def tab(message='get'):
+            extension.send_message(message)
+            return extension.await_message('tab')
+
+        wait_for(lambda: tab()['isArticle'], what='isArticle')
+        self.assertFalse(tab()['isInReaderMode'])
+        page.eval("document.dispatchEvent(new Event('gesture'))")
+        reader = wait_for(lambda: (now := tab())['isInReaderMode'] and now['status'] == 'complete'
+                          and now, what='reader mode')
+        self.assertEqual(reader['url'], 'about:reader?url=http%3A%2F%2Fexample.com%2Farticle')
+        self.assertFalse(reader['isArticle'])
+        text = wait_for(lambda: page.eval("document.getElementById('content')?.innerText"),
+                        what='the article')
+        self.assertIn('A sentence of the article', text)
+        self.assertNotIn('Navigation', page.eval('document.body.innerText'))
+
+        # The article stays with its tab, also when it loads again: the
+        # distiller makes no request of its own, which would have the normal
+        # windows' cookies in a private window or a container.
+        page.eval('window.old = true; location.reload()')
+        text = wait_for(lambda: not page.eval('window.old')
+                        and page.eval("document.getElementById('content')?.innerText"),
+                        what='the article again')
+        self.assertIn('A sentence of the article', text)
+        self.assertEqual(self.server.requests.count('/article'), 1)
+
+        length = page.eval('history.length')
+        tab('toggle')
+        wait_for(lambda: page.eval('location.href') == 'http://example.com/article',
+                 what='the page again')
+        self.assertEqual(page.eval('history.length'), length)
+        wait_for(lambda: tab()['isArticle'], what='isArticle again')
+        self.assertFalse(tab()['isInReaderMode'])
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxFindTest(FirefoxTest):
+    """What Firefox's browser_ext_find.js doesn't check of the find API
+    (dubna#74): a frame that the add-on may not search, whose own frames it
+    may, where matches are on a scrolled page, and highlighting them."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!DOCTYPE html><style>* {margin: 0; font: 20px/20px monospace}</style>'
+                  b'<p>needle one</p><div style="height: 3000px"></div><p>a Needle two</p>'),
+        '/framed': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>needle framed</p>'),
+    }
+    HIGHLIGHTED = "[...(CSS.highlights.get('firefox-add-on-find') || [])].map(String)"
+
+    def finder(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['find']},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async (method, ...args) => {
+                try {
+                  browser.test.sendMessage("result", await browser.find[method](...args));
+                } catch (e) {
+                  browser.test.sendMessage("result", e.message);
+                }
+              });
+            }"""))
+        extension.startup()
+
+        def call(*args):
+            extension.send_message(*args)
+            return extension.await_message('result')
+        return extension, call
+
+    def test_positions_and_highlights(self):
+        page = self.open_tab('http://example.com/page')
+        extension, find = self.finder()
+        self.assertEqual(find('highlightResults'), 'no search results to highlight')
+
+        page.eval('scrollTo(0, 1000)')
+        result = find('find', 'needle', {'includeRectData': True})
+        self.assertEqual(result['count'], 2)
+        self.assertNotIn('rangeData', result)
+        first, second = result['rectData']
+        self.assertEqual([first['text'], second['text']], ['needle', 'Needle'])
+        self.assertEqual(first['rectsAndTexts']['textList'], ['needle'])
+        # From the top of the page, not of what the window shows. The font can
+        # be a few pixels taller than its line.
+        self.assertAlmostEqual(first['rectsAndTexts']['rectList'][0]['top'], 0, delta=5)
+        self.assertAlmostEqual(second['rectsAndTexts']['rectList'][0]['top'], 3020, delta=5)
+
+        find('highlightResults')
+        self.assertEqual(page.eval(self.HIGHLIGHTED), ['needle', 'Needle'])
+        self.assertEqual(page.eval('scrollY'), 1000)
+        find('highlightResults', {'rangeIndex': 1, 'noScroll': True})
+        self.assertEqual(page.eval(self.HIGHLIGHTED), ['Needle'])
+        self.assertEqual(page.eval('scrollY'), 1000)
+        find('highlightResults', {'rangeIndex': 1})
+        self.assertGreater(page.eval('scrollY'), 1500)
+        find('removeHighlighting')
+        self.assertEqual(page.eval(self.HIGHLIGHTED), [])
+        self.assertEqual(page.eval('document.adoptedStyleSheets.length'), 0)
+
+        # A page that loads later has nothing to highlight.
+        page.call('Page.reload')
+        page.wait_loaded('http://example.com/page')
+        wait_for(lambda: find('highlightResults') == 'no search results to highlight',
+                 what='the matches to go with the page')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_frame_of_another_add_on(self):
+        framed = self.load_extension(
+            manifest={'web_accessible_resources': ['frame.html']},
+            background=JS('() => browser.test.sendMessage("url", browser.runtime.getURL("frame.html"))'),
+            files={'frame.html': '<!DOCTYPE html><p>needle refused</p>'
+                                 '<iframe src="http://example.com/framed"></iframe>'})
+        framed.startup()
+        url = framed.await_message('url')
+        page = self.open_tab('http://example.com/page')
+        page.eval(f"""new Promise(resolve => {{
+          const frame = document.createElement('iframe');
+          frame.onload = resolve;
+          frame.src = {json.dumps(url)};
+          document.body.append(frame);
+        }})""")
+        extension, find = self.finder()
+        result = find('find', 'needle', {'includeRangeData': True})
+        self.assertEqual([match['framePos'] for match in result['rangeData']], [0, 0, 1])
+        self.assertEqual(find('find', 'refused')['count'], 0)
+        self.assertEqual(find('find', 'framed')['count'], 1)
+        extension.unload()
+        framed.unload()
+        self.browser.close_target(page)
+
+
+class FirefoxResponseFilterTest(FirefoxTest):
+    """webRequest.filterResponseData() (dubna#66), beyond Firefox's own tests
+    (firefox/test_ext_webRequest_filterResponseData.py and others): a page
+    and its script rewritten, an add-on that goes in the middle of a response,
+    and a body larger than every buffer on its way."""
+
+    hosts = ('example.com',)
+    LARGE = bytes(range(251)) * 80000  # 20 MB
+    manifest = {'permissions': ['webRequest', 'webRequestBlocking', 'http://example.com/*']}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.second_part = threading.Event()
+
+        def two_parts(_headers):
+            def body():
+                yield b'first '
+                cls.second_part.wait(30)
+                yield b'second'
+            return 200, {'Content-Type': 'text/plain'}, body()
+
+        cls.routes = {
+            '/': (200, {'Content-Type': 'text/html'}, b'<title>Page</title>'),
+            '/article': (200, {'Content-Type': 'text/html', 'Content-Encoding': 'gzip'},
+                         gzip.compress(b'<body><p>An old page</p><script src="/article.js">'
+                                       b'</script></body>')),
+            '/article.js': (200, {'Content-Type': 'text/javascript'},
+                            b'document.body.append("An old script")'),
+            '/two-parts': two_parts,
+            '/large': (200, {'Content-Type': 'application/octet-stream'}, cls.LARGE),
+        }
+        super().setUpClass()
+
+    def test_rewrites_page_and_script(self):
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              const decoder = new TextDecoder();
+              let text = "";
+              filter.ondata = ({data}) => {
+                text += decoder.decode(data, {stream: true});
+              };
+              filter.onstop = () => {
+                filter.write(new TextEncoder().encode(text.replace("old", "entirely new")));
+                filter.close();
+              };
+            }, {urls: ["http://example.com/article*"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        page = self.open_tab('http://example.com/article')
+        self.assertEqual(page.eval('document.body.innerText'),
+                         'An entirely new page\n\nAn entirely new script')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_add_on_goes_in_the_middle(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              filter.ondata = ({data}) => {
+                filter.write(new TextEncoder().encode("filtered "));
+                filter.write(data);
+                browser.test.sendMessage("data");
+              };
+            }, {urls: ["http://example.com/two-parts"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        page.eval("fetch('/two-parts').then(r => r.text()).then(t => { window.result = t; }); 0")
+        extension.await_message('data')
+        extension.unload()
+        self.second_part.set()
+        wait_for(lambda: page.eval('window.result'), what='the response to end')
+        self.assertEqual(page.eval('window.result'), 'filtered first second')
+        self.browser.close_target(page)
+
+    def test_large_body(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              // Stops reading for a while, so that the buffers fill.
+              filter.onstart = () => {
+                filter.suspend();
+                setTimeout(() => filter.resume(), 1000);
+              };
+              filter.ondata = ({data}) => filter.write(data);
+              filter.onstop = () => filter.close();
+            }, {urls: ["http://example.com/large"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        first_wrong = page.eval("""fetch('/large').then(r => r.arrayBuffer()).then(buffer => {
+            const wrong = new Uint8Array(buffer).findIndex((byte, i) => byte != i % 251);
+            return [buffer.byteLength, wrong];
+        })""")
+        self.assertEqual(first_wrong, [len(self.LARGE), -1])
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxHiddenTabsTest(FirefoxTest):
+    """tabs.hide() and tabs.show() (dubna#44): a hidden tab stays open at its
+    index, and the tab strip, tab search and the keyboard leave it out."""
+
+    tab_view = 'Tab'
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<title>{name} page</title>'.encode())
+              for name in ('one', 'two', 'three')}
+
+    def setUp(self):
+        super().setUp()
+        self.pages = {name: self.open_tab(self.server.url(f'/{name}'))
+                      for name in ('one', 'two', 'three')}
+        self.extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabHide']}, background='')
+        self.extension.startup()
+
+    def tearDown(self):
+        self.run_js('''await browser.tabs.remove(
+            [ids.one, ids.two, ids.three].filter(id => id !== undefined));''')
+        super().tearDown()
+
+    def run_js(self, body):
+        """Runs `body` in the add-on's background, with `ids`, the tabs' IDs
+        by the name of their page."""
+        page = self.browser.extension_background(self.extension.id)
+        try:
+            return page.eval('''(async () => {
+                const ids = Object.fromEntries((await browser.tabs.query({})).map(
+                  tab => [new URL(tab.url).pathname.slice(1), tab.id]));
+                %s })()''' % body, gesture=False)
+        finally:
+            page.close()
+
+    def wait_shown(self, count):
+        def shown():
+            return len([v for v in self.browser.views(self.tab_view) if v.visible])
+        wait_for(lambda: shown() == count, what=f'{count} tabs in the strip')
+
+    def wait_active(self, name):
+        wait_for(lambda: self.pages[name].eval('document.visibilityState') == 'visible',
+                 what=f'the tab {name} in front')
+
+    def test_answers(self):
+        result = self.run_js('''
+            const error = promise => promise.then(() => null, e => e.message);
+            await browser.tabs.update(ids.one, {pinned: true});
+            const pinned = await browser.tabs.hide(ids.one);
+            await browser.tabs.update(ids.one, {pinned: false});
+            const answers = {
+              pinned,
+              active: await browser.tabs.hide(ids.three),
+              none: await browser.tabs.hide([]),
+              unknown: await error(browser.tabs.hide([ids.two, 999999])),
+              afterUnknown: (await browser.tabs.get(ids.two)).hidden,
+              hidden: (await browser.tabs.hide([ids.two, ids.three]))[0] === ids.two,
+              again: await browser.tabs.hide(ids.two),
+              shown: await browser.tabs.show(ids.two) ?? null,
+              afterShow: (await browser.tabs.get(ids.two)).hidden,
+            };
+            // Pinning or selecting a hidden tab shows it.
+            await browser.tabs.hide([ids.one, ids.two]);
+            await browser.tabs.update(ids.one, {pinned: true});
+            await browser.tabs.update(ids.two, {active: true});
+            answers.left = (await browser.tabs.query({hidden: true})).length;
+            return answers;''')
+        self.assertEqual(result, {
+            'pinned': [], 'active': [], 'none': [], 'unknown': 'Invalid tab ID: 999999',
+            'afterUnknown': False, 'hidden': True, 'again': [], 'shown': None,
+            'afterShow': False, 'left': 0})
+
+    def test_strip_search_and_keys(self):
+        self.wait_shown(4)
+        index = 'return (await browser.tabs.get(ids.three)).index;'
+        before = self.run_js(index)
+        self.run_js('await browser.tabs.hide(ids.one);')
+        self.wait_shown(3)
+        self.assertEqual(self.run_js(index), before, 'the index counts the hidden tab')
+
+        # The strip is: the first tab, two, three.
+        self.browser.key('ctrl+2')
+        self.wait_active('two')
+        self.browser.key('ctrl+3')
+        self.wait_active('three')
+        self.browser.key('ctrl+Next')  # the first tab
+        self.browser.key('ctrl+Next')
+        self.wait_active('two')
+        self.run_js('await browser.tabs.hide(ids.three);')
+        self.wait_shown(2)
+        self.browser.key('ctrl+1')
+        wait_for(lambda: self.pages['two'].eval('document.visibilityState') == 'hidden',
+                 what='the first tab in front')
+        self.browser.key('ctrl+9')
+        self.wait_active('two')
+
+        self.browser.key('ctrl+shift+a')
+        search = self.browser.page('chrome://tab-search.top-chrome')
+        text = '''(function text(node) {
+            return [...(node?.shadowRoot?.childNodes ?? []), ...(node?.childNodes ?? [])]
+              .map(child => child.nodeType === Node.TEXT_NODE ? child.data : text(child)).join(' ');
+          })(document.body)'''
+        listed = wait_for(lambda: next((t for t in [search.eval(text)] if 'two page' in t), None),
+                          what="tab search's list")
+        # Not the tabs of other tests under Recently Closed.
+        listed = listed.partition('Recently Closed')[0]
+        self.assertNotIn('one page', listed)
+        self.assertNotIn('three page', listed)
+        self.browser.key('Escape')
+
+        self.run_js('await browser.tabs.show([ids.one, ids.three]);')
+        self.wait_shown(4)
+
+    def test_group(self):
+        """A group's tabs, one hidden and then both."""
+        self.run_js('await browser.tabs.group({tabIds: [ids.one, ids.two]});')
+        self.wait_shown(4)
+        self.run_js('await browser.tabs.hide(ids.one);')
+        self.wait_shown(3)
+        self.run_js('await browser.tabs.hide(ids.two);')
+        self.wait_shown(2)
+        self.run_js('await browser.tabs.show([ids.one, ids.two]);')
+        self.wait_shown(4)
+
+    def test_closing_the_active_tab_selects_a_visible_one(self):
+        self.run_js('''await browser.tabs.update(ids.two, {active: true});
+                       await browser.tabs.hide([ids.one, ids.three]);
+                       await browser.tabs.remove(ids.two);''')
+        self.wait_shown(1)
+        self.assertEqual(self.run_js('''
+            return (await browser.tabs.query({})).map(tab => [tab.active, tab.hidden]);'''),
+            [[True, False], [False, True], [False, True]])
+
+    def test_closing_the_last_visible_tab_closes_the_window(self):
+        # A second window with the tabs one and two, and one hidden.
+        self.run_js('''
+            const {id} = await browser.windows.create({tabId: ids.two});
+            await browser.tabs.move(ids.one, {windowId: id, index: -1});
+            await browser.tabs.update(ids.two, {active: true});
+            await browser.tabs.hide(ids.one);''')
+        self.wait_shown(3)
+        self.run_js('await browser.tabs.remove(ids.two);')
+        wait_for(lambda: self.run_js('return (await browser.windows.getAll()).length;') == 1,
+                 what='the window to close')
+        self.assertEqual(self.run_js('return "one" in ids;'), False)
+
+
+class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
+    """The same with vertical tabs."""
+
+    prefs = {'helium': {'browser': {'layout': 2}}}
+    tab_view = 'TabView'
+
+
+class FirefoxSidebarOpenTest(FirefoxTest):
+    """An add-on's sidebar opens when the add-on installs, and an update
+    leaves it open or closed."""
+
+    images = {'icon.svg': (0, 128, 0)}
+
+    def load(self, version):
+        return self.load_extension(
+            manifest={
+                'version': version,
+                'browser_specific_settings': {'gecko': {'id': 'sidebar-open@oganesson.test'}},
+                'sidebar_action': {'default_panel': 'panel.html', 'default_icon': 'icon.svg'},
+            },
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>',
+                   'icon.svg': svg(self.images['icon.svg'])})
+
+    def test_opens_at_install_without_the_focus(self):
+        tab = self.open_tab('about:blank')
+        wait_for(lambda: tab.eval('document.hasFocus()'), what='the tab to have the focus')
+        extension = self.load('1')
+        extension.startup()
+        head.wait_sidebar(self, extension)
+        # The header shows the SVG default_icon.
+        wait_for(lambda: head.sidebar_state(self, self.images)['icon'] == 'icon.svg',
+                 interval=0.2, what="the sidebar's icon")
+        self.assertTrue(tab.eval('document.hasFocus()'))
+        extension.unload()
+        self.browser.close_target(tab)
+
+    def test_update_leaves_the_sidebar_as_it_is(self):
+        extension = self.load('1')
+        extension.startup()
+        head.wait_sidebar(self, extension)
+        updated = self.load('2')
+        updated.startup()
+        head.wait_sidebar(self, updated)
+
+        head.hide_sidebar(self)
+        updated = self.load('3')
+        updated.startup()
+        # A sidebar that opened by mistake would take a moment.
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        updated.unload()
+
+    def test_start_with_load_extension(self):
+        """Each browser start installs the add-ons of --load-extension anew,
+        which opens no sidebar."""
+        extension = self.load_extension(
+            use_addon_manager='permanent',  # Loads it with --load-extension.
+            manifest={'sidebar_action': {'default_panel': 'panel.html'}},
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'})
+        extension.startup()
+        self.browser.extension_background(extension.id).close()
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        extension.unload()
+
+    def test_shortcut_toggles_the_sidebar(self):
+        """_execute_sidebar_action opens and closes the sidebar, also when the
+        sidebar has the focus, and sends no commands.onCommand."""
+        extension = self.load_extension(
+            manifest={
+                'commands': {
+                    '_execute_sidebar_action': {'suggested_key': {'default': 'Alt+Shift+J'}},
+                },
+                'sidebar_action': {'default_panel': 'panel.html', 'open_at_install': False},
+            },
+            background=JS('''() => {
+                browser.commands.onCommand.addListener(
+                    name => browser.test.fail(`onCommand got ${name}`));
+            }'''),
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'})
+        extension.startup()
+        for _ in range(2):
+            self.browser.key('alt+shift+j')
+            # A key press while the panel still slides in goes unheard.
+            self.browser.wait_settled(lambda: head.sidebar_header(self), what='the sidebar')
+            self.browser.key('alt+shift+j')
+            wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
+        extension.unload()
+
+
+class FirefoxTabSearchMenuTest(FirefoxTest):
+    """The tab strip's menu on a tab's row in Tab Search (zakius/oganesson#148),
+    for a background tab and one of another window: the add-on's `tab` item
+    and the menu's own commands get the row's tab."""
+
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<title>{name} page</title>'.encode())
+              for name in ('one', 'two', 'three')}
+
+    def test_menu(self):
+        urls = {name: self.server.url(f'/{name}') for name in ('one', 'two', 'three')}
+        for url in urls.values():
+            self.open_tab(url)
+        extension = self.load_extension(
+            manifest={'permissions': ['menus', 'tabs']}, background=JS('''function background() {
+              browser.menus.create({id: "item", title: "Row item", contexts: ["tab"]});
+              browser.menus.onShown.addListener(
+                (info, tab) => browser.test.sendMessage("shown", [info.contexts, tab.url]));
+              browser.menus.onHidden.addListener(() => browser.test.sendMessage("hidden"));
+              browser.menus.onClicked.addListener(
+                (info, tab) => browser.test.sendMessage("clicked", [info.menuItemId, tab.url]));
+              browser.test.onMessage.addListener(async url => {
+                const [tab] = (await browser.tabs.query({})).filter(tab => tab.url === url);
+                await browser.windows.create({tabId: tab.id});
+                browser.test.sendMessage("moved");
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(urls['two'])
+        extension.await_message('moved')
+
+        for name in ('one', 'two'):
+            menu = head.open_tab_search_context_menu(self, urls[name])
+            self.assertEqual(extension.await_message('shown'), [['tab'], urls[name]])
+            self.browser.click_view(menu.by_label('Row item')[0])
+            self.assertEqual(extension.await_message('clicked'), ['item', urls[name]])
+            extension.await_message('hidden')
+            head.close_tab_search(self)
+
+        # A command of the menu's own, on a tab that isn't its window's active one.
+        menu = head.open_tab_search_context_menu(self, urls['one'])
+        extension.await_message('shown')
+        self.browser.click_view(menu.by_label('Close')[0])
+        extension.await_message('hidden')
+        wait_for(lambda: all(target['url'] != urls['one'] for target in self.browser.targets()),
+                 what="the row's tab to close")
+        head.close_tab_search(self)
+        extension.unload()
+
+
+THEME_ICONS_XPI = 'theme-icons@oganesson.test'
+THEME_ICONS_DARK = (0, 0, 192)
+THEME_ICONS_LIGHT = (200, 100, 0)
+
+
+def theme_icons_xpi():
+    """A .xpi whose theme_icons are a PNG for dark text and an SVG for light
+    text."""
+    files = {
+        'manifest.json': json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox theme_icons test add-on',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': THEME_ICONS_XPI}},
+            'browser_action': {
+                'default_title': 'Theme icons',
+                'theme_icons': [{'dark': 'dark.png', 'light': 'light.svg', 'size': 16},
+                                {'dark': 'dark.png', 'light': 'light.svg', 'size': 32}],
+            },
+        }),
+        'dark.png': colour_png(THEME_ICONS_DARK),
+        'light.svg': svg(THEME_ICONS_LIGHT),
+    }
+    return zipped(amo_signed(files, THEME_ICONS_XPI))
+
+
+class FirefoxThemeIconsTest(BrowserTest):
+    """The toolbar button of an installed .xpi with theme_icons shows the icon
+    named after the toolbar's text: the dark one on the light toolbar, and the
+    light one, an SVG, once a theme gives the toolbar light text. The
+    Extensions menu, which stays light, keeps the dark one."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-theme-icons-'))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (cls.folder / name).write_text(text)
+        cls.browser_args = (f'--load-extension={cls.folder}', signature_root_arg())
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/theme-icons.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
+                                 theme_icons_xpi()),
+        })
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    icon_color = FirefoxXpiSvgIconsTest.icon_color
+    page_icon_color = FirefoxXpiSvgIconsTest.page_icon_color
+
+    def test_theme_icons(self):
+        self.browser.download(self.server.url('/'), '/theme-icons.xpi')
+        self.browser.accept_install_prompt()
+        self.page_icon_color(gecko_extension_id(THEME_ICONS_XPI))  # Waits for the add-on.
+        self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_DARK)
+
+        background = self.browser.extension_background(extension_id(self.folder))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval("browser.theme.update({colors: {frame: '#101010', toolbar: '#202020',"
+                            " tab_background_text: '#ffffff'}})")
+            self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_LIGHT)
+
+            self.browser.click_view(self.browser.wait_view('ExtensionsToolbarButton'))
+            row = self.browser.wait_view('ExtensionsMenuButton',
+                                         Text='Firefox theme_icons test add-on')
+            icon = head.check_image(self, row)
+            wait_for(lambda: near(self.browser.pixel(*icon.center), THEME_ICONS_DARK),
+                     what="the menu's dark icon")
+            self.browser.key('Escape')
+
+            background.eval('browser.theme.reset()')
+            self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_DARK)
+        finally:
+            background.close()
+
+
+
+class FirefoxWebPopupTest(FirefoxTest):
+    """A web page as a Firefox add-on's popup (zakius/dubna#242): it loads as in
+    a tab, without anything of the add-on's."""
+
+    # A page of localhost is a secure context, which mediaDevices needs.
+    hosts = ('localhost', 'example.com')
+    routes = {path: (200, {'Content-Type': 'text/html'},
+                     f'<!DOCTYPE html><title>{path}</title><p>{"word " * 100}'.encode())
+              for path in ('/popup', '/other')}
+    browser_args = ('--use-fake-device-for-media-stream',)
+    PAGE = 'http://localhost/popup'
+    MANIFEST = {'browser_action': {'default_area': 'navbar'}}
+
+    def load_add_on(self, manifest=None, **options):
+        extension = self.load_extension(manifest={**self.MANIFEST, **(manifest or {})}, background=JS(
+            """function () {
+              browser.test.onMessage.addListener(async details => {
+                const answer = await browser.browserAction.setPopup(details).then(
+                  () => browser.browserAction.getPopup({}), error => error.message);
+                browser.test.sendMessage("answer", answer);
+              });
+            }"""), **options)
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        return extension
+
+    def set_popup(self, extension, popup):
+        extension.send_message({'popup': popup})
+        return extension.await_message('answer')
+
+    def click(self, url=PAGE):
+        """The popup at `url` that a click on the add-on's button opens."""
+        before = {target['id'] for target in self.browser.targets()}
+        self.browser.click_view(head.action_button(self))
+        page = Page(wait_for(lambda: next((t for t in self.browser.targets()
+                                           if t['id'] not in before and t['url'] == url), None),
+                             what=f'the popup at {url}'))
+        page.wait_loaded('the popup', gesture=False)
+        self.browser.wait_view('ExtensionPopup')
+        return page
+
+    def wait_closed(self):
+        wait_for(lambda: not any(view.visible for view in self.browser.views('ExtensionPopup')),
+                 what='the popup to close')
+
+    def test_web_page(self):
+        extension = self.load_add_on()
+        self.assertEqual(self.set_popup(extension, self.PAGE), self.PAGE)
+        page = self.click()
+
+        # Firefox's width, as an add-on's own page has it: the text wraps at
+        # the popup's largest width, not at its longest word.
+        wait_for(lambda: page.eval('innerWidth', gesture=False) > 600, what="Firefox's width")
+        self.assertFalse(page.eval('!!globalThis.chrome?.runtime?.id || !!globalThis.browser?.runtime?.id',
+                                   gesture=False))
+        # Refused, not asked for in the add-on's name.
+        self.assertEqual(page.eval("""navigator.mediaDevices.getUserMedia({audio: true})
+            .then(() => 'allowed', error => error.name)""", gesture=False), 'NotAllowedError')
+
+        # A window opens only from a gesture.
+        tabs = len(self.browser.targets())
+        page.eval("void open('/other')", gesture=False)
+        time.sleep(1)
+        self.assertEqual(len(self.browser.targets()), tabs)
+
+        # The page may go to another site.
+        page.eval("void (location.href = 'http://example.com/other')", gesture=False)
+        wait_for(lambda: any(t['id'] == page.id and t['url'] == 'http://example.com/other'
+                             for t in self.browser.targets()), what='the other site in the popup')
+        page.wait_loaded('the other site', gesture=False)
+
+        # Its crash closes the popup alone.
+        page.call('Page.navigate', url='chrome://crash')
+        self.wait_closed()
+        self.browser.new_fatal_lines()
+        page.close()
+        self.assertEqual(self.set_popup(extension, ''), '')
+        extension.unload()
+
+    def test_window_from_a_click(self):
+        extension = self.load_add_on()
+        self.set_popup(extension, self.PAGE)
+        page = self.click()
+        # The new tab closes the popup, often before it answers.
+        with contextlib.suppress(ConnectionError):
+            page.eval("void open('/other')")
+        wait_for(lambda: any(t['url'] == 'http://localhost/other' for t in self.browser.targets()),
+                 what='the new tab')
+        page.close()
+        extension.unload()
+
+    def test_default_popup(self):
+        extension = self.load_add_on({'browser_action': {**self.MANIFEST['browser_action'],
+                                                         'default_popup': self.PAGE}})
+        self.assertEqual(self.browser.install_warnings(extension.id), [])
+        self.click().close()
+        self.browser.key('Escape')
+        self.wait_closed()
+        extension.unload()
+
+    def test_private_window(self):
+        """The popup has the private window's cookies, not the normal ones."""
+        tab = self.open_tab(self.PAGE)
+        tab.eval("document.cookie = 'window=normal'")
+        extension = self.load_add_on(incognito_override='spanning')
+        self.set_popup(extension, self.PAGE)
+        private = head.open_private_window(self)
+        page = self.click()
+        self.assertEqual(page.eval('document.cookie', gesture=False), '')
+        page.close()
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_refused(self):
+        extension = self.load_add_on()
+        for popup in ('about:addons', 'chrome://settings/', 'file:///etc/passwd', 'data:text/html,x',
+                      'javascript:1', 'view-source:http://localhost/popup'):
+            with self.subTest(popup=popup):
+                self.assertEqual(self.set_popup(extension, popup), f'Access denied for URL {popup}')
+        extension.unload()
+
+
+class FirefoxBrowserObjectTest(FirefoxTest):
+    """browser's and chrome's API objects (dubna#115): two in the pages of a
+    Manifest V2 add-on, as in Firefox, so a function that the add-on sets on
+    one can call the other's."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_replaced_functions(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['cookies', 'storage']},
+            background=JS("""async function background() {
+              // Cookie Manager's, set before browser.cookies is first read.
+              chrome.cookies.getAllCookieStores = callback => {
+                browser.cookies.getAllCookieStores().then(callback);
+              };
+              const stores = await new Promise(done => chrome.cookies.getAllCookieStores(done));
+              browser.test.assertEq("firefox-default", stores[0].id, "the cookie stores");
+
+              // The other way round, and in an object of an API's object.
+              browser.storage.local.get = key =>
+                new Promise(done => chrome.storage.local.get(key, done));
+              await browser.storage.local.set({key: "value"});
+              const {key} = await browser.storage.local.get("key");
+              browser.test.assertEq("value", key, "the stored value");
+
+              // An event's function.
+              browser.runtime.onMessage.addListener = listener =>
+                chrome.runtime.onMessage.addListener(listener);
+              const listener = () => {};
+              browser.runtime.onMessage.addListener(listener);
+              browser.test.assertTrue(browser.runtime.onMessage.hasListener(listener),
+                                      "the listener was added");
+              browser.test.notifyPass("replaced");
+            }"""))
+        extension.startup()
+        extension.await_finish('replaced')
+        extension.unload()
+
+    def test_shared_state(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'storage', 'webRequest', 'http://example.com/*']},
+            background=JS("""async function background() {
+              const at = (root, path) => path.split(".").reduce((o, name) => o[name], root);
+              for (const [path, ...args] of [
+                ["tabs.onUpdated"],
+                ["storage.local.onChanged"],
+                ["webRequest.onCompleted", {urls: ["http://example.com/*"]}],
+              ]) {
+                for (const [first, second] of [[browser, chrome], [chrome, browser]]) {
+                  const listener = () => {};
+                  at(first, path).addListener(listener, ...args);
+                  browser.test.assertTrue(at(second, path).hasListener(listener), `${path} has it`);
+                  at(second, path).removeListener(listener);
+                  browser.test.assertFalse(at(first, path).hasListener(listener), `${path} lost it`);
+                }
+                browser.test.assertFalse(at(browser, path) === at(chrome, path), `${path} is two`);
+              }
+
+              // A listener added under both names runs once.
+              const keys = [];
+              await new Promise(done => {
+                const listener = changes => {
+                  keys.push(...Object.keys(changes));
+                  if (changes.last) {
+                    done();
+                  }
+                };
+                browser.storage.onChanged.addListener(listener);
+                chrome.storage.onChanged.addListener(listener);
+                chrome.storage.local.set({first: 1}, () => browser.storage.local.set({last: 1}));
+              });
+              browser.test.assertDeepEq(["first", "last"], keys, "the changes");
+
+              const [message, same] = await new Promise(done => chrome.tabs.get(999999, () => done(
+                [browser.runtime.lastError?.message,
+                 browser.runtime.lastError === chrome.runtime.lastError])));
+              browser.test.assertTrue(!!message && same, "lastError in both");
+              // This runs in a microtask of the callback, which still has it.
+              await new Promise(done => setTimeout(done));
+              browser.test.assertEq(null, browser.runtime.lastError, "lastError after the callback");
+              browser.test.notifyPass("shared");
+            }"""))
+        extension.startup()
+        extension.await_finish('shared')
+        extension.unload()
+
+    def test_one_object(self):
+        """Manifest V3 and content scripts, where Firefox has one object."""
+        report = 'browser.test.sendMessage(%s, browser.runtime === chrome.runtime);'
+        extension = self.load_extension(
+            manifest={'manifest_version': 3},
+            background=JS('function background() { %s }' % (report % '"background"')))
+        extension.startup()
+        self.assertTrue(extension.await_message('background'))
+        extension.unload()
+
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            files={'content.js': report % '"content"'})
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertTrue(extension.await_message('content'))
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxRedeclaredTopTest(FirefoxTest):
+    """A content script that declares `top` or another name of the window's own
+    at its top level (dubna#102), as Save Screenshot's does: in Firefox its
+    global is a sandbox, where such a name is free."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_content_script(self):
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['first.js', 'strict.js', 'last.js',
+                                                  'throws.js']}]},
+            files={
+                'first.js': """let left, top, width, height = 0;
+                    var shared = "a var";
+                    var runs = (window.runs || 0) + 1;
+                    function read() { return [typeof top, height]; }
+                    top = 5;
+                    const location = "mine";
+                    browser.test.sendMessage("first", [top, location, read()]);""",
+                'strict.js': """// A comment before the directive.
+                    "use strict";
+                    const document = "mine";
+                    browser.test.sendMessage("strict",
+                        [document, (function() { return this === undefined; })()]);""",
+                'last.js': """browser.test.sendMessage("last",
+                    [shared, runs, read(), top === window.top, document.title, location.pathname]);
+                    // The end""",
+                'throws.js': 'throw new Error("own error");',
+            })
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertEqual(extension.await_message('first'), [5, 'mine', ['number', 0]])
+        self.assertEqual(extension.await_message('strict'), ['mine', True])
+        self.assertEqual(extension.await_message('last'),
+                         ['a var', 1, ['number', 0], True, 'page', '/page'])
+
+        # Only the script's own error is reported, and once.
+        page.call('Runtime.enable')
+        errors = wait_for(lambda: page.eval('1') and [
+            event['params']['exceptionDetails'].get('exception', {}).get('description', '')
+            for event in page.events if event.get('method') == 'Runtime.exceptionThrown'],
+            what="the script's own error")
+        self.assertEqual([error.splitlines()[0] for error in errors], ['Error: own error'])
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_execute_script(self):
+        """The result of a script that runs again, and a script's own error,
+        which must not run it again."""
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'http://example.com/*']},
+            background=JS("""async function background() {
+              const loaded = new Promise(done => browser.tabs.onUpdated.addListener((id, info, tab) => {
+                if (info.status === "complete" && tab.url === "http://example.com/page") {
+                  done(id);
+                }
+              }));
+              browser.tabs.create({url: "http://example.com/page"});
+              const id = await loaded;
+              const run = code => browser.tabs.executeScript(id, {code});
+              browser.test.assertDeepEq([7], await run("let top = 7; top"), "the result");
+              await run("var count = (window.count || 0) + 1; throw new Error('own error');")
+                .catch(() => {});
+              browser.test.assertDeepEq([1], await run("count"), "the script that threw ran once");
+              await browser.tabs.remove(id);
+              browser.test.notifyPass("executed");
+            }"""))
+        extension.startup()
+        extension.await_finish('executed')
+        extension.unload()
+
+
+class FirefoxDnsTest(FirefoxTest):
+    """Firefox's dns.resolve() (dubna#249): an address, the errors by Firefox's
+    names, and no lookup for a name that a SOCKS 5 proxy resolves itself, while
+    a SOCKS 4 proxy leaves it to this computer. An address needs no lookup."""
+
+    host_rules = ('MAP dns.test 192.0.2.7', 'MAP * ~NOTFOUND', 'EXCLUDE 192.0.2.8')
+
+    def test_resolve(self):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['dns', 'proxy']},
+            background=JS("""function background() {
+              const resolve = async (...args) => {
+                try {
+                  return await browser.dns.resolve(...args);
+                } catch (error) {
+                  return error.message;
+                }
+              };
+              const proxy = (socks, socksVersion) => browser.proxy.settings.set(
+                {value: {proxyType: "manual", socks, socksVersion}});
+              (async () => {
+                const result = {
+                  name: await resolve("dns.test"),
+                  flags: await resolve("dns.test", [
+                    "allow_name_collisions", "bypass_cache", "disable_ipv6", "disable_trr",
+                    "priority_low", "priority_medium", "speculate"]),
+                  unknown: await resolve("unknown.test"),
+                  offline: await resolve("unknown.test", ["offline"]),
+                };
+                await proxy("127.0.0.1:1", 4);
+                result.socks4 = await resolve("dns.test");
+                await proxy("127.0.0.1:1", 5);
+                result.socks5 = await resolve("dns.test");
+                result.address = await resolve("192.0.2.8", ["canonical_name"]);
+                await browser.proxy.settings.clear({});
+                browser.test.sendMessage("result", result);
+              })();
+            }"""))
+        extension.startup()
+        record = {'addresses': ['192.0.2.7'], 'isTRR': False}
+        self.assertEqual(extension.await_message('result'), {
+            'name': record,
+            'flags': record,
+            'unknown': 'NS_ERROR_UNKNOWN_HOST',
+            'offline': 'NS_ERROR_OFFLINE',
+            'socks4': record,
+            'socks5': 'NS_ERROR_UNKNOWN_PROXY_HOST',
+            'address': {'addresses': ['192.0.2.8'], 'canonicalName': '192.0.2.8', 'isTRR': False},
+        })
+        extension.unload()
+
+
+class FirefoxDohSettingsTest(FirefoxTest):
+    """Firefox's dns.dohSettings (dubna#249), where Firefox's own test doesn't
+    look: a cached address keeps isTRR, a config without a server gets one,
+    set() wins over what the user changed after the last one, clear() gives the
+    user the latest of their own values back, and only a set() of an add-on that
+    controls the setting changes anything."""
+
+    # The DoH server has a certificate of its own.
+    browser_args = (*FirefoxTest.browser_args, '--ignore-certificate-errors')
+
+    def secure_dns(self):
+        return [head_containers.get_pref(self, f'dns_over_https.{name}')
+                for name in ('mode', 'templates')]
+
+    def load(self, gecko_id):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['dns', 'proxy'],
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            background=JS("""function background() {
+              const {dohSettings} = browser.dns;
+              const steps = {
+                get: () => dohSettings.get({}),
+                set: value => dohSettings.set({value}),
+                clear: () => dohSettings.clear({}),
+                resolve: hostname => browser.dns.resolve(hostname),
+              };
+              browser.test.onMessage.addListener(
+                async (step, arg) => browser.test.sendMessage(step, await steps[step](arg)));
+            }"""))
+        extension.startup()
+
+        def run(step, *args):
+            extension.send_message(step, *args)
+            return extension.await_message(step)
+        return extension, run
+
+    def test_lookup(self):
+        server = DohServer('doh.test')
+        try:
+            server.register_doh_answers('name.test', 'A', {
+                'answers': [{'ttl': 300, 'data': '192.0.2.9'}]})
+            extension, run = self.load('doh-lookup@oganesson.test')
+            self.assertIs(run('set', {
+                'mode': 'doh-only', 'url': f'https://doh.test:{server.port()}/dns-query',
+                'bootstrapAddress': '127.0.0.1'}), True)
+            record = {'addresses': ['192.0.2.9'], 'isTRR': True}
+            self.assertEqual(run('resolve', 'name.test'), record)
+            self.assertEqual(run('resolve', 'name.test'), record)
+            self.assertEqual(server.request_count('name.test', 'A'), 1, 'the second is cached')
+            extension.unload()
+        finally:
+            server.stop()
+
+    def test_control(self):
+        before = self.secure_dns()
+        first, run = self.load('doh-first@oganesson.test')
+        self.assertIs(run('set', {'mode': 'doh-first'}), True)
+        mode, templates = self.secure_dns()
+        self.assertEqual(mode, 'automatic')
+        self.assertTrue(templates.startswith('https://'), templates)
+        self.assertEqual(run('get')['value'], {
+            'mode': 'doh-first', 'url': '', 'bootstrapAddress': '', 'excludedDomains': []})
+
+        head_containers.set_pref(self, 'dns_over_https.templates', 'https://user.test/dns')
+        head_containers.set_pref(self, 'dns_over_https.mode', 'secure')
+        self.assertEqual(run('get'), {
+            'levelOfControl': 'controlled_by_this_extension',
+            'value': {'mode': 'doh-only', 'url': 'https://user.test/dns',
+                      'bootstrapAddress': '', 'excludedDomains': []}})
+
+        second, run_second = self.load('doh-second@oganesson.test')
+        self.assertIs(run_second('set', {'mode': 'off'}), True)
+        self.assertEqual(self.secure_dns(), ['off', ''])
+        self.assertIs(run('set', {'mode': 'doh-first', 'url': 'https://first.test/dns'}), False)
+        self.assertEqual(self.secure_dns(), ['off', ''])
+        self.assertIs(run_second('clear'), True)
+        self.assertEqual(self.secure_dns(), ['automatic', 'https://first.test/dns'])
+        self.assertIs(run('clear'), True)
+        self.assertEqual(self.secure_dns(), ['secure', 'https://user.test/dns'])
+
+        head_containers.set_pref(self, 'dns_over_https.templates', before[1])
+        head_containers.set_pref(self, 'dns_over_https.mode', before[0])
+        first.unload()
+        second.unload()
+
+
+class FirefoxNavigatorTest(FirefoxTest):
+    """An add-on's own pages and workers see Firefox's navigator (dubna#89).
+    Web pages, also one in a frame of the add-on's page, content scripts and
+    every request's User-Agent header keep Chromium's."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>'),
+        '/frame': (200, {'Content-Type': 'text/html'},
+                   b'<script>parent.postMessage(navigator.userAgent, "*")</script>'),
+        '/from-page': (200, {'Content-Type': 'text/plain'}, b'page'),
+        '/from-worker': (200, {'Content-Type': 'text/plain'}, b'worker'),
+    }
+
+    def test_navigator(self):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['http://example.com/*'],
+                'content_scripts': [{'matches': ['http://example.com/page'],
+                                     'js': ['content.js']}],
+            },
+            background=JS("""async function background() {
+              const describe = ({userAgent, appVersion, vendor, productSub, oscpu, buildID}) =>
+                ({userAgent, appVersion, vendor, productSub, oscpu, buildID});
+              const blank = document.createElement("iframe");
+              document.body.append(blank);
+              const web = document.createElement("iframe");
+              const inFrame = new Promise(resolve => {
+                addEventListener("message", event => resolve(event.data), {once: true});
+              });
+              web.src = "http://example.com/frame";
+              document.body.append(web);
+              const inWorker = await new Promise(resolve => {
+                new Worker("worker.js").onmessage = event => resolve(event.data);
+              });
+              await fetch("http://example.com/from-page");
+              browser.test.sendMessage("navigators", {
+                page: describe(navigator),
+                blank: describe(blank.contentWindow.navigator),
+                data: ["userAgentData" in navigator,
+                       "userAgentData" in blank.contentWindow.navigator],
+                worker: inWorker,
+                frame: await inFrame,
+              });
+            }"""),
+            files={
+                'worker.js': """(async () => {
+                  // Only the request's header counts, not its answer.
+                  await fetch("http://example.com/from-worker").catch(() => {});
+                  postMessage([navigator.userAgent, navigator.appVersion,
+                               "userAgentData" in navigator]);
+                })();""",
+                'content.js': 'browser.test.sendMessage("content", navigator.userAgent);',
+            })
+        extension.startup()
+        found = extension.await_message('navigators')
+        page = found['page']
+        self.assertRegex(page['userAgent'],
+                         r'^Mozilla/5\.0 \([^)]*; rv:(\d+)\.0\) Gecko/20100101 Firefox/\1\.0$')
+        self.assertRegex(page['appVersion'], r'^5\.0 \(\w+\)$')
+        self.assertIn(page['oscpu'], page['userAgent'])
+        self.assertEqual((page['vendor'], page['productSub'], page['buildID']),
+                         ('', '20100101', '20181001000000'))
+        self.assertEqual(found['blank'], page)
+        self.assertEqual(found['data'], [False, False])
+        self.assertEqual(found['worker'], [page['userAgent'], page['appVersion'], False])
+
+        tab = self.open_tab('http://example.com/page')
+        chromium = tab.eval('navigator.userAgent')
+        self.assertIn(' Chrome/', chromium)
+        self.assertEqual(extension.await_message('content'), chromium)
+        self.assertEqual(found['frame'], chromium)
+        for path in ('/page', '/frame', '/from-page', '/from-worker'):
+            self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
+        self.browser.close_target(tab)
+        extension.unload()
+
+
+class FirefoxSidebarWebsiteTest(FirefoxTest):
+    """A website in a Firefox add-on's sidebar (zakius/dubna#392), and the
+    sidebar that is back after a restart."""
+
+    # A page of localhost is a secure context, which mediaDevices needs.
+    hosts = ('localhost', 'example.com')
+    browser_args = ('--use-fake-device-for-media-stream',)
+
+    @staticmethod
+    def login(headers):
+        if headers.get('Authorization') == 'Basic ' + base64.b64encode(b'user:pass').decode():
+            return 200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><title>Logged in</title>'
+        return 401, {'WWW-Authenticate': 'Basic realm="sidebar"'}, b''
+
+    routes = {**{path: (200, {'Content-Type': 'text/html'},
+                        b'<!DOCTYPE html><a id="same" href="/second">same host</a> '
+                        b'<a id="other" href="http://example.com/tab">other host</a>')
+                 for path in ('/first', '/second', '/tab')},
+              '/login': login}
+
+    def load(self, **options):
+        extension = self.load_extension(
+            manifest={'sidebar_action': {'default_panel': 'panel.html', 'open_at_install': False}},
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'},
+            **options)
+        extension.startup()
+        return extension
+
+    def open_sidebar(self, extension):
+        """The add-on's page in its sidebar, which opens."""
+        head.show_sidebar(self, extension)
+        page = self.browser.page(f'chrome-extension://{extension.id}/panel.html')
+        page.wait_loaded('the sidebar', gesture=False)
+        return page
+
+    def urls(self):
+        return [target['url'] for target in self.browser.targets()]
+
+    def wait_url(self, page, url):
+        """Waits until `page`, which stays the same target, is at `url`."""
+        wait_for(lambda: any(t['id'] == page.id and t['url'] == url
+                             for t in self.browser.targets()), what=f'{url} in the sidebar')
+        page.wait_loaded(url, gesture=False)
+
+    def test_website(self):
+        extension = self.load()
+        panel = f'chrome-extension://{extension.id}/panel.html'
+        page = self.open_sidebar(extension)
+
+        # As Firefox: a location change stays in the sidebar.
+        page.eval("void (location.href = 'http://localhost/first')", gesture=False)
+        self.wait_url(page, 'http://localhost/first')
+
+        # An ordinary page, without anything of the add-on's.
+        self.assertFalse(page.eval('!!globalThis.chrome?.runtime?.id || !!globalThis.browser?.runtime?.id',
+                                   gesture=False))
+        self.assertEqual(page.eval("""navigator.mediaDevices.getUserMedia({audio: true})
+            .then(() => 'allowed', error => error.name)""", gesture=False), 'NotAllowedError')
+
+        # A link to the same host stays, and one to another opens a tab, but
+        # only from a click of the user.
+        head.click_in_sidebar(self, page, '#same')
+        self.wait_url(page, 'http://localhost/second')
+        page.eval("document.querySelector('#other').click()", gesture=False)
+        time.sleep(1)
+        self.assertNotIn('http://example.com/tab', self.urls())
+        head.click_in_sidebar(self, page, '#other')
+        tab = self.browser.page('http://example.com/tab')
+        self.assertIn('http://localhost/second', self.urls())
+        self.browser.close_target(tab)
+
+        # And back to the add-on's own page, with its APIs.
+        page.back(2)
+        self.wait_url(page, panel)
+        self.assertEqual(page.eval('browser.runtime.id', gesture=False), extension.id)
+        page.close()
+        extension.unload()
+
+    def test_login(self):
+        extension = self.load()
+        page = self.open_sidebar(extension)
+        page.eval("void (location.href = 'http://localhost/login')", gesture=False)
+        head.log_in(self, 'user', 'pass')
+        self.wait_url(page, 'http://localhost/login')
+        wait_for(lambda: page.eval('document.title', gesture=False) == 'Logged in',
+                 what='the page behind the login')
+        page.close()
+        extension.unload()
+
+    def test_private_window(self):
+        """A website has the private window's cookies, not the normal ones, and
+        the add-on's own page is back in the normal profile."""
+        tab = self.open_tab('http://localhost/first')
+        tab.eval("document.cookie = 'window=normal'")
+        extension = self.load(incognito_override='spanning')
+        private = head.open_private_window(self)
+        page = self.open_sidebar(extension)
+        page.eval("void (location.href = 'http://localhost/second')", gesture=False)
+        page.close()
+        # The sidebar opens anew, with another target.
+        website = self.browser.page('http://localhost/second')
+        website.wait_loaded('the website', gesture=False)
+        self.assertEqual(website.eval('document.cookie', gesture=False), '')
+        self.assertTrue(head.sidebar_is_open(self))
+        website.close()
+
+        background = self.browser.extension_background(extension.id)
+        background.eval("browser.sidebarAction.setPanel({panel: 'panel.html?again'})")
+        background.close()
+        page = self.browser.page('panel.html?again')
+        page.wait_loaded("the add-on's page", gesture=False)
+        self.assertFalse(page.eval('browser.extension.inIncognitoContext', gesture=False))
+        page.close()
+
+        head.close_window(self, head.window_of(self, private))
+        self.browser.close_target(tab)
+        extension.unload()
+
+    def test_restart(self):
+        extension = self.load(use_addon_manager='permanent')
+        self.assertFalse(head.sidebar_is_open(self))
+        self.open_sidebar(extension).close()
+        self.restart_from_profile()
+        head.wait_sidebar(self, extension)
+
+        # One that the user closed stays closed.
+        head.hide_sidebar(self)
+        self.restart_from_profile()
+        self.browser.extension_background(extension.id).close()
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        extension.unload()
+
+
+
+class FirefoxBookmarkManagerMenuTest(FirefoxTest):
+    """A Firefox add-on's bookmark items in the context menu of the bookmark
+    manager, chrome://bookmarks, which its page draws itself (oganesson#104):
+    for one bookmark or folder, in the list and in the folder tree. A submenu's
+    items follow its title. The events come as on the bookmark bar."""
+
+    BACKGROUND = JS("""async function background() {
+      const {bookmarks, menus} = browser;
+      const parentId = "toolbar_____";
+      const folder = await bookmarks.create({parentId, title: "Menu folder"});
+      await bookmarks.create({parentId, title: "Menu bookmark", url: "https://example.com/"});
+      const event = (...args) => browser.test.sendMessage("event", args);
+      menus.onShown.addListener(info => event("shown", info.contexts, info.bookmarkId));
+      menus.onClicked.addListener((info, tab) =>
+        event("clicked", info.menuItemId, info.bookmarkId, info.checked, tab === undefined));
+      menus.onHidden.addListener(() => event("hidden"));
+      const contexts = ["bookmark"];
+      menus.create({id: "parent", title: "Add-on <b>menu</b>", contexts});
+      menus.create({parentId: "parent", id: "keep", type: "checkbox", checked: true,
+                    title: "Keep", contexts});
+      menus.create({parentId: "parent", id: "line", type: "separator", contexts});
+      menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts},
+                   () => browser.test.sendMessage("ready", folder.id));
+    }""")
+    LABELS = ['Add-on <b>menu</b>', 'Keep', 'Off']
+
+    def test_items(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['menus', 'bookmarks']}, background=self.BACKGROUND)
+        extension.startup()
+        folder_id = extension.await_message('ready')
+        page = self.open_tab('chrome://bookmarks/?id=1')
+
+        def row(title):
+            return find(f'el => el.tagName == "BOOKMARKS-ITEM" && el.item_?.title == "{title}"')
+        folder, bookmark = row('Menu folder'), row('Menu bookmark')
+        for node in (folder, bookmark):
+            wait_for(lambda node=node: page.eval(f'!!{node}'), what='the row in the bookmark manager')
+
+        self.assertEqual(open_webui_context_menu(page, folder)[-3:], self.LABELS)
+        self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], folder_id])
+        self.assertEqual(
+            page.eval(f'[...{OPEN_MENU}.querySelectorAll("button")].slice(-3)'
+                      '.map(b => [b.disabled, b.getAttribute("aria-checked")])'),
+            [[True, None], [False, 'true'], [True, None]])
+        close_webui_context_menu(page, 'Keep')
+        self.assertEqual(extension.await_message('event'),
+                         ['clicked', 'keep', folder_id, False, True])
+        self.assertEqual(extension.await_message('event'), ['hidden'])
+
+        # The folder tree, with Firefox's ID for the bookmark bar's folder.
+        bar = find('el => el.tagName == "BOOKMARKS-FOLDER-NODE" && el.item_?.legacyId == 1')
+        labels = open_webui_context_menu(page, f'{bar}.shadowRoot.querySelector("#container")')
+        self.assertEqual(labels[-3:], self.LABELS)
+        self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], 'toolbar_____'])
+        close_webui_context_menu(page)
+        self.assertEqual(extension.await_message('event'), ['hidden'])
+
+        # Two selected rows: no items, as in Firefox.
+        click_in(page, folder)
+        page.eval(f'{bookmark}.dispatchEvent(new MouseEvent('
+                  '"click", {ctrlKey: true, bubbles: true, composed: true}))')
+        self.assertNotIn('Keep', open_webui_context_menu(page, folder))
+        close_webui_context_menu(page)
+
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxDownloadsStoreTest(FirefoxTest):
+    """downloads.download() with `cookieStoreId` and `incognito`, and the
+    cookieStoreId of a DownloadItem (dubna#394): a download has the cookies of
+    its container or of private windows, also when it goes on or starts again."""
+
+    prefs = {'download': {'prompt_for_download': False}}
+    stores = ('firefox-default', 'firefox-private', 'firefox-container-1')
+    # The Cookie header of each request, by path.
+    sent = {'/cookies': [], '/broken': [], '/stalled': []}
+    # Ends the response that stalls.
+    stop = threading.Event()
+
+    def cookies(headers):
+        """The request's cookies, and one of the server's."""
+        cookie = headers.get('Cookie', '')
+        FirefoxDownloadsStoreTest.sent['/cookies'].append(cookie)
+        return 200, {'Content-Type': 'text/plain', 'Set-Cookie': 'server=1'}, cookie.encode()
+
+    def broken(headers):
+        """The first response ends early, and the next one is whole."""
+        sent = FirefoxDownloadsStoreTest.sent['/broken']
+        sent.append(headers.get('Cookie', ''))
+        length = {'Content-Length': '8'} if len(sent) == 1 else {}
+        return 200, {'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff',
+                     **length}, iter([b'part' if len(sent) == 1 else b'complete'])
+
+    def stalled(headers):
+        """The first response never ends, and the next one is whole."""
+        sent = FirefoxDownloadsStoreTest.sent['/stalled']
+        sent.append(headers.get('Cookie', ''))
+
+        def body():
+            yield b'part'
+            FirefoxDownloadsStoreTest.stop.wait()
+        return 200, {'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff'
+                     }, body() if len(sent) == 1 else b'complete'
+
+    routes = {'/cookies': cookies, '/broken': broken, '/stalled': stalled}
+
+    BACKGROUND = JS('''function background() {
+        const created = {};
+        browser.downloads.onCreated.addListener(item => { created[item.id] = item; });
+        const calls = {
+            created: id => created[id],
+            blob: (text, options) => browser.downloads.download(
+                {...options, url: URL.createObjectURL(new Blob([text]))}),
+            setCookie: details => browser.cookies.set(details),
+            cookies: async storeId => (await browser.cookies.getAll({storeId}))
+                .map(({name, value}) => `${name}=${value}`).sort(),
+        };
+        browser.test.onMessage.addListener(async (name, ...args) => {
+            try {
+                const call = calls[name] || browser.downloads[name];
+                browser.test.sendMessage("result", {result: await call(...args)});
+            } catch (error) {
+                browser.test.sendMessage("result", {error: error.message});
+            }
+        });
+        browser.test.sendMessage("ready");
+    }''')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop.set()
+        super().tearDownClass()
+
+    def load(self, *permissions, **options):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads', *permissions]},
+            background=self.BACKGROUND, **options)
+        extension.startup()
+        extension.await_message('ready')
+        return extension
+
+    def load_with_cookies(self, **options):
+        """An add-on with the cookies permission, and a cookie in each store
+        that it reaches, `store`, whose value is the store's ID."""
+        extension = self.load('cookies', 'http://127.0.0.1/*', **options)
+        reached = self.stores if 'incognito_override' in options else (
+            'firefox-default', 'firefox-container-1')
+        for store in reached:
+            self.call(extension, 'setCookie', {
+                'url': 'http://127.0.0.1/', 'name': 'store', 'value': store, 'storeId': store,
+                # So that they outlive a restart.
+                'expirationDate': time.time() + 3600})
+        return extension
+
+    def answer(self, extension, name, *args):
+        extension.send_message(name, *args)
+        return extension.await_message('result')
+
+    def call(self, extension, name, *args):
+        answer = self.answer(extension, name, *args)
+        self.assertNotIn('error', answer)
+        return answer.get('result')
+
+    def wait_state(self, extension, download_id, state):
+        def item():
+            [found] = self.call(extension, 'search', {'id': download_id})
+            return found['state'] == state and found
+        return wait_for(item, what=f'the download to be {state}')
+
+    def test_stores(self):
+        extension = self.load_with_cookies(incognito_override='spanning')
+        # Without other tests' downloads.
+        self.call(extension, 'erase', {})
+        url = self.server.url('/cookies')
+        downloads = {}
+        # Regular and private downloads in turn: no two may have the same ID.
+        for options, store in (
+                ({}, 'firefox-default'),
+                ({'incognito': True}, 'firefox-private'),
+                ({'cookieStoreId': 'firefox-container-1'}, 'firefox-container-1'),
+                ({'incognito': True, 'cookieStoreId': 'firefox-private'}, 'firefox-private'),
+                ({'incognito': False, 'cookieStoreId': 'firefox-default'}, 'firefox-default')):
+            with self.subTest(options=options):
+                download_id = self.call(extension, 'download', {'url': url, **options})
+                self.assertNotIn(download_id, downloads)
+                downloads[download_id] = store
+                if store == 'firefox-private':
+                    # Chromium always asks there.
+                    self.browser.answer_save_dialog()
+                item = self.wait_state(extension, download_id, 'complete')
+                self.assertIn(f'store={store}', Path(item['filename']).read_text())
+                created = self.call(extension, 'created', download_id)
+                for found in (created, item):
+                    self.assertEqual((found['cookieStoreId'], found['incognito']),
+                                     (store, store == 'firefox-private'))
+        for store in self.stores:
+            found = self.call(extension, 'search', {'cookieStoreId': store})
+            self.assertEqual({item['id'] for item in found},
+                             {i for i, of in downloads.items() if of == store})
+            # The server's cookie went to the download's store.
+            self.assertEqual(self.call(extension, 'cookies', store),
+                             ['server=1', f'store={store}'])
+        # The other stores' downloads stay when the container's go.
+        erased = self.call(extension, 'erase', {'cookieStoreId': 'firefox-container-1'})
+        self.assertEqual(erased, [i for i, of in downloads.items() if of == 'firefox-container-1'])
+        self.assertEqual({item['id'] for item in self.call(extension, 'search', {})},
+                         set(downloads) - set(erased))
+        self.call(extension, 'erase', {})
+        extension.unload()
+
+    def test_errors(self):
+        url = self.server.url('/cookies')
+        no_access = 'private browsing access not allowed'
+        for permissions, options, incognito, cookie_store_id, error in (
+                ((), {}, False, 'firefox-default',
+                 'No permission for cookieStoreId: firefox-default'),
+                ((), {}, True, None, no_access),
+                # Private windows come before the permission.
+                ((), {}, True, 'firefox-container-1', no_access),
+                (('cookies',), {}, False, 'firefox-container-999',
+                 'No cookie store exists with ID firefox-container-999'),
+                (('cookies',), {}, False, 'other', 'Illegal cookieStoreId: other'),
+                (('cookies',), {}, False, 'firefox-private',
+                 'Illegal to set private cookieStoreId in a non-private window'),
+                (('cookies',), {'incognito_override': 'spanning'}, True, 'firefox-container-1',
+                 'Illegal to set non-private cookieStoreId in a private window')):
+            with self.subTest(error=error, cookie_store_id=cookie_store_id):
+                extension = self.load(*permissions, **options)
+                details = {'url': url, 'incognito': incognito}
+                if cookie_store_id:
+                    details['cookieStoreId'] = cookie_store_id
+                self.assertEqual(self.answer(extension, 'download', details), {'error': error})
+                self.assertEqual(self.call(extension, 'search', {'url': url}), [])
+                extension.unload()
+
+    def test_resume_in_container(self):
+        extension = self.load_with_cookies()
+        download_id = self.call(extension, 'download', {
+            'url': self.server.url('/broken'), 'cookieStoreId': 'firefox-container-1'})
+        self.wait_state(extension, download_id, 'interrupted')
+        self.call(extension, 'resume', download_id)
+        item = self.wait_state(extension, download_id, 'complete')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'complete')
+        self.assertEqual(item['cookieStoreId'], 'firefox-container-1')
+        self.assertGreater(len(self.sent['/broken']), 1)
+        for cookie in self.sent['/broken']:
+            self.assertIn('store=firefox-container-1', cookie)
+        extension.unload()
+
+    def test_retry_in_container(self):
+        """Retry in chrome://downloads starts a new download, in the same
+        container."""
+        extension = self.load_with_cookies()
+        url = self.server.url('/stalled')
+        cancelled = self.call(extension, 'download', {
+            'url': url, 'cookieStoreId': 'firefox-container-1'})
+        wait_for(lambda: self.sent['/stalled'], what='the first request')
+        self.call(extension, 'cancel', cancelled)
+        page = self.open_tab('chrome://downloads/')
+        retry = f"""[...document.querySelector('downloads-manager').shadowRoot
+            .querySelectorAll('downloads-item')].find(item => item.data?.url === {json.dumps(url)})
+            ?.shadowRoot.querySelector('#retry:not([hidden])')"""
+        wait_for(lambda: page.eval(f'!!({retry})'), what='Retry')
+        page.eval(f'({retry}).click()')
+        items = wait_for(
+            lambda: [item for item in self.call(extension, 'search', {'url': url})
+                     if item['id'] != cancelled and item['state'] == 'complete'],
+            what='the new download')
+        self.assertEqual([item['cookieStoreId'] for item in items], ['firefox-container-1'])
+        self.assertIn('store=firefox-container-1', self.sent['/stalled'][1])
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_blob(self):
+        """A blob: URL of the add-on's page, in stores that aren't the page's."""
+        extension = self.load_with_cookies(incognito_override='spanning')
+        for options in ({}, {'incognito': True}, {'cookieStoreId': 'firefox-container-1'}):
+            with self.subTest(options=options):
+                download_id = self.call(extension, 'blob', 'text of the blob', options)
+                if options.get('incognito'):
+                    self.browser.answer_save_dialog()
+                item = self.wait_state(extension, download_id, 'complete')
+                self.assertEqual(Path(item['filename']).read_text(), 'text of the blob')
+        extension.unload()
+
+    def test_store_after_a_restart(self):
+        extension = self.load_with_cookies(use_addon_manager='permanent')
+        # Without other tests' downloads.
+        self.call(extension, 'erase', {})
+        for store in ('firefox-default', 'firefox-container-1'):
+            download_id = self.call(extension, 'download', {
+                'url': self.server.url('/cookies'), 'cookieStoreId': store})
+            self.wait_state(extension, download_id, 'complete')
+        # The history writes its changes after a while.
+        time.sleep(2)
+        self.restart_browser()
+        extension.await_message('ready')
+        found = wait_for(lambda: (items := self.call(extension, 'search', {})) and len(items) == 2
+                         and items, what='the downloads of the last run')
+        self.assertEqual({item['cookieStoreId'] for item in found},
+                         {'firefox-default', 'firefox-container-1'})
+        [item] = self.call(extension, 'search', {'cookieStoreId': 'firefox-container-1'})
+        self.assertIn('store=firefox-container-1', Path(item['filename']).read_text())
+        extension.unload()
+
+
+class FirefoxDevToolsTest(FirefoxTest):
+    """A Firefox add-on's devtools page gets Firefox's forms (dubna#252): the
+    promise of inspectedWindow.eval() is of [result, error] also when the code
+    throws, a panel's path is relative to the page that creates it, as HackBar's
+    is, and the light theme is "light". A Chrome extension keeps Chromium's.
+    The ports of Firefox's browser_ext_devtools_*.js cover the rest."""
+
+    hosts = ('mochi.test',)
+    routes = head_devtools.ROUTES
+    FILES = {
+        'devtools/page.html': head_devtools.create_page('page.js'),
+        'devtools/page.js': JS("""async function() {
+          const {inspectedWindow, panels} = chrome.devtools;
+          chrome.test.sendMessage("forms", [
+            await inspectedWindow.eval("1 + 1"),
+            await inspectedWindow.eval("throw 1").then(
+                result => result[1].isException, () => "rejects"),
+            panels.themeName,
+            typeof panels.onThemeChanged,
+          ]);
+          await panels.create("Forms", "", "panel.html");
+          chrome.test.sendMessage("created");
+        }"""),
+        'devtools/panel.html': head_devtools.create_page('/panel.js'),
+        'panel.html': head_devtools.create_page('/panel.js'),
+        'panel.js': 'chrome.test.sendMessage("panel", location.pathname);',
+    }
+
+    def check_forms(self, extension, forms, panel):
+        tab = self.open_tab('http://mochi.test:8888/')
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        toolbox.switch_theme('light')
+        toolbox.close()
+
+        extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        self.assertEqual(extension.await_message('forms'), forms)
+        extension.await_message('created')
+        toolbox.select(toolbox.extension_panels(extension)[0])
+        self.assertEqual(extension.await_message('panel'), panel)
+
+        toolbox.close()
+        extension.unload()
+        self.browser.close_target(tab)
+
+    def test_firefox_add_on(self):
+        self.check_forms(
+            self.load_extension(manifest={'devtools_page': 'devtools/page.html'},
+                                files=self.FILES),
+            [[2, None], True, 'light', 'object'], '/devtools/panel.html')
+
+    def test_chrome_extension(self):
+        self.check_forms(
+            self.load_extension(files={
+                **self.FILES,
+                'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                                  'version': '1', 'devtools_page': 'devtools/page.html'},
+            }),
+            [2, 'rejects', 'default', 'undefined'], '/panel.html')
+
+    # A devtools page whose two panels have one title, and which inspects an
+    # object of the page and then an element of it.
+    PANELS_FILES = {
+        'page.html': head_devtools.create_page('page.js'),
+        'page.js': JS("""async function() {
+          const {inspectedWindow, panels} = chrome.devtools;
+          panels.onThemeChanged?.addListener(
+            name => chrome.test.sendMessage("page theme", name));
+          for (const name of ["first", "second"]) {
+            await new Promise(resolve =>
+              panels.create("Same title", "", `panel.html?${name}`, resolve));
+          }
+          chrome.test.sendMessage("created");
+          const inspect = expression => new Promise(resolve =>
+            inspectedWindow.eval(`inspect(${expression}); 1`, resolve));
+          await inspect("({inspected: 1})");
+          await inspect("document.body");
+          chrome.test.sendMessage("inspected");
+        }"""),
+        'panel.html': head_devtools.create_page('panel.js'),
+        'panel.js': JS("""function() {
+          const {panels} = chrome.devtools;
+          panels.onThemeChanged?.addListener(name => chrome.test.sendMessage(
+            `panel theme ${location.search}`, [name, panels.themeName]));
+          chrome.test.sendMessage("panel", location.search);
+        }"""),
+    }
+
+    def test_started_with_devtools_open(self):
+        """dubna#402: a Firefox add-on that starts while DevTools is open is in
+        it, each of its panels shows and hears of a new theme as its devtools
+        page does, and inspect() shows an object in the console and an element
+        in Elements. A Chrome extension that starts then isn't in DevTools."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        toolbox.switch_theme('light')
+        toolbox.select('network')
+        self.assertFalse(toolbox.drawer_visible())
+        chrome_extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                              'version': '1', 'devtools_page': 'page.html'}})
+        chrome_extension.startup()
+        add_on = self.load_extension(manifest={'devtools_page': 'page.html'},
+                                     files=self.PANELS_FILES)
+        add_on.startup()
+
+        add_on.await_message('created')
+        self.assertEqual(toolbox.extension_panels(chrome_extension), [])
+        panels = toolbox.extension_panels(add_on)
+        self.assertEqual([toolbox.panel_title(panel) for panel in panels], ['Same title'] * 2)
+
+        add_on.await_message('inspected')
+        toolbox.wait_selected('elements')
+        wait_for(lambda: toolbox.selected_node() == 'BODY', what='the inspected element')
+        wait_for(toolbox.drawer_visible, what='the console to open')
+        self.assertEqual(toolbox.console_objects(), ['Object'])
+
+        shown = []
+        for panel in panels:
+            toolbox.select(panel)
+            shown.append(add_on.await_message('panel'))
+        self.assertEqual(sorted(shown), ['?first', '?second'])
+        toolbox.switch_theme('dark')
+        self.assertEqual(add_on.await_message('page theme'), 'dark')
+        for name in shown:
+            self.assertEqual(add_on.await_message(f'panel theme {name}'), ['dark', 'dark'])
+
+        toolbox.switch_theme('light')
+        self.assertEqual(add_on.await_message('page theme'), 'light')
+        for name in shown:
+            self.assertEqual(add_on.await_message(f'panel theme {name}'), ['light', 'light'])
+        toolbox.close()
+        add_on.unload()
+        chrome_extension.unload()
+        self.browser.close_target(tab)
+
+    def test_chrome_extension_panels(self):
+        """Chromium's way stays for a Chrome extension: the second panel with a
+        title is dropped, and inspect() of an object shows nothing."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                              'version': '1', 'devtools_page': 'page.html'}})
+        extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab, 'network')
+        extension.await_message('created')
+        extension.await_message('inspected')
+        toolbox.wait_selected('elements')
+        self.assertEqual(len(toolbox.extension_panels(extension)), 1)
+        self.assertEqual(toolbox.console_objects(), [])
+        self.assertFalse(toolbox.drawer_visible())
+
+        toolbox.close()
+        extension.unload()
+        self.browser.close_target(tab)
+
+
+class FirefoxMissingBackgroundTest(FirefoxTest):
+    """A background file that isn't in the package (zakius/dubna#401): the
+    add-on loads with a warning, and its other background scripts run, as in
+    Firefox. Chromium refuses a Chrome extension like this. The port
+    test_ext_background_file_invalid covers a missing page."""
+
+    def test_missing_script(self):
+        extension = self.load_extension(
+            manifest={'background': {'scripts': ['missing.js', 'there.js']}},
+            files={'there.js': 'browser.test.sendMessage("runs");'})
+        extension.startup()
+        extension.await_message('runs')
+        self.assertEqual(self.browser.install_warnings(extension.id),
+                         ["Could not load background script 'missing.js'."])
+        extension.unload()
+
+    def test_persistent_without_a_page(self):
+        extension = self.load_extension(
+            manifest={'background': {'scripts': [], 'persistent': False}})
+        extension.startup()
+        self.assertEqual(
+            self.browser.install_warnings(extension.id),
+            ['Reading manifest: Warning processing background: background.scripts is empty.'])
+        extension.unload()
+
+    def test_chrome_extension_refused(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'missing.js'}}})
+        # The test API goes before the worker, in a file of its own.
+        del extension.files['fxtest-worker.js']
+        with self.assertRaisesRegex(RuntimeError, 'Could not load background script'):
+            extension.startup()
+
+
+class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
+    """webRequest.getSecurityInfo() (dubna#404): what Firefox's own tests
+    (firefox/test_ext_webrequest_getSecurityInfo.py and _hsts.py) don't check,
+    the values themselves."""
+
+    valid_certificate = True
+    ERROR = {}
+
+    def openssl(self, *args):
+        return subprocess.run(['openssl', 'x509', '-in', self.certificate_file, *args],
+                              check=True, capture_output=True).stdout
+
+    def test_values(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', '*://example.com/*']},
+            background=JS('''function background() {
+              let last;
+              browser.webRequest.onHeadersReceived.addListener(async ({requestId}) => {
+                const all = await browser.webRequest.getSecurityInfo(
+                    requestId, {certificateChain: true, rawDER: true});
+                browser.test.sendMessage("info", all ?? null);
+                last = requestId;
+              }, {urls: ["*://example.com/*"], types: ["main_frame"]}, ["blocking"]);
+              browser.test.onMessage.addListener(async () => {
+                const late = await browser.webRequest.getSecurityInfo(last);
+                browser.test.sendMessage("late", late ?? null);
+              });
+            }'''))
+        extension.startup()
+        path = f'{head_mochitest.DIR}/file_sample.html'
+        page = self.open_tab(f'https://example.com{path}')
+        info = extension.await_message('info')
+        der = self.openssl('-outform', 'der')
+
+        def colons(digits):
+            return ':'.join(digits[i:i + 2] for i in range(0, len(digits), 2)).upper()
+
+        [certificate_info] = info.pop('certificates')
+        validity = certificate_info.pop('validity')
+        self.assertEqual(validity['end'] - validity['start'], 24 * 60 * 60 * 1000)
+        self.assertEqual(certificate_info, {
+            'subject': 'CN=example.com',
+            'issuer': 'CN=example.com',
+            'fingerprint': {'sha1': colons(hashlib.sha1(der).hexdigest()),
+                            'sha256': colons(hashlib.sha256(der).hexdigest())},
+            'serialNumber': colons(self.openssl('-serial', '-noout').decode().strip()
+                                   .removeprefix('serial=')),
+            'isBuiltInRoot': False,
+            'subjectPublicKeyInfoDigest': {
+                'sha256': head_mochitest.public_key_hash(self.certificate_file)},
+            'rawDER': list(der),
+        })
+        self.assertEqual(info.pop('protocolVersion'), 'TLSv1.3')
+        self.assertRegex(info.pop('cipherSuite'), '^TLS_(AES|CHACHA20)_')
+        self.assertIn(info.pop('secretKeyLength'), (128, 256))
+        self.assertIn(info.pop('keaGroupName'), ('x25519', 'mlkem768x25519'))
+        self.assertEqual(info.pop('signatureSchemeName'), 'RSA-PSS-SHA256')
+        # No hpkp and no usedPrivateDns: Chromium doesn't tell.
+        self.assertEqual(info, {
+            'state': 'secure', 'isExtendedValidation': False,
+            'certificateTransparencyStatus': 'not_applicable', 'hsts': False,
+            'usedEch': False, 'usedDelegatedCredentials': False, 'usedOcsp': False, **self.ERROR})
+
+        # A request that no listener holds any more has none.
+        extension.send_message('late')
+        self.assertIsNone(extension.await_message('late'))
+
+        self.load_url(page, f'http://example.com{path}')
+        self.assertEqual(extension.await_message('info'), {'state': 'insecure'})
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
+    """The same after a certificate error that was let pass."""
+
+    valid_certificate = False
+    ERROR = {'overridableErrorCategory': 'trust_error', 'isUntrusted': True}
+
+
+class FirefoxBrowsingDataTest(FirefoxTest):
+    """What Firefox's own tests of browsingData (dubna#405) don't check: form
+    data leaves the user's addresses alone, and the cache goes in the
+    containers too, whatever `since` says."""
+
+    # Helium saves no addresses by default.
+    prefs = {'autofill': {'profile_enabled': True}}
+
+    # The page's title says whether /cached was in the cache, and then it is.
+    routes = {
+        '/': (200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}, b"""<!doctype html>
+            <title>page</title><script>
+            fetch('/cached', {cache: 'only-if-cached', mode: 'same-origin'})
+              .then(() => 'cached', () => 'missing')
+              .then(async state => {
+                await (await fetch('/cached', {cache: 'reload'})).text();
+                document.title = state;
+              });
+            </script>"""),
+        '/cached': (200, {'Content-Type': 'text/plain', 'Cache-Control': 'max-age=3600'}, b'x'),
+    }
+
+    def addresses(self, page):
+        return page.eval('chrome.autofillPrivate.getAddressList().then(list => list.length)')
+
+    def test_form_data_keeps_addresses(self):
+        page = self.open_tab('chrome://settings/addresses')
+        wait_for(lambda: page.eval('!!chrome.autofillPrivate'), what='chrome.autofillPrivate')
+        # It refuses until the browser has loaded the addresses.
+        def saved():
+            if self.addresses(page):
+                return True
+            page.eval("""chrome.autofillPrivate.saveAddress({fields: [
+                {type: 'NAME_FULL', value: 'Marie Curie'},
+                {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
+                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]})""")
+            return False
+        wait_for(saved, interval=1, what='the saved address')
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData']},
+            background=JS("""async function background() {
+              await browser.browsingData.removeFormData({});
+              await browser.browsingData.remove({since: Date.now() - 3600000}, {formData: true});
+              browser.test.sendMessage("removed");
+            }"""))
+        extension.startup()
+        extension.await_message('removed')
+        page.call('Page.reload')
+        wait_for(lambda: page.eval('!!chrome.autofillPrivate'), what='chrome.autofillPrivate')
+        self.assertEqual(self.addresses(page), 1)
+        extension.unload()
+
+    def test_cache_of_containers(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData', 'cookies', 'tabs']},
+            background=JS("""async function background(url) {
+              const visit = async () => {
+                const {id} = await browser.tabs.create({url, cookieStoreId: "firefox-container-1"});
+                let title;
+                do {
+                  await new Promise(resolve => setTimeout(resolve, 50));
+                  title = (await browser.tabs.get(id)).title;
+                } while (title !== "cached" && title !== "missing");
+                await browser.tabs.remove(id);
+                return title;
+              };
+              const states = [await visit(), await visit()];
+              await browser.browsingData.removeCache({since: Date.now()});
+              states.push(await visit());
+              browser.test.sendMessage("states", states);
+            }""", json.dumps(self.server.url('/'))))
+        extension.startup()
+        self.assertEqual(extension.await_message('states'), ['missing', 'cached', 'missing'])
+        extension.unload()
+
+
+class FirefoxWindowOptionsTest(FirefoxTest):
+    """What the ports of Firefox's windows and webNavigation tests don't check
+    (dubna#399): allowScriptsToClose after the tab went to another page, which
+    Chromium's own rule refuses, the tab of a popup without a URL, and that
+    another add-on doesn't hear of an add-on's own pages."""
+
+    hosts = ('mochi.test',)
+    routes = {f'/{name}.html': (200, {'Content-Type': 'text/html'},
+                                f'<!DOCTYPE html><title>{name}</title>'.encode())
+              for name in ('first', 'second')}
+
+    def test_scripts_close_the_window_after_a_navigation(self):
+        extension = self.load_extension(background=JS("""function () {
+            browser.windows.onRemoved.addListener(id => browser.test.sendMessage("closed", id));
+            browser.test.onMessage.addListener(async options => {
+                browser.test.sendMessage("window", (await browser.windows.create(options)).id);
+            });
+        }"""))
+        extension.startup()
+        for allow in (False, True):
+            with self.subTest(allowScriptsToClose=allow):
+                extension.send_message({'url': 'http://mochi.test:8888/first.html',
+                                        'allowScriptsToClose': allow})
+                window = extension.await_message('window')
+                page = self.browser.page('/first.html')
+                page.wait_loaded('http://mochi.test:8888/first.html')
+                self.load_url(page, 'http://mochi.test:8888/second.html')
+                self.assertEqual(page.eval('history.length'), 2)
+                page.eval('setTimeout(() => window.close())')
+                if allow:
+                    self.assertEqual(extension.await_message('closed'), window)
+                else:
+                    time.sleep(1)
+                    self.assertEqual(page.eval('document.title'), 'second')
+                    self.browser.close_target(page)
+                    extension.await_message('closed')
+        extension.unload()
+
+    def test_popup_without_a_url_has_a_tab(self):
+        extension = self.load_extension(background=JS("""async function () {
+            const {id, type, tabs} = await browser.windows.create({type: "popup"});
+            browser.test.assertEq("popup", type, "a popup");
+            browser.test.assertEq(1, tabs.length, "with a tab");
+            await browser.windows.remove(id);
+            browser.test.sendMessage("done");
+        }"""))
+        extension.startup()
+        extension.await_message('done')
+        extension.unload()
+
+    def test_events_of_own_pages_only(self):
+        listen = """function () {
+            for (const event of ["onBeforeNavigate", "onDOMContentLoaded", "onCompleted"]) {
+                browser.webNavigation[event].addListener(({url}) => {
+                    if (url.endsWith("/page.html") || url.endsWith("/first.html")) {
+                        browser.test.sendMessage(event, new URL(url).pathname);
+                    }
+                });
+            }
+        }"""
+        own, other = [self.load_extension(manifest={'permissions': ['webNavigation']},
+                                          background=JS(listen),
+                                          files={'page.html': '<!DOCTYPE html><title>page</title>'})
+                      for _ in range(2)]
+        own.startup()
+        other.startup()
+        for url in (f'chrome-extension://{own.id}/page.html', 'http://mochi.test:8888/first.html'):
+            self.open_tab(url)
+        for event in ('onBeforeNavigate', 'onDOMContentLoaded', 'onCompleted'):
+            self.assertEqual(own.await_message(event), '/page.html')
+            self.assertEqual(own.await_message(event), '/first.html')
+            # The first that the other add-on hears of is the website's.
+            self.assertEqual(other.await_message(event), '/first.html')
+        own.unload()
+        other.unload()
+
+
+class FirefoxScriptingAnswersTest(FirefoxTest):
+    """A Firefox add-on gets Firefox's answers from the scripting API and from
+    testMatchOutcome() (dubna#400): a frame's result has the error that its
+    script threw, a registered script has a cssOrigin, an update may change its
+    world and leaves it persistent, a page that the add-on may not script gives
+    Firefox's error, and testMatchOutcome() takes includeOtherExtensions. A
+    Chrome extension of the same code keeps Chromium's. The ports of Firefox's
+    test_ext_scripting_*.js and test_ext_dnr_*.js cover the rest."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<p>page</p>')}
+    MANIFEST = {
+        'manifest_version': 3,
+        'permissions': ['scripting', 'declarativeNetRequest', 'declarativeNetRequestFeedback',
+                        'tabs'],
+        'host_permissions': ['http://127.0.0.1/*'],
+    }
+    BACKGROUND = JS("""async function() {
+      const {scripting, tabs, declarativeNetRequest: dnr} = chrome;
+      const error = call => Promise.resolve().then(call).then(() => null, e => e.message);
+      chrome.test.onMessage.addListener(async otherHost => {
+        const answers = {};
+        const [{id: tabId}] = await tabs.query({url: "http://127.0.0.1/*"});
+        const run = func => scripting.executeScript({target: {tabId}, func});
+        const [thrown] = await run(() => { throw new TypeError("thrown"); });
+        answers.error = "error" in thrown &&
+            [thrown.error instanceof TypeError, thrown.error.message, "result" in thrown];
+        const [rejected] = await run(
+            () => Promise.reject(new DOMException("gone", "AbortError")));
+        answers.domException = "error" in rejected && [rejected.error.name, rejected.error.message];
+        const [value] = await run(() => ({a: 1}));
+        answers.value = [value.result, "error" in value];
+
+        const script = {id: "a", matches: ["http://127.0.0.1/*"], js: ["script.js"]};
+        answers.cssOriginRefused = await error(
+            () => scripting.registerContentScripts([{...script, cssOrigin: "user"}])) !== null;
+        if (answers.cssOriginRefused) {
+          await scripting.registerContentScripts([script]);
+        }
+        await scripting.updateContentScripts([{id: "a", world: "MAIN"}]);
+        const [registered] = await scripting.getRegisteredContentScripts();
+        answers.registered = [registered.cssOrigin ?? null, registered.world,
+                              registered.persistAcrossSessions];
+        await scripting.unregisterContentScripts();
+
+        const other = await tabs.create({url: otherHost, active: false});
+        answers.noPermission = (await error(() => scripting.insertCSS(
+            {target: {tabId: other.id, allFrames: true}, css: "a {}"}))) ===
+                "Missing host permission for the tab or frames";
+        await tabs.remove(other.id);
+
+        await dnr.updateSessionRules({addRules: [
+            {id: 1, condition: {urlFilter: "blocked"}, action: {type: "block"}}]});
+        const request = {url: "http://127.0.0.1/blocked", type: "image"};
+        answers.matched = (await dnr.testMatchOutcome(request)).matchedRules;
+        answers.includeOtherRefused = await error(
+            () => dnr.testMatchOutcome(request, {includeOtherExtensions: true})) !== null;
+        chrome.test.sendMessage("answers", answers);
+      });
+      chrome.test.sendMessage("ready");
+    }""")
+
+    def answers(self, extension):
+        page = self.open_tab(self.server.url('/'))
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(self.server.url('/', host='localhost'))
+        answers = extension.await_message('answers')
+        extension.unload()
+        self.browser.close_target(page)
+        return answers
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files={'script.js': ''})
+        self.assertEqual(self.answers(extension), {
+            'error': [True, 'thrown', False],
+            'domException': ['AbortError', 'gone'],
+            'value': [{'a': 1}, False],
+            'cssOriginRefused': False,
+            'registered': ['user', 'MAIN', True],
+            'noPermission': True,
+            'matched': [{'ruleId': 1, 'rulesetId': '_session'}],
+            'includeOtherRefused': False,
+        })
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+            'script.js': '',
+        })
+        self.assertEqual(self.answers(extension), {
+            'error': False,
+            'domException': False,
+            'value': [{'a': 1}, False],
+            'cssOriginRefused': True,
+            'registered': [None, 'ISOLATED', False],
+            'noPermission': False,
+            'matched': [{'ruleId': 1, 'rulesetId': '_session'}],
+            'includeOtherRefused': True,
+        })
 
 
 if __name__ == '__main__':
