@@ -4055,27 +4055,58 @@ class RecordingSocksProxy:
         self.server.server_close()
 
 
+# An add-on that only watches the requests whose proxies another one chooses.
+PROXY_WATCHER_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxy watcher test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-watcher@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['webRequest', '<all_urls>'],
+    }),
+    'background.js': 'self.started = true;',
+}
+
+# Keeps the proxyInfo of each request in self.infos.
+RECORD_PROXY_INFO = """
+    self.infos = {};
+    for (const name of ['onBeforeRequest', 'onCompleted']) {
+        browser.webRequest[name].addListener(
+            ({url, proxyInfo}) => { self.infos[name + ' ' + new URL(url).pathname] = proxyInfo; },
+            {urls: ['http://same.test/*']});
+    }
+    0
+"""
+
+
 class FirefoxProxyLoginTest(BrowserTest):
     """The username, password, connectionIsolationKey, failoverTimeout and
-    proxyDNS of a proxy.onRequest answer. A SOCKS 5 proxy gets the login, and
-    no NetLog or webRequest listener does; connections with different logins or
-    isolation keys are never shared; a proxy that refused the login is tried
-    again after its failoverTimeout."""
+    proxyDNS of a proxy.onRequest answer. A SOCKS 5 proxy gets the login, the
+    NetLog doesn't, and webRequest gives all of it but the password to the
+    add-on that chose the proxy and nothing to another; connections with
+    different logins or isolation keys are never shared; a proxy that refused
+    the login is tried again after its failoverTimeout."""
 
     @classmethod
     def setUpClass(cls):
         cls.socks = RecordingSocksProxy()
         cls.http = RecordingProxy()
         cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-login-'))
-        xpi = cls.folder / 'add-on.xpi'
-        with zipfile.ZipFile(xpi, 'w') as archive:
-            for name, text in PROXY_AUTHORIZATION_ADD_ON.items():
-                archive.writestr(name, text)
-        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+
+        def unpacked(add_on, name):
+            xpi = cls.folder / f'{name}.xpi'
+            with zipfile.ZipFile(xpi, 'w') as archive:
+                for file, text in add_on.items():
+                    archive.writestr(file, text)
+            return unpack_xpi(xpi, cls.folder / name)
+
+        cls.unpacked = unpacked(PROXY_AUTHORIZATION_ADD_ON, 'chooser')
+        cls.watcher = unpacked(PROXY_WATCHER_ADD_ON, 'watcher')
         cls.net_log = cls.folder / 'net.json'
         # Only local.test resolves in the browser.
         cls.browser_args = (
-            f'--load-extension={cls.unpacked}', f'--log-net-log={cls.net_log}',
+            f'--load-extension={cls.unpacked},{cls.watcher}', f'--log-net-log={cls.net_log}',
             '--host-resolver-rules=MAP local.test 127.0.0.1, MAP *.test ~NOTFOUND')
         super().setUpClass()
 
@@ -4103,8 +4134,11 @@ class FirefoxProxyLoginTest(BrowserTest):
         return {'type': kind, 'host': '127.0.0.1', 'port': port, **options}
 
     def test_login_and_isolation_key(self):
-        self.background.eval("""self.infos = [], browser.webRequest.onCompleted.addListener(
-            details => { self.infos.push(details.proxyInfo); }, {urls: ['http://*.test/*']}), 0""")
+        watcher = self.browser.extension_background(extension_id(self.watcher))
+        self.addCleanup(watcher.close)
+        wait_for(lambda: watcher.eval('self.started === true'), what="the watcher's script")
+        for add_on in (self.background, watcher):
+            add_on.eval(RECORD_PROXY_INFO)
         one = {'username': 'one-secret-name', 'password': 'one-secret'}
         two = {'username': 'one-secret-name', 'password': 'two-secret'}
         key = {**one, 'connectionIsolationKey': 'key-secret'}
@@ -4116,7 +4150,10 @@ class FirefoxProxyLoginTest(BrowserTest):
                               ('b', {'connectionIsolationKey': 'b'}), ('none', {})):
             self.assertEqual(self.fetch(f'http://http.test/{path}', self.proxy('http', **options)),
                              'proxied', path)
-        infos = json.dumps(self.background.eval('self.infos'))
+        for add_on in (self.background, watcher):
+            wait_for(lambda: add_on.eval('"onCompleted /none" in self.infos'),
+                     what="the last request's proxyInfo")
+        infos, watched = self.background.eval('self.infos'), watcher.eval('self.infos')
 
         # The browser writes its NetLog in batches: more requests push the
         # first ones out.
@@ -4140,8 +4177,12 @@ class FirefoxProxyLoginTest(BrowserTest):
         http_connections = {connection for target, _, connection in self.http.requests
                             if target.startswith('http://http.test/')}
         self.assertEqual(len(http_connections), 3, self.http.requests)
-        self.assertIn('127.0.0.1', infos)
-        self.assertNotIn('-secret', infos)
+        plain = {'host': '127.0.0.1', 'port': self.socks.port, 'type': 'socks', 'proxyDNS': True}
+        for event in ('onBeforeRequest', 'onCompleted'):
+            self.assertEqual(infos[f'{event} /key'], {
+                **plain, 'username': 'one-secret-name', 'connectionIsolationKey': 'key-secret',
+                'proxyAuthorizationHeader': '', 'failoverTimeout': 10})
+            self.assertEqual(watched[f'{event} /key'], {**plain, 'username': ''})
         self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
 
     def test_refused_login_and_failover_timeout(self):
