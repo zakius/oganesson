@@ -10682,5 +10682,239 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDownloadsStoreTest(FirefoxTest):
+    """downloads.download() with `cookieStoreId` and `incognito`, and the
+    cookieStoreId of a DownloadItem (dubna#394): a download has the cookies of
+    its container or of private windows, also when it goes on or starts again."""
+
+    prefs = {'download': {'prompt_for_download': False}}
+    stores = ('firefox-default', 'firefox-private', 'firefox-container-1')
+    # The Cookie header of each request, by path.
+    sent = {'/cookies': [], '/broken': [], '/stalled': []}
+    # Ends the response that stalls.
+    stop = threading.Event()
+
+    def cookies(headers):
+        """The request's cookies, and one of the server's."""
+        cookie = headers.get('Cookie', '')
+        FirefoxDownloadsStoreTest.sent['/cookies'].append(cookie)
+        return 200, {'Content-Type': 'text/plain', 'Set-Cookie': 'server=1'}, cookie.encode()
+
+    def broken(headers):
+        """The first response ends early, and the next one is whole."""
+        sent = FirefoxDownloadsStoreTest.sent['/broken']
+        sent.append(headers.get('Cookie', ''))
+        length = {'Content-Length': '8'} if len(sent) == 1 else {}
+        return 200, {'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff',
+                     **length}, iter([b'part' if len(sent) == 1 else b'complete'])
+
+    def stalled(headers):
+        """The first response never ends, and the next one is whole."""
+        sent = FirefoxDownloadsStoreTest.sent['/stalled']
+        sent.append(headers.get('Cookie', ''))
+
+        def body():
+            yield b'part'
+            FirefoxDownloadsStoreTest.stop.wait()
+        return 200, {'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff'
+                     }, body() if len(sent) == 1 else b'complete'
+
+    routes = {'/cookies': cookies, '/broken': broken, '/stalled': stalled}
+
+    BACKGROUND = JS('''function background() {
+        const created = {};
+        browser.downloads.onCreated.addListener(item => { created[item.id] = item; });
+        const calls = {
+            created: id => created[id],
+            blob: (text, options) => browser.downloads.download(
+                {...options, url: URL.createObjectURL(new Blob([text]))}),
+            setCookie: details => browser.cookies.set(details),
+            cookies: async storeId => (await browser.cookies.getAll({storeId}))
+                .map(({name, value}) => `${name}=${value}`).sort(),
+        };
+        browser.test.onMessage.addListener(async (name, ...args) => {
+            try {
+                const call = calls[name] || browser.downloads[name];
+                browser.test.sendMessage("result", {result: await call(...args)});
+            } catch (error) {
+                browser.test.sendMessage("result", {error: error.message});
+            }
+        });
+        browser.test.sendMessage("ready");
+    }''')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stop.set()
+        super().tearDownClass()
+
+    def load(self, *permissions, **options):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads', *permissions]},
+            background=self.BACKGROUND, **options)
+        extension.startup()
+        extension.await_message('ready')
+        return extension
+
+    def load_with_cookies(self, **options):
+        """An add-on with the cookies permission, and a cookie in each store
+        that it reaches, `store`, whose value is the store's ID."""
+        extension = self.load('cookies', 'http://127.0.0.1/*', **options)
+        reached = self.stores if 'incognito_override' in options else (
+            'firefox-default', 'firefox-container-1')
+        for store in reached:
+            self.call(extension, 'setCookie', {
+                'url': 'http://127.0.0.1/', 'name': 'store', 'value': store, 'storeId': store,
+                # So that they outlive a restart.
+                'expirationDate': time.time() + 3600})
+        return extension
+
+    def answer(self, extension, name, *args):
+        extension.send_message(name, *args)
+        return extension.await_message('result')
+
+    def call(self, extension, name, *args):
+        answer = self.answer(extension, name, *args)
+        self.assertNotIn('error', answer)
+        return answer.get('result')
+
+    def wait_state(self, extension, download_id, state):
+        def item():
+            [found] = self.call(extension, 'search', {'id': download_id})
+            return found['state'] == state and found
+        return wait_for(item, what=f'the download to be {state}')
+
+    def test_stores(self):
+        extension = self.load_with_cookies(incognito_override='spanning')
+        # Without other tests' downloads.
+        self.call(extension, 'erase', {})
+        url = self.server.url('/cookies')
+        downloads = {}
+        # Regular and private downloads in turn: no two may have the same ID.
+        for options, store in (
+                ({}, 'firefox-default'),
+                ({'incognito': True}, 'firefox-private'),
+                ({'cookieStoreId': 'firefox-container-1'}, 'firefox-container-1'),
+                ({'incognito': True, 'cookieStoreId': 'firefox-private'}, 'firefox-private'),
+                ({'incognito': False, 'cookieStoreId': 'firefox-default'}, 'firefox-default')):
+            with self.subTest(options=options):
+                download_id = self.call(extension, 'download', {'url': url, **options})
+                self.assertNotIn(download_id, downloads)
+                downloads[download_id] = store
+                item = self.wait_state(extension, download_id, 'complete')
+                self.assertIn(f'store={store}', Path(item['filename']).read_text())
+                created = self.call(extension, 'created', download_id)
+                for found in (created, item):
+                    self.assertEqual((found['cookieStoreId'], found['incognito']),
+                                     (store, store == 'firefox-private'))
+        for store in self.stores:
+            found = self.call(extension, 'search', {'cookieStoreId': store})
+            self.assertEqual({item['id'] for item in found},
+                             {i for i, of in downloads.items() if of == store})
+            # The server's cookie went to the download's store.
+            self.assertEqual(self.call(extension, 'cookies', store),
+                             ['server=1', f'store={store}'])
+        # The other stores' downloads stay when the container's go.
+        erased = self.call(extension, 'erase', {'cookieStoreId': 'firefox-container-1'})
+        self.assertEqual(erased, [i for i, of in downloads.items() if of == 'firefox-container-1'])
+        self.assertEqual({item['id'] for item in self.call(extension, 'search', {})},
+                         set(downloads) - set(erased))
+        self.call(extension, 'erase', {})
+        extension.unload()
+
+    def test_errors(self):
+        url = self.server.url('/cookies')
+        no_access = 'private browsing access not allowed'
+        for permissions, options, incognito, cookie_store_id, error in (
+                ((), {}, False, 'firefox-default',
+                 'No permission for cookieStoreId: firefox-default'),
+                ((), {}, True, None, no_access),
+                # Private windows come before the permission.
+                ((), {}, True, 'firefox-container-1', no_access),
+                (('cookies',), {}, False, 'firefox-container-999',
+                 'No cookie store exists with ID firefox-container-999'),
+                (('cookies',), {}, False, 'other', 'Illegal cookieStoreId: other'),
+                (('cookies',), {}, False, 'firefox-private',
+                 'Illegal to set private cookieStoreId in a non-private window'),
+                (('cookies',), {'incognito_override': 'spanning'}, True, 'firefox-container-1',
+                 'Illegal to set non-private cookieStoreId in a private window')):
+            with self.subTest(error=error, cookie_store_id=cookie_store_id):
+                extension = self.load(*permissions, **options)
+                details = {'url': url, 'incognito': incognito}
+                if cookie_store_id:
+                    details['cookieStoreId'] = cookie_store_id
+                self.assertEqual(self.answer(extension, 'download', details), {'error': error})
+                self.assertEqual(self.call(extension, 'search', {'url': url}), [])
+                extension.unload()
+
+    def test_resume_in_container(self):
+        extension = self.load_with_cookies()
+        download_id = self.call(extension, 'download', {
+            'url': self.server.url('/broken'), 'cookieStoreId': 'firefox-container-1'})
+        self.wait_state(extension, download_id, 'interrupted')
+        self.call(extension, 'resume', download_id)
+        item = self.wait_state(extension, download_id, 'complete')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'complete')
+        self.assertEqual(item['cookieStoreId'], 'firefox-container-1')
+        self.assertGreater(len(self.sent['/broken']), 1)
+        for cookie in self.sent['/broken']:
+            self.assertIn('store=firefox-container-1', cookie)
+        extension.unload()
+
+    def test_retry_in_container(self):
+        """Retry in chrome://downloads starts a new download, in the same
+        container."""
+        extension = self.load_with_cookies()
+        url = self.server.url('/stalled')
+        cancelled = self.call(extension, 'download', {
+            'url': url, 'cookieStoreId': 'firefox-container-1'})
+        wait_for(lambda: self.sent['/stalled'], what='the first request')
+        self.call(extension, 'cancel', cancelled)
+        page = self.open_tab('chrome://downloads/')
+        retry = f"""[...document.querySelector('downloads-manager').shadowRoot
+            .querySelectorAll('downloads-item')].find(item => item.data?.url === {json.dumps(url)})
+            ?.shadowRoot.querySelector('#retry:not([hidden])')"""
+        wait_for(lambda: page.eval(f'!!({retry})'), what='Retry')
+        page.eval(f'({retry}).click()')
+        items = wait_for(
+            lambda: [item for item in self.call(extension, 'search', {'url': url})
+                     if item['id'] != cancelled and item['state'] == 'complete'],
+            what='the new download')
+        self.assertEqual([item['cookieStoreId'] for item in items], ['firefox-container-1'])
+        self.assertIn('store=firefox-container-1', self.sent['/stalled'][1])
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_blob(self):
+        """A blob: URL of the add-on's page, in stores that aren't the page's."""
+        extension = self.load_with_cookies(incognito_override='spanning')
+        for options in ({}, {'incognito': True}, {'cookieStoreId': 'firefox-container-1'}):
+            with self.subTest(options=options):
+                download_id = self.call(extension, 'blob', 'text of the blob', options)
+                item = self.wait_state(extension, download_id, 'complete')
+                self.assertEqual(Path(item['filename']).read_text(), 'text of the blob')
+        extension.unload()
+
+    def test_store_after_a_restart(self):
+        extension = self.load_with_cookies(use_addon_manager='permanent')
+        # Without other tests' downloads.
+        self.call(extension, 'erase', {})
+        for store in ('firefox-default', 'firefox-container-1'):
+            download_id = self.call(extension, 'download', {
+                'url': self.server.url('/cookies'), 'cookieStoreId': store})
+            self.wait_state(extension, download_id, 'complete')
+        # The history writes its changes after a while.
+        time.sleep(2)
+        self.restart_browser()
+        extension.await_message('ready')
+        found = wait_for(lambda: (items := self.call(extension, 'search', {})) and len(items) == 2
+                         and items, what='the downloads of the last run')
+        self.assertEqual({item['cookieStoreId'] for item in found},
+                         {'firefox-default', 'firefox-container-1'})
+        [item] = self.call(extension, 'search', {'cookieStoreId': 'firefox-container-1'})
+        self.assertIn('store=firefox-container-1', Path(item['filename']).read_text())
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
