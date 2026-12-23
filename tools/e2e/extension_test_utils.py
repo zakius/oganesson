@@ -145,6 +145,11 @@ TEST_API = r'''(() => {
     succeed(msg) {
       assertTrue(true, msg);
     },
+    // Without a gesture of its own: the message that asks for it brings one
+    // (FirefoxTest.send_message_with_user_input()).
+    withHandlingUserInput(callback) {
+      callback();
+    },
     assertTrue(value, msg) {
       assertTrue(value, msg);
     },
@@ -271,6 +276,30 @@ TEST_API = r'''(() => {
       }
       const run = () => executeScript.apply(this, args);
       return executeScript.call(this, ...(withTab ? [args[0]] : []), ours).then(run, run);
+    };
+  }
+  // And with scripting.executeScript(): first of the add-on's files, or in a
+  // call of its own before a function that uses browser.test.
+  const executeInjection = globalThis.browser?.scripting?.executeScript;
+  if (executeInjection) {
+    browser.scripting.executeScript = function (injection, ...rest) {
+      const {files, func, target, world, injectImmediately} = injection || {};
+      if (world === "MAIN") {
+        return executeInjection.call(this, injection, ...rest);
+      }
+      if (Array.isArray(files) && files.length) {
+        const withApi = {...injection, files: ["/%FILE%", ...files]};
+        return executeInjection.call(this, withApi, ...rest);
+      }
+      const run = () => executeInjection.call(this, injection, ...rest);
+      if (!/\bbrowser\.test\b/.test(String(func))) {
+        return run();
+      }
+      const ours = {target, files: ["/%FILE%"]};
+      if (injectImmediately !== undefined) {
+        ours.injectImmediately = injectImmediately;
+      }
+      return executeInjection.call(this, ours).then(run, run);
     };
   }
   // The background has loaded: a page's load event, or the end of a
@@ -562,6 +591,20 @@ class Extension:
         finally:
             self.test.browser.close_target(page)
 
+    def set_enabled(self, enabled):
+        """addon.disable() and addon.enable(): the user's switch in
+        chrome://extensions. An enabled add-on's background runs again: a
+        persistent one at once, an event page as wakeup_background() starts it."""
+        page = self.test.open_tab('chrome://extensions')
+        try:
+            page.eval(f'chrome.management.setEnabled({json.dumps(self.id)}, {json.dumps(enabled)})')
+        finally:
+            self.test.browser.close_target(page)
+        persistent = self.manifest['manifest_version'] == 2 and self.manifest.get(
+            'background', {}).get('persistent', True)
+        if enabled and 'background' in self.manifest and not persistent:
+            self.wakeup_background()
+
     def flush(self):
         """Waits until the background's reports so far are in the log: the
         page reports once more, and its reports come in order."""
@@ -744,6 +787,23 @@ class FirefoxTest(BrowserTest):
             self.extensions.remove(extension)
             self.unloaded.append(extension)
 
+    def restart_from_profile(self):
+        """restart_browser(), which starts the permanent add-ons from the
+        profile, as unpacked ones (location 4), the way installed add-ons
+        start: --load-extension would install them again, and an install drops
+        the content scripts an add-on has registered and what it changed in
+        its static declarativeNetRequest rulesets. The browser starts a
+        persistent background only; wakeup_background() starts an event page."""
+        self.browser.quit()
+        path = self.browser.profile / 'Default/Preferences'
+        prefs = json.loads(path.read_text())
+        for folder in self.permanent:
+            prefs['extensions']['settings'][extension_id(folder)]['location'] = 4
+        path.write_text(json.dumps(prefs))
+        self.browser.args = [arg for arg in self.browser.args
+                             if not arg.startswith('--load-extension=')]
+        self.browser.start()
+
     def check(self, passed, message, token=None):
         """An assertion of the add-on's (reported under `token`): a failed one
         fails the test when it ends, as in Firefox, which runs on and reports
@@ -784,6 +844,31 @@ class FirefoxTest(BrowserTest):
         target's own frames: an out-of-process frame is a target of its own."""
         page.call('Runtime.enable')
         self.watched.append(page)
+
+    def send_message_with_user_input(self, extension, done, *args):
+        """withHandlingUserInput(): `args` reach test.onMessage in the add-on's
+        background with a user gesture, and the user allows the prompt that the
+        add-on's permissions.request() shows, until the add-on sends the
+        message `done`."""
+        page = self.browser.extension_background(extension.id)
+        try:
+            page.eval(f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})')
+        finally:
+            page.close()
+
+        # The prompt ignores clicks for a moment after it shows (Chromium's
+        # InputEventActivationProtector), so Allow is clicked until then.
+        def answered():
+            self.read_reports()
+            if any(m and m[0] == done for m in extension.messages):
+                return True
+            buttons = [view for view in self.browser.views('MdTextButton', Text='Allow')
+                       if view.visible]
+            if buttons:
+                self.browser.click_view(buttons[0])
+            return False
+        wait_for(answered, interval=0.5, what=f'the message {done!r}')
+        return extension.await_message(done)
 
     def console_reports(self, page):
         """The reports in `page`'s console since the last call."""
