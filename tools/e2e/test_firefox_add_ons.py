@@ -6747,6 +6747,9 @@ class FirefoxXpiInstallTest(BrowserTest):
         self.assertEqual(info[0]['state'], 'ENABLED')
 
     def test_signed_theme(self):
+        # The other tests' tabs fill the tab strip, and with it the frame.
+        self.browser.quit()
+        self.browser.start()
         add_on = gecko_extension_id(THEME_GECKO_ID)
         self.browser.download(self.server.url('/'), '/theme.xpi')
 
@@ -9759,7 +9762,7 @@ class FirefoxHiddenTabsTest(FirefoxTest):
         self.browser.key('ctrl+shift+a')
         search = self.browser.page('chrome://tab-search.top-chrome')
         text = '''(function text(node) {
-            return [...(node.shadowRoot?.childNodes ?? []), ...node.childNodes]
+            return [...(node?.shadowRoot?.childNodes ?? []), ...(node?.childNodes ?? [])]
               .map(child => child.nodeType === Node.TEXT_NODE ? child.data : text(child)).join(' ');
           })(document.body)'''
         listed = wait_for(lambda: next((t for t in [search.eval(text)] if 'two page' in t), None),
