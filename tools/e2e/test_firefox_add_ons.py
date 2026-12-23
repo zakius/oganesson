@@ -9403,6 +9403,8 @@ class FirefoxReaderModeTest(FirefoxTest):
     mode (dubna#78): what the user sees, and that an add-on toggles it from a
     message's sender.tab, as Gesturefy does."""
 
+    # Without it, reader mode is off on the desktop (firefox_reader_mode.cc).
+    browser_args = (*FirefoxTest.browser_args, '--enable-dom-distiller')
     hosts = ('example.com',)
     routes = {'/article': (200, {'Content-Type': 'text/html'}, (
         b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
