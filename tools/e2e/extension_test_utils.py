@@ -633,9 +633,9 @@ class Extension:
             page.eval(f'chrome.management.setEnabled({json.dumps(self.id)}, {json.dumps(enabled)})')
         finally:
             self.test.browser.close_target(page)
-        persistent = self.manifest['manifest_version'] == 2 and self.manifest.get(
-            'background', {}).get('persistent', True)
-        if enabled and 'background' in self.manifest and not persistent:
+        persistent = self.manifest['manifest_version'] == 2 and (
+            self.manifest.get('background') or {}).get('persistent', True)
+        if enabled and self.has_background() and not persistent:
             self.wakeup_background()
 
     def flush(self):
@@ -815,6 +815,9 @@ class FirefoxTest(BrowserTest):
         self.browser.args = [*args, *urls]
         self.browser.start()
         self.browser.args = args  # A later restart doesn't open them again.
+        self.forget_temporary_extensions()
+
+    def forget_temporary_extensions(self):
         for extension in [e for e in self.extensions if not e.permanent]:
             extension.state = 'unloaded'
             self.extensions.remove(extension)
@@ -836,6 +839,7 @@ class FirefoxTest(BrowserTest):
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]
         self.browser.start()
+        self.forget_temporary_extensions()
 
     def check(self, passed, message, token=None):
         """An assertion of the add-on's (reported under `token`): a failed one
