@@ -9385,5 +9385,87 @@ class FirefoxSidebarOpenTest(FirefoxTest):
         extension.unload()
 
 
+THEME_ICONS_XPI = 'theme-icons@oganesson.test'
+THEME_ICONS_DARK = (0, 0, 192)
+THEME_ICONS_LIGHT = (200, 100, 0)
+
+
+def theme_icons_xpi():
+    """A .xpi whose theme_icons are a PNG for dark text and an SVG for light
+    text."""
+    files = {
+        'manifest.json': json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox theme_icons test add-on',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': THEME_ICONS_XPI}},
+            'browser_action': {
+                'default_title': 'Theme icons',
+                'theme_icons': [{'dark': 'dark.png', 'light': 'light.svg', 'size': 16},
+                                {'dark': 'dark.png', 'light': 'light.svg', 'size': 32}],
+            },
+        }),
+        'dark.png': colour_png(THEME_ICONS_DARK),
+        'light.svg': svg(THEME_ICONS_LIGHT),
+    }
+    return zipped(amo_signed(files, THEME_ICONS_XPI))
+
+
+class FirefoxThemeIconsTest(BrowserTest):
+    """The toolbar button of an installed .xpi with theme_icons shows the icon
+    named after the toolbar's text: the dark one on the light toolbar, and the
+    light one, an SVG, once a theme gives the toolbar light text. The
+    Extensions menu, which stays light, keeps the dark one."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-theme-icons-'))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (cls.folder / name).write_text(text)
+        cls.browser_args = (f'--load-extension={cls.folder}', signature_root_arg())
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/theme-icons.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
+                                 theme_icons_xpi()),
+        })
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    icon_color = FirefoxXpiSvgIconsTest.icon_color
+    page_icon_color = FirefoxXpiSvgIconsTest.page_icon_color
+
+    def test_theme_icons(self):
+        self.browser.download(self.server.url('/'), '/theme-icons.xpi')
+        self.browser.accept_install_prompt()
+        self.page_icon_color(gecko_extension_id(THEME_ICONS_XPI))  # Waits for the add-on.
+        self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_DARK)
+
+        background = self.browser.extension_background(extension_id(self.folder))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval("browser.theme.update({colors: {frame: '#101010', toolbar: '#202020',"
+                            " tab_background_text: '#ffffff'}})")
+            self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_LIGHT)
+
+            self.browser.click_view(self.browser.wait_view('ExtensionsToolbarButton'))
+            row = self.browser.wait_view('ExtensionsMenuButton',
+                                         Text='Firefox theme_icons test add-on')
+            icon = head.check_image(self, row)
+            wait_for(lambda: near(self.browser.pixel(*icon.center), THEME_ICONS_DARK),
+                     what="the menu's dark icon")
+            self.browser.key('Escape')
+
+            background.eval('browser.theme.reset()')
+            self.icon_color(THEME_ICONS_XPI, 'Theme icons', THEME_ICONS_DARK)
+        finally:
+            background.close()
+
+
 if __name__ == '__main__':
     unittest.main()
