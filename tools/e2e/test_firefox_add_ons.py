@@ -7189,5 +7189,134 @@ class FirefoxNotificationsTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxOpenPagesTest(FirefoxTest):
+    """A Firefox add-on's manifest content scripts run in the pages that are
+    open when it starts, as in Firefox (dubna#172)."""
+
+    hosts = ('example.com', 'other.example.com')
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!DOCTYPE html><p>page</p><iframe src="/frame"></iframe>'),
+        '/frame': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>frame</p>'),
+    }
+    # Each script adds its name to the page's <html>, which every world sees.
+    MARK = 'document.documentElement.dataset.ran = (document.documentElement.dataset.ran || "") + "%s ";'
+    RAN = 'document.documentElement.dataset.ran || ""'
+    COLOR = 'getComputedStyle(document.querySelector("p")).color'
+
+    def add_on(self, color='rgb(1, 2, 3)', **manifest):
+        matches = ['http://example.com/*']
+        return self.load_extension(
+            manifest={
+                'browser_specific_settings': {'gecko': {'id': 'open-pages@oganesson.test'}},
+                'content_scripts': [
+                    {'matches': matches, 'js': ['idle.js'], 'all_frames': True},
+                    {'matches': matches, 'js': ['end.js'], 'run_at': 'document_end'},
+                    {'matches': matches, 'js': ['start.js'], 'css': ['page.css'],
+                     'run_at': 'document_start'},
+                ],
+                **manifest,
+            },
+            files={
+                'start.js': self.MARK % 'start',
+                'end.js': self.MARK % 'end',
+                'idle.js': self.MARK % 'idle' + """
+                    globalThis.runs = (globalThis.runs || 0) + 1;
+                    browser.test.sendMessage(location.pathname, [runs, browser.runtime.id]);""",
+                'page.css': f'p {{ color: {color}; }}',
+            })
+
+    def test_start_and_update(self):
+        page = self.open_tab('http://example.com/page')
+        other = self.open_tab('http://other.example.com/page')
+
+        first = self.add_on()
+        first.startup()
+        self.assertEqual(first.await_message('/page'), [1, first.id])
+        self.assertEqual(first.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+        self.assertEqual(page.eval('frames[0].' + self.RAN), 'idle ')
+        self.assertEqual(page.eval(self.COLOR), 'rgb(1, 2, 3)')
+
+        # A page that loads later runs them once.
+        page.call('Page.reload')
+        self.assertEqual(first.await_message('/page'), [1, first.id])
+        self.assertEqual(first.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+
+        # An update: the new scripts run in a new world, and the old style
+        # sheet goes.
+        second = self.add_on(color='inherit', version='2.0')
+        second.startup()
+        self.assertEqual(second.await_message('/page'), [1, first.id])
+        self.assertEqual(second.await_message('/frame'), [1, first.id])
+        self.assertEqual(page.eval(self.RAN), 'start end idle start end idle ')
+        self.assertEqual(page.eval(self.COLOR), 'rgb(0, 0, 0)')
+        first.unload()
+
+        # Only where the add-on's patterns match.
+        self.assertEqual(other.eval(self.RAN), '')
+        second.unload()
+        self.browser.close_target(page)
+        self.browser.close_target(other)
+
+    def test_registered_scripts(self):
+        """Registering a script sends the page the add-on's scripts again:
+        none of them runs again there, nor does the new one."""
+        page = self.open_tab('http://example.com/page')
+        extension = self.add_on(permissions=['http://example.com/*'],
+                                background={'scripts': ['background.js']})
+        extension.files['background.js'] = """
+            browser.contentScripts.register({
+              matches: ["http://example.com/*"],
+              js: [{code: "document.documentElement.dataset.ran += 'registered ';"}],
+            }).then(() => browser.test.sendMessage("registered"));"""
+        extension.startup()
+        extension.await_message('registered')
+        extension.await_message('/page')
+        extension.await_message('/frame')
+        time.sleep(1)
+        self.assertEqual(page.eval(self.RAN), 'start end idle ')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_not_in_private_windows(self):
+        """An add-on without access to private windows stays out of the open
+        ones."""
+        opener = self.load_extension(
+            background="""browser.windows.create({incognito: true, url: "http://example.com/frame"});""",
+            incognito_override='spanning')
+        opener.startup()
+        private = self.browser.page('example.com/frame')
+        private.wait_loaded('the private page')
+        page = self.open_tab('http://example.com/page')
+        extension = self.add_on()
+        extension.startup()
+        extension.await_message('/page')
+        extension.await_message('/frame')
+        time.sleep(1)
+        self.assertEqual(private.eval(self.RAN), '')
+        extension.unload()
+        self.browser.close_target(private)
+        self.browser.close_target(page)
+        opener.unload()
+
+    def test_chrome_extension(self):
+        """A Chrome extension's scripts run only in pages that load later."""
+        page = self.open_tab('http://example.com/page')
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'content_scripts': [{'matches': ['http://example.com/page'],
+                                                   'js': ['idle.js']}]},
+            'idle.js': self.MARK % 'idle'})
+        extension.startup()
+        time.sleep(1)
+        self.assertEqual(page.eval(self.RAN), '')
+        page.call('Page.reload')
+        wait_for(lambda: page.eval(self.RAN) == 'idle ', what='the content script')
+        extension.unload()
+        self.browser.close_target(page)
+
+
 if __name__ == '__main__':
     unittest.main()
