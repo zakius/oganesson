@@ -1,8 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_sidebarAction_contextMenu.js.
 
-Firefox's sidebar opens as the add-on installs; here head.show_sidebar() opens
-it, and head.open_context_menu_in_sidebar() right-clicks in its page. The
+head.open_context_menu_in_sidebar() right-clicks in the sidebar's page. The
 port finds Firefox's own menu items by this browser's names for them. The
 add-on's code is Firefox's, as it is.
 
@@ -59,8 +58,8 @@ class SidebarActionContextMenuTest(head.ContextMenuTest):
   }'''))
         extension.startup()
         extension.await_message('menus-created')
-        head.show_sidebar(self, extension)
         extension.await_message('sidebar')
+        head.wait_sidebar(self, extension)
         return extension, self.browser.page(f'chrome-extension://{extension.id}/sidebar.html')
 
     def test_01_sidebar_contextmenu(self):

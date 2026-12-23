@@ -1,13 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_sidebarAction_browser_style.js.
 
-Firefox's sidebar opens as the add-on installs; here head.show_sidebar() opens
-it, from a page of the add-on's own, as it has no background. The new
-foreground tab is a new tab at about:blank (open_tab()). The add-ons' code is
-Firefox's, as it is.
+The new foreground tab is a new tab at about:blank (open_tab()). The add-ons'
+code is Firefox's, as it is.
 """
 
-from firefox import head
 from extension_test_utils import JS, FirefoxTest
 
 SIDEBAR_SCRIPT = JS('''function sidebarScript() {
@@ -56,7 +53,6 @@ class SidebarActionBrowserStyleTest(FirefoxTest):
         tab = self.open_tab('about:blank')
 
         extension.startup()
-        head.show_sidebar(self, extension)
         extension.await_message('sidebar-ready')
 
         extension.send_message('check-style', sidebar_action, assert_message)

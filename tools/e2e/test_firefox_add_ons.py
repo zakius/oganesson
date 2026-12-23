@@ -219,6 +219,8 @@ class FirefoxSidebarTest(BrowserTest):
         # The key is known: no "Unrecognized manifest key" warning.
         errors = self.browser.extension_errors(add_on)
         self.assertFalse([e for e in errors if 'sidebar_action' in e], errors)
+        # The browser started with the add-on, which doesn't open its sidebar.
+        self.assertFalse(head.sidebar_is_open(self))
         button = self.browser.toolbar_button(add_on)
         self.browser.click_view(button, button=3)
         item = wait_for(lambda: next((i for menu in self.browser.menus() for group in menu
@@ -9311,6 +9313,53 @@ class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
 
     prefs = {'helium': {'browser': {'layout': 2}}}
     tab_view = 'TabView'
+
+
+class FirefoxSidebarOpenTest(FirefoxTest):
+    """An add-on's sidebar opens when the add-on installs, and an update
+    leaves it open or closed."""
+
+    images = {'icon.svg': (0, 128, 0)}
+
+    def load(self, version):
+        return self.load_extension(
+            manifest={
+                'version': version,
+                'browser_specific_settings': {'gecko': {'id': 'sidebar-open@oganesson.test'}},
+                'sidebar_action': {'default_panel': 'panel.html', 'default_icon': 'icon.svg'},
+            },
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>',
+                   'icon.svg': svg(self.images['icon.svg'])})
+
+    def test_opens_at_install_without_the_focus(self):
+        tab = self.open_tab('about:blank')
+        wait_for(lambda: tab.eval('document.hasFocus()'), what='the tab to have the focus')
+        extension = self.load('1')
+        extension.startup()
+        head.wait_sidebar(self, extension)
+        # The header shows the SVG default_icon.
+        wait_for(lambda: head.sidebar_state(self, self.images)['icon'] == 'icon.svg',
+                 interval=0.2, what="the sidebar's icon")
+        self.assertTrue(tab.eval('document.hasFocus()'))
+        extension.unload()
+        self.browser.close_target(tab)
+
+    def test_update_leaves_the_sidebar_as_it_is(self):
+        extension = self.load('1')
+        extension.startup()
+        head.wait_sidebar(self, extension)
+        updated = self.load('2')
+        updated.startup()
+        head.wait_sidebar(self, updated)
+
+        head.hide_sidebar(self)
+        updated = self.load('3')
+        updated.startup()
+        # A sidebar that opened by mistake would take a moment.
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        updated.unload()
 
 
 if __name__ == '__main__':

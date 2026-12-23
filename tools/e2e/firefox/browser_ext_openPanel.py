@@ -11,9 +11,8 @@ shows: SidebarController.isOpen is a side panel that shows
 (head.sidebar_is_open()).
 
 Firefox loads the add-on with `startupReason: "APP_STARTUP"`, so that its
-sidebar doesn't open at install; the harness has no startup reason, and loads
-the add-on as an install: not needed, as this browser's side panel doesn't
-open when an add-on installs.
+sidebar doesn't open as at install: here the browser starts with the add-on
+(use_addon_manager='permanent').
 """
 
 from firefox import head, head_pageAction
@@ -70,6 +69,7 @@ class OpenPanelTest(FirefoxTest):
   }''')
 
         extension = self.load_extension(
+            use_addon_manager='permanent',
             background=background_script,
             manifest={
                 'browser_action': {

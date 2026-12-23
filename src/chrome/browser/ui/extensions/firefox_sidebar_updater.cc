@@ -23,12 +23,12 @@
 #include "chrome/common/extensions/api/side_panel.h"
 #include "chrome/common/extensions/api/side_panel/side_panel_info.h"
 #include "components/tabs/public/tab_interface.h"
-#include "extensions/browser/extension_icon_image.h"
 #include "extensions/browser/extension_icon_placeholder.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/firefox_sidebar_icons.h"
 #include "extensions/common/icons/extension_icon_set.h"
+#include "extensions/common/manifest_handlers/icons_handler.h"
 #include "ui/actions/actions.h"
 #include "ui/base/accelerators/menu_label_accelerator_util.h"
 #include "ui/base/models/image_model.h"
@@ -45,18 +45,18 @@ FirefoxSidebarUpdater::FirefoxSidebarUpdater(
           SidePanelInfo::GetDefaultPath(coordinator.extension()))) {
   const Extension& extension = *coordinator.extension();
   Profile* const profile = coordinator.profile();
-  if (const ExtensionIconSet icons = GetFirefoxSidebarIcons(extension);
-      !icons.empty()) {
-    manifest_icon_ = std::make_unique<IconImage>(
-        profile, &extension, icons, extension_misc::EXTENSION_ICON_BITTY,
-        ExtensionIconPlaceholder::CreateImage(
-            extension_misc::EXTENSION_ICON_BITTY, extension.name())
-            .AsImageSkia(),
-        /*observer=*/nullptr);
-    // As ExtensionSidePanelCoordinator::LoadExtensionIcon(): loads it now, not
-    // when the panel first shows.
-    manifest_icon_->image_skia().EnsureRepsForSupportedScales();
-  }
+  const ExtensionIconSet sidebar_icons = GetFirefoxSidebarIcons(extension);
+  default_icon_ = std::make_unique<IconImage>(
+      profile, &extension,
+      sidebar_icons.empty() ? IconsInfo::GetIcons(&extension) : sidebar_icons,
+      extension_misc::EXTENSION_ICON_BITTY,
+      ExtensionIconPlaceholder::CreateImage(
+          extension_misc::EXTENSION_ICON_BITTY, extension.name())
+          .AsImageSkia(),
+      /*observer=*/this);
+  // As ExtensionSidePanelCoordinator::LoadExtensionIcon(): loads it now, not
+  // when the panel first shows.
+  default_icon_->image_skia().EnsureRepsForSupportedScales();
 
   // Both unretained callbacks end with the subscriptions this object owns.
   changed_subscription_ =
@@ -75,6 +75,10 @@ void FirefoxSidebarUpdater::OnReplaced() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&FirefoxSidebarUpdater::UnloadHiddenPage,
                                 weak_factory_.GetWeakPtr()));
+}
+
+void FirefoxSidebarUpdater::OnExtensionIconImageChanged(IconImage* image) {
+  Update();
 }
 
 void FirefoxSidebarUpdater::OnChanged(const ExtensionId& extension_id) {
@@ -132,10 +136,8 @@ void FirefoxSidebarUpdater::Update() {
   // The item takes an & for the mark of an access key.
   item->SetText(ui::EscapeMenuLabelAmpersands(base::UTF8ToUTF16(
       values.title->empty() ? extension.name() : *values.title)));
-  const IconImage& default_icon =
-      manifest_icon_ ? *manifest_icon_ : *coordinator_->extension_icon();
-  item->SetImage(ui::ImageModel::FromImage(values.icon ? *values.icon
-                                                       : default_icon.image()));
+  item->SetImage(ui::ImageModel::FromImage(
+      values.icon ? *values.icon : default_icon_->image()));
 }
 
 }  // namespace extensions

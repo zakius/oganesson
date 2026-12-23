@@ -1,8 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_sidebarAction_runtime.js.
 
-Firefox's sidebars open as their add-ons install; here head.show_sidebar()
-opens each. The sidebar's `currentURI` is the address of the side panel's page.
+The sidebar's `currentURI` is the address of the side panel's page.
 The switch to the browser's own sidebar is a click on the side panel's close
 button (head.hide_sidebar()), which takes the page away as the switch does.
 The add-ons' code is Firefox's, as it is.
@@ -56,17 +55,17 @@ class SidebarActionRuntimeTest(FirefoxTest):
     def test_01_sidebar_disconnect(self):
         extension = self.load()
         extension.startup()
-        head.show_sidebar(self, extension)
         extension.await_message('connected')
+        head.wait_sidebar(self, extension)
 
         self.browser.page(f'chrome-extension://{extension.id}/sidebar.html').close()
 
         # switching sidebar to another extension
         extension2 = self.load()
         extension2.startup()
-        head.show_sidebar(self, extension2)
         extension.await_message('disconnected')
         extension2.await_message('connected')
+        head.wait_sidebar(self, extension2)
 
         # switching sidebar to built-in sidebar
         head.hide_sidebar(self)

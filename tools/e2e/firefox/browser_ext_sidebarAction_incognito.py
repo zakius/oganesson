@@ -1,8 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_sidebarAction_incognito.js.
 
-Firefox's sidebar opens as the add-on installs; here head.show_sidebar() opens
-it. getIncognitoWindow() is a private window that the user opens
+getIncognitoWindow() is a private window that the user opens
 (head.open_private_window()), whose IDs come from an add-on that may see it.
 Firefox looks for the add-on's sidebar among the private window's; here no
 side panel shows there, also when the add-on opens its sidebar while that
@@ -158,8 +157,8 @@ class SidebarActionIncognitoTest(FirefoxTest):
             })
 
         extension.startup()
-        head.show_sidebar(self, extension)
         extension.await_message('sidebar')
+        head.wait_sidebar(self, extension)
         self.check(head.sidebar_header(self) is not None, 'sidebar is open in non-private window')
 
         private_tab = head.open_private_window(self)

@@ -5,8 +5,8 @@ Firefox reads the label and the image of the sidebar's item in the View menu,
 which this browser doesn't have: the port reads the title and the icon of the
 side panel's header in the newest window, the window of the test's active tab
 (head.sidebar_state()). A side panel's header shows only while it is open:
-where Firefox opens the sidebar as the add-on installs, and in a new window,
-the port opens it (head.show_sidebar()). Firefox reads the icon's URL, and its
+in the windows that the add-on opens, the port opens it (head.show_sidebar()).
+Firefox reads the icon's URL, and its
 images are all one image; the header has no URL, so the port gives each image
 file a colour of its own (IMAGES) and reads which one the header shows.
 Firefox's generic icon is an icon of none of these colours. The add-ons' code
@@ -583,7 +583,6 @@ class SidebarActionContextTest(FirefoxTest):
         steps = []
         extension.on_message('nextTest', lambda *args: steps.append(args))
         extension.startup()
-        head.show_sidebar(self, extension)
         extension.await_message('background-page-ready')
         while True:
             extension.send_message('runNextTest')

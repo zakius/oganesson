@@ -5,8 +5,7 @@ The popup opens with a real click on the add-on's toolbar button
 (Browser.open_popup()), and its context menu with a right click in it, as
 head.open_context_menu_in_sidebar() makes one; closeBrowserAction() closes
 the popup. The sidebar task's sidebar is the side panel, where an add-on's
-`sidebar_action` page shows, opened by head.show_sidebar() as in the viewType
-port.
+`sidebar_action` page shows.
 """
 
 from firefox import head
@@ -178,7 +177,6 @@ class MenusTargetElementExtensionTest(head.ContextMenuTest):
             })
 
         extension.startup()
-        head.show_sidebar(self, extension)
         extension.await_message('ready')
 
         sidebar = self.browser.page(f'chrome-extension://{extension.id}/sidebar.html')

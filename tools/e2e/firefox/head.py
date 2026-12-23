@@ -358,6 +358,8 @@ def open_whole_context_menu(test, page, selector='#img1', frame_index=None,
 def right_click_in_sidebar(test, page, selector='body'):
     """A right click on `selector` in `page`, an add-on's page in the side
     panel, as DevTools' input, since the side panel isn't the tab's view."""
+    # A side panel gives its page a size once the page has loaded.
+    wait_for(lambda: page.eval('innerWidth > 0', gesture=False), what='the side panel to show')
     x, y = point(page, selector)
     for kind in ('mousePressed', 'mouseReleased'):
         page.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right', clickCount=1)
@@ -665,10 +667,9 @@ def sidebar_is_open(test):
 
 def show_sidebar(test, extension):
     """SidebarController.show(), of the add-on's sidebar: its side panel in the
-    last focused window. Firefox opens an add-on's sidebar when it installs,
-    this browser doesn't: a port of a test that counts on that calls this. The
-    add-on opens it itself, with sidebarAction.open() from a user gesture in
-    its background, or, without one, in a tab with its manifest."""
+    last focused window. The add-on opens it itself, with sidebarAction.open()
+    from a user gesture in its background, or, without one, in a tab with its
+    manifest."""
     browser = test.browser
     if 'background' in extension.manifest:
         page = browser.extension_background(extension.id)
@@ -682,6 +683,18 @@ def show_sidebar(test, extension):
                  what="the add-on's sidebar")
     finally:
         close()
+
+
+def wait_sidebar(test, extension):
+    """Waits for the sidebar of the add-on, which has a background, to show in
+    the last focused window: the side panel shows a page once it has loaded,
+    after the page's own load event."""
+    background = test.browser.extension_background(extension.id)
+    try:
+        wait_for(lambda: background.eval('browser.sidebarAction.isOpen({})', gesture=False),
+                 what="the add-on's sidebar")
+    finally:
+        background.close()
 
 
 def hide_sidebar(test):

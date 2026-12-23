@@ -1,0 +1,94 @@
+// Copyright 2026 The oganesson Authors
+// You can use, redistribute, and/or modify this source code under
+// the terms of the GPL-3.0 license that can be found in the LICENSE file.
+
+#include "chrome/browser/ui/extensions/firefox_sidebar_opener.h"
+
+#include "base/functional/bind.h"
+#include "base/values.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/extensions/firefox_sidebar_windows.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/common/extensions/api/side_panel/firefox_sidebar_action.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/firefox_add_on.h"
+#include "extensions/common/manifest.h"
+
+namespace extensions {
+
+namespace {
+
+bool HasFirefoxSidebar(const Extension& extension) {
+  return IsFirefoxAddOn(extension) && IsFirefoxSidebar(extension);
+}
+
+}  // namespace
+
+FirefoxSidebarOpener::FirefoxSidebarOpener(BrowserWindowInterface& window)
+    : window_(window) {
+  registry_observation_.Observe(ExtensionRegistry::Get(window.GetProfile()));
+}
+
+FirefoxSidebarOpener::~FirefoxSidebarOpener() = default;
+
+void FirefoxSidebarOpener::OnExtensionWillBeInstalled(
+    content::BrowserContext* browser_context,
+    const Extension* extension,
+    bool is_update,
+    const std::string& old_name) {
+  // A browser start also reports the add-ons of --load-extension as new, but
+  // before it opens a window.
+  if (!is_update && HasFirefoxSidebar(*extension)) {
+    OpenWhenReady(extension->id());
+  }
+}
+
+void FirefoxSidebarOpener::OnExtensionReady(
+    content::BrowserContext* browser_context,
+    const Extension* extension) {
+  if (to_open_ != extension->id()) {
+    return;
+  }
+  to_open_.reset();
+  // An update can take the sidebar away or set open_at_install to false.
+  if (!HasFirefoxSidebar(*extension)) {
+    return;
+  }
+  const base::DictValue* const sidebar =
+      extension->manifest()->available_values().FindDict(kFirefoxSidebarAction);
+  if (sidebar && sidebar->FindBool("open_at_install").value_or(true)) {
+    ShowFirefoxSidebar(*window_, extension->id());
+  }
+}
+
+void FirefoxSidebarOpener::OnExtensionUnloaded(
+    content::BrowserContext* browser_context,
+    const Extension* extension,
+    UnloadedExtensionReason reason) {
+  SidePanelUI* const side_panel = SidePanelUI::From(&*window_);
+  if (HasFirefoxSidebar(*extension) && side_panel &&
+      side_panel->IsSidePanelEntryShowing(
+          SidePanelEntryKey(SidePanelEntryId::kExtension, extension->id()))) {
+    OpenWhenReady(extension->id());
+  }
+}
+
+void FirefoxSidebarOpener::OpenWhenReady(const ExtensionId& extension_id) {
+  to_open_ = extension_id;
+  // Not in the constructor: the window makes its side panel after this object.
+  SidePanelUI* const side_panel = SidePanelUI::From(&*window_);
+  if (side_panel && !shown_subscription_) {
+    shown_subscription_ =
+        side_panel->RegisterSidePanelShown(base::BindRepeating(
+            &FirefoxSidebarOpener::OnSidePanelShown, base::Unretained(this)));
+  }
+}
+
+void FirefoxSidebarOpener::OnSidePanelShown() {
+  to_open_.reset();
+}
+
+}  // namespace extensions

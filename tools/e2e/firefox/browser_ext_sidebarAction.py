@@ -9,14 +9,13 @@ header (head.sidebar_state()). Firefox reads the icon's URL; the port gives
 each image file a colour of its own (IMAGES) and reads which one shows.
 AddonManager's reload() is the add-on disabled and enabled again.
 
-Firefox opens a sidebar when its add-on installs; this browser doesn't, so
-that test_01_sidebar_initial_install fails (zakius/oganesson#103). In the
-other tasks, head.show_sidebar() opens the sidebar. The add-on's code is
-Firefox's, as it is, and it gets the file 1.png that its icon task names:
-Firefox keeps the icon's URL without reading it.
+The add-on's code is Firefox's, as it is, and it gets the file 1.png that its
+icon task names: Firefox keeps the icon's URL without reading it. The window
+that sidebar_isOpen opens is an add-on's (windows.create()): Firefox's test
+opens one without an opener, which no user does here, and a window opened from
+another one shows its sidebar.
 
-Left out: testShortcuts, the shortcuts in the menu of Firefox's sidebar
-(_execute_sidebar_action is zakius/oganesson#86);
+Left out: testShortcuts, the shortcuts in the menu of Firefox's sidebar;
 sidebar_action_hidpi_icon, a pref that changes the screen's scale while the
 browser runs; and sidebar_switcher_label_bug1905771_regression_test, Gecko's
 DOM.
@@ -95,6 +94,11 @@ class SidebarActionTest(FirefoxTest):
         head.show_sidebar(self, extension)
         extension.await_message('sidebar')
 
+    def installed(self, extension):
+        """The add-on's sidebar, which opens at install, shows its page."""
+        extension.await_message('sidebar')
+        head.wait_sidebar(self, extension)
+
     def send_message(self, extension, msg, data=None):
         extension.send_message({'msg': msg, **({} if data is None else {'data': data})})
         extension.await_message('done')
@@ -122,7 +126,7 @@ class SidebarActionTest(FirefoxTest):
         extension = self.load_extension(manifest={**manifest, 'version': '1.0'}, files=FILES,
                                         background=BACKGROUND)
         extension.startup()
-        extension.await_message('sidebar', timeout=5)
+        self.installed(extension)
 
         # Test sidebar is opened on install
         self.check(head.sidebar_is_open(self), 'sidebar box is visible')
@@ -130,7 +134,7 @@ class SidebarActionTest(FirefoxTest):
         updated = self.load_extension(manifest={**manifest, 'version': '1.1'}, files=FILES,
                                       background=BACKGROUND)
         updated.startup()
-        updated.await_message('sidebar', timeout=5)
+        self.installed(updated)
 
         # Test sidebar is still opened after update.
         self.check(head.sidebar_is_open(self), 'sidebar still visible')
@@ -138,7 +142,7 @@ class SidebarActionTest(FirefoxTest):
 
         extension.unload()
         # Test that the sidebar was closed on unload.
-        self.check(not head.sidebar_is_open(self), 'sidebar box is not visible')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
 
     def test_02_sidebar__install_closed(self):
         self.check(not head.sidebar_is_open(self), 'sidebar box is not visible')
@@ -165,13 +169,14 @@ class SidebarActionTest(FirefoxTest):
     def test_03_sidebar_two_sidebar_addons(self):
         extension2 = self.load()
         extension2.startup()
-        self.show(extension2)
+        # Test sidebar is opened on install
+        self.installed(extension2)
         self.check(head.sidebar_is_open(self), 'sidebar box is visible')
 
         # Test the second sidebar takes the first one's place
         extension3 = self.load()
         extension3.startup()
-        self.show(extension3)
+        self.installed(extension3)
         self.check(head.sidebar_is_open(self), 'sidebar box is visible')
         extension3.unload()
 
@@ -183,7 +188,7 @@ class SidebarActionTest(FirefoxTest):
     def test_04_sidebar_empty_panel(self):
         extension = self.load()
         extension.startup()
-        self.show(extension)
+        self.installed(extension)
         self.check(head.sidebar_is_open(self), 'sidebar box is visible in first window')
         self.send_message(extension, 'set-panel')
         extension.unload()
@@ -192,13 +197,13 @@ class SidebarActionTest(FirefoxTest):
         # Load extension1
         extension1 = self.load()
         extension1.startup()
-        self.show(extension1)
+        self.installed(extension1)
         self.is_open(extension1, True)
 
         # Load extension2
         extension2 = self.load()
         extension2.startup()
-        self.show(extension2)
+        self.installed(extension2)
         self.is_open(extension1, False)
         self.is_open(extension2, True)
 
@@ -220,7 +225,14 @@ class SidebarActionTest(FirefoxTest):
         self.is_open(extension2, False, windowId=window_id_current)
 
         # Open a new window
-        new_window = head.open_new_browser_window(self)
+        background = self.browser.extension_background(extension1.id)
+        try:
+            new_window = background.eval('browser.windows.create().then(({id}) => id)')
+            wait_for(lambda: background.eval(
+                'browser.windows.getLastFocused().then(({id}) => id)') == new_window,
+                     what='the new window to have the focus')
+        finally:
+            background.close()
 
         # The new window has no sidebar
         self.is_open(extension1, False)
@@ -244,7 +256,7 @@ class SidebarActionTest(FirefoxTest):
     def test_06_sidebar_action_icon_update(self):
         extension = self.load()
         extension.startup()
-        self.show(extension)
+        self.installed(extension)
         self.is_open(extension, True)
         self.check_icon('icon.png', 'Extension has the correct icon.')
 
