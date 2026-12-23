@@ -926,17 +926,24 @@ def colors_page(browser, new_window=False):
 def frame_color(page):
     """The frame colour of the window that `page`, from colors_page(), is in:
     the theme of its colours is the window's."""
-    return page.eval('''(async () => {
+    return window_colors(page, 'frame-active')[0]
+
+
+def window_colors(page, *names):
+    """As frame_color(), for more of Chromium's colours, by their names in CSS
+    without `--color-`."""
+    return page.eval('''(async names => {
         const link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'chrome://theme/colors.css?sets=ui&version=' + Date.now();
+        link.href = 'chrome://theme/colors.css?sets=ui,chrome&version=' + Date.now();
         await new Promise((resolve, reject) => {
             link.onload = resolve;
             link.onerror = reject;
             document.body.append(link);
         });
-        const color = getComputedStyle(document.documentElement)
-            .getPropertyValue('--color-frame-active').trim();
+        const style = getComputedStyle(document.documentElement);
+        const colors = names.map(
+            name => style.getPropertyValue(`--color-${name}`).trim().slice(0, 7));
         link.remove();
-        return color.slice(0, 7);
-    })()''')
+        return colors;
+    })(%s)''' % json.dumps(names))

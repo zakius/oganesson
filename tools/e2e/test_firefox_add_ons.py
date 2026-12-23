@@ -37,6 +37,7 @@ from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_sign
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
 from test_browser_traffic import certificate
+from test_firefox_sync import FIND
 from test_google_lens import png
 from test_importer import png as colour_png
 
@@ -2614,7 +2615,14 @@ THEME_UPDATE_ADD_ON = {
     }),
     'background.js': 'self.started = true;',
 }
-RED_SQUARE = 'data:image/png;base64,' + base64.b64encode(png()).decode()
+# Wider than the window: Firefox shows a frame image once, at the right top.
+FRAME_IMAGE_SIZE = 2048
+RED_SQUARE = 'data:image/png;base64,' + base64.b64encode(png(FRAME_IMAGE_SIZE)).decode()
+
+
+def svg_url(*args, **kwargs):
+    """svg() as a data: URL."""
+    return 'data:image/svg+xml;base64,' + base64.b64encode(svg(*args, **kwargs).encode()).decode()
 
 
 def frame_pixel(browser):
@@ -2626,8 +2634,7 @@ def frame_pixel(browser):
 
 class FirefoxThemeUpdateTest(BrowserTest):
     """theme.update() and theme.reset() of a Firefox add-on: the windows show
-    the add-on's colours, dark or light and frame image, in all windows or
-    one, and the browser's own theme is back after reset(), when the add-on is
+    the add-on's colours, dark or light and images, in all windows or one, and the browser's own theme is back after reset(), when the add-on is
     disabled and after a crash."""
     prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
 
@@ -2708,8 +2715,7 @@ class FirefoxThemeUpdateTest(BrowserTest):
         self.browser.close_target(first)
 
     def test_frame_image(self):
-        green = svg((0, 160, 0), size=64)
-        green_square = 'data:image/svg+xml;base64,' + base64.b64encode(green.encode()).decode()
+        green_square = svg_url((0, 160, 0), size=FRAME_IMAGE_SIZE)
         for image, color in (RED_SQUARE, (255, 0, 0)), (green_square, (0, 160, 0)):
             self.call(f"browser.theme.update({{images: {{theme_frame: '{image}'}},"
                       " colors: {frame: '#204060', tab_background_text: '#fff'}})")
@@ -2718,6 +2724,92 @@ class FirefoxThemeUpdateTest(BrowserTest):
                          what=f'the frame image in rgb{color}')
             finally:
                 self.call('browser.theme.reset()')
+
+    def test_backgrounds(self):
+        green, blue, frame = (0, 160, 0), (0, 0, 160), (32, 64, 96)
+        tile = svg_url(blue, size=16)
+        small = svg_url(green, size=16)
+        large = svg_url(green, size=FRAME_IMAGE_SIZE)
+        gradient = {'linear-gradient': 'to right, rgb(0, 160, 0), rgb(0, 160, 0)'}
+        cases = (
+            ('a tile', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat']}, blue),
+            ('one image at the left', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_alignment': ['left top']}, frame),
+            ('a tile under a small theme_frame',
+             {'theme_frame': small, 'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat'],
+              'additional_backgrounds_alignment': ['left center']}, blue),
+            ('a tile under a large theme_frame',
+             {'theme_frame': large, 'additional_backgrounds': [tile]},
+             {'additional_backgrounds_tiling': ['repeat']}, green),
+            ('the first of two images', {'additional_backgrounds': [large, tile]},
+             {'additional_backgrounds_tiling': ['repeat', 'repeat']}, green),
+            ('a gradient', {'additional_backgrounds': [gradient]}, {}, green),
+            # Four times as wide as high, so it is as wide as the window.
+            ('an SVG with only a viewBox',
+             {'theme_frame': svg_url(blue, view_box='0 0 64 16')}, {}, blue),
+        )
+        for what, images, properties, color in cases:
+            theme = {'images': images, 'properties': properties,
+                     'colors': {'frame': '#204060', 'tab_background_text': '#fff'}}
+            # Another frame first, so that no case sees the last one's.
+            self.call("browser.theme.update({colors: {frame: '#c0c000'}})")
+            wait_for(lambda: near(frame_pixel(self.browser), (192, 192, 0)), what='a yellow frame')
+            self.call(f'browser.theme.update({json.dumps(theme)})')
+            try:
+                wait_for(lambda: near(frame_pixel(self.browser), color), what=what)
+            finally:
+                self.call('browser.theme.reset()')
+
+    def test_menu_and_panel_colors(self):
+        page = head.colors_page(self.browser)
+        panels = ('bubble-background', 'side-panel-content-background')
+
+        def update(**colors):
+            theme = {'colors': {'frame': '#204060', 'toolbar': '#304050', **colors}}
+            self.call(f'browser.theme.update({json.dumps(theme)})')
+
+        def shows(**colors):
+            names = [name.replace('_', '-') for name in colors]
+            wait_for(lambda: head.window_colors(page, *names) == list(colors.values()),
+                     what=f'{colors}, not {head.window_colors(page, *names)}')
+
+        update()
+        shows(frame_active='#204060')
+        own_panels = head.window_colors(page, *panels)
+
+        update(popup='#102030', popup_text='#f0e0d0', popup_border='#405060', sidebar='#101010',
+               tab_line='#ff0000', tab_loading='#00c000', toolbar_bottom_separator='#3366cc',
+               toolbar_field='#ffffff', toolbar_field_text='#000000',
+               toolbar_field_focus='#ffffe0', toolbar_field_highlight='#f89919',
+               toolbar_field_highlight_text='#9400ff',
+               popup_highlight='#8000ff', popup_highlight_text='#ffff00',
+               ntp_background='#00008b', ntp_text='#add8e6', ntp_card_background='#000040')
+        shows(menu_background='#102030', menu_item_foreground='#f0e0d0', menu_border='#405060',
+              app_menu_block_button_background='#102030',
+              app_menu_block_button_foreground='#f0e0d0',
+              tab_outline='#ff0000', tab_throbber='#00c000',
+              toolbar_content_area_separator='#3366cc',
+              omnibox_results_background='#ffffe0',
+              omnibox_selection_background='#f89919', omnibox_selection_foreground='#9400ff',
+              omnibox_results_background_selected='#8000ff',
+              omnibox_results_text_selected='#ffff00',
+              new_tab_page_background='#00008b', new_tab_page_text='#add8e6',
+              new_tab_page_most_visited_foreground='#add8e6',
+              new_tab_page_most_visited_tile_background='#000040')
+        # The browser is light, so its texts in panels are dark: dark panels
+        # would hide them.
+        self.assertEqual(head.window_colors(page, *panels), own_panels)
+
+        update(popup='#f0fff0', popup_text='#203020', sidebar='#fff8f0')
+        shows(menu_background='#f0fff0', menu_item_foreground='#203020',
+              bubble_background='#f0fff0', side_panel_content_background='#fff8f0')
+
+        update()
+        wait_for(lambda: head.window_colors(page, *panels) == own_panels, what="the browser's panels")
+        self.call('browser.theme.reset()')
+        self.browser.close_target(page)
 
     def test_user_theme_after_disable_and_crash(self):
         page = head.colors_page(self.browser)
@@ -2769,7 +2861,7 @@ class FirefoxStaticThemeTest(BrowserTest):
                 'properties': {'color_scheme': 'dark'},
             },
         }))
-        (theme / 'frame.png').write_bytes(png())
+        (theme / 'frame.png').write_bytes(png(FRAME_IMAGE_SIZE))
         for name, text in THEME_UPDATE_ADD_ON.items():
             (updater / name).write_text(text)
         cls.updater = extension_id(updater)
@@ -2821,6 +2913,74 @@ class FirefoxStaticThemeTest(BrowserTest):
         settings.eval("chrome.send('useDefaultTheme')")
         self.browser.close_target(settings)
         wait_for(lambda: head.frame_color(page) != '#204060', what="the browser's own theme")
+
+
+class FirefoxDarkThemeTest(BrowserTest):
+    """A static theme's `dark_theme` shows in its place while the browser is
+    dark, changes with it, and theme.getCurrent() keeps giving `theme`."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-dark-theme-'))
+        theme, reader = cls.folder / 'theme', cls.folder / 'reader'
+        theme.mkdir()
+        reader.mkdir()
+        (theme / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox dark theme test',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': 'dark-theme@oganesson.test'}},
+            'theme': {'colors': {'frame': '#a0c0e0'}},
+            'dark_theme': {'colors': {'frame': '#204060'}, 'images': {'theme_frame': 'dark.png'}},
+        }))
+        (theme / 'dark.png').write_bytes(png(FRAME_IMAGE_SIZE))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (reader / name).write_text(text)
+        cls.reader = extension_id(reader)
+        cls.browser_args = (f'--load-extension={theme},{reader}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def set_mode(self, mode):
+        """The mode of the browser: 1 is light and 2 dark."""
+        settings = self.browser.new_tab('chrome://settings/appearance')
+        page = f"({FIND})('settings-appearance-page')"
+        wait_for(lambda: settings.eval(f'!!{page}'), what='the appearance page')
+        settings.eval(f'{page}.colorSchemeModeBrowserProxy_.handler.setColorSchemeMode({mode})')
+        self.browser.close_target(settings)
+
+    def current(self):
+        background = self.browser.extension_background(self.reader)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            return background.eval('browser.theme.getCurrent()')
+        finally:
+            background.close()
+
+    def test_dark_theme(self):
+        page = head.colors_page(self.browser)
+        light = {'colors': {'frame': '#a0c0e0'}, 'images': None, 'properties': None}
+        wait_for(lambda: head.frame_color(page) == '#a0c0e0', what='the theme')
+        self.assertEqual(self.current(), light)
+
+        self.set_mode(2)
+        wait_for(lambda: head.frame_color(page) == '#204060', what='the dark theme')
+        wait_for(lambda: near(frame_pixel(self.browser), (255, 0, 0)), what="the dark theme's image")
+        self.assertEqual(self.current(), light)
+
+        self.browser.quit()
+        self.browser.start()
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#204060', what='the dark theme after a restart')
+
+        self.set_mode(1)
+        wait_for(lambda: head.frame_color(page) == '#a0c0e0', what='the theme again')
+        wait_for(lambda: near(frame_pixel(self.browser), (160, 192, 224)), what='no image')
 
 
 BADGE_TEXT_COLOR_ADD_ON = {
@@ -6066,7 +6226,7 @@ def theme_xpi():
             'theme': {'colors': {'frame': [40, 90, 160]}, 'images': {'theme_frame': 'frame.svg'}},
         }),
         'icon.svg': svg(THEME_FRAME_COLOR),
-        'frame.svg': svg(THEME_FRAME_COLOR, size=64),
+        'frame.svg': svg(THEME_FRAME_COLOR, size=FRAME_IMAGE_SIZE),
     }, THEME_GECKO_ID))
 
 
