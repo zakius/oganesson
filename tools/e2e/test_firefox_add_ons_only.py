@@ -26,7 +26,7 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'find', 'https://example.com/*', '<all_urls>',
                'webRequest', 'webRequestBlocking',
                'menus.overrideContext',
-               'tabHide', 'dns', 'downloads']
+               'tabHide', 'dns', 'downloads', 'captivePortal']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -56,7 +56,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
            'privacy.websites.trackingProtectionMode',
            'tabs.hide', 'tabs.show', 'dns.dohSettings',
-           'sidebarAction']
+           'sidebarAction', 'captivePortal']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
