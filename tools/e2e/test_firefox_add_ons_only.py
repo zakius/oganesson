@@ -39,7 +39,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
            'contentScripts', 'storage.session', 'scripting', 'browserSettings',
            'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
-           'commands.openShortcutSettings']
+           'commands.openShortcutSettings', 'tabs.moveInSuccession']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -50,6 +50,7 @@ CALLS = {
     'browserAction.setTitle windowId': "chrome.browserAction.setTitle({title: 'x', windowId: -2})",
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
+    'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'runtime.sendNativeMessage string':
@@ -58,6 +59,7 @@ CALLS = {
 # Result properties, globals and error texts that only a Firefox add-on gets.
 RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
+    'Tab.successorTabId': "'successorTabId' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
     'Port.error': "'error' in chrome.runtime.connect()",

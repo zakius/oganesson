@@ -7505,6 +7505,55 @@ class FirefoxBackgroundCrashTest(FirefoxTest):
         self.assertEqual(self.state(extension), 'TERMINATED')
         self.reload(extension)
         extension.await_message('started')
+
+
+class FirefoxTabSuccessorsTest(FirefoxTest):
+    """What Firefox's browser_ext_tabs_successors.js doesn't check of
+    tabs.moveInSuccession() (dubna#42): which tab becomes active when several
+    tabs of a succession close at once, and when the active tab moves to
+    another window."""
+
+    def test_active_tab_after_closing(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS("""async function background() {
+              const create = async () =>
+                (await browser.tabs.create({url: "about:blank"})).id;
+              const ids = [];
+              for (let i = 0; i < 6; i++) {
+                ids.push(await create());
+              }
+              const {windowId} = await browser.tabs.get(ids[0]);
+              const activeTab = async () =>
+                ids.indexOf((await browser.tabs.query({windowId, active: true}))[0].id);
+              const successor = async i =>
+                ids.indexOf((await browser.tabs.get(ids[i])).successorTabId);
+              const result = {};
+
+              await browser.tabs.moveInSuccession([ids[0], ids[4], ids[2], ids[5]]);
+              await browser.tabs.update(ids[0], {active: true});
+              await browser.tabs.remove([ids[0], ids[4]]);
+              result.severalClosed = await activeTab();
+
+              // Tab 1 takes over tab 2's successor when tab 2 leaves the window.
+              await browser.tabs.update(ids[1], {successorTabId: ids[2]});
+              const other = await browser.windows.create({tabId: ids[2]});
+              result.moved = await activeTab();
+              result.handedOn = await successor(1);
+              result.movedTabsOwn = await successor(2);
+
+              // A background tab that closes leaves the active tab alone.
+              await browser.tabs.remove(ids[1]);
+              result.backgroundClosed = await activeTab();
+
+              await browser.windows.remove(other.id);
+              await browser.tabs.remove([ids[3], ids[5]]);
+              browser.test.sendMessage("result", result);
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('result'),
+                         {'severalClosed': 2, 'moved': 5, 'handedOn': 5, 'movedTabsOwn': -1,
+                          'backgroundClosed': 5})
         extension.unload()
 
 
