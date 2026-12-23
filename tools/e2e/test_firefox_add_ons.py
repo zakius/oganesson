@@ -2677,8 +2677,10 @@ PEER_CONNECTION_ADD_ON = {
 
 
 class FirefoxPeerConnectionTest(BrowserTest):
-    """Firefox's privacy.network.peerConnectionEnabled, read-only: get() gives
-    true, and set() and clear() change nothing and resolve false."""
+    """Firefox's privacy.network.peerConnectionEnabled (dubna#203): while an
+    add-on has it off, pages load without RTCPeerConnection, also in frames
+    that a page adds, and in private windows. clear() and turning the add-on
+    off bring it back. Only a page that was open keeps what it had."""
 
     @classmethod
     def setUpClass(cls):
@@ -2696,22 +2698,62 @@ class FirefoxPeerConnectionTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
+    # In the page, in a frame that it has just added, before that loads
+    # anything, and under WebKit's old name.
+    IN_PAGE = '''(() => {
+        const frame = document.body.appendChild(document.createElement("iframe"));
+        return [window, frame.contentWindow].map(
+            w => [typeof w.RTCPeerConnection, typeof w.webkitRTCPeerConnection]);
+    })()'''
+    ON = [['function', 'function']] * 2
+    OFF = [['undefined', 'undefined']] * 2
+
+    def in_new_page(self):
+        page = self.browser.new_tab('data:text/html,<body>page')
+        try:
+            wait_for(lambda: page.eval('document.body?.textContent') == 'page', what='the page')
+            return page.eval(self.IN_PAGE)
+        finally:
+            self.browser.close_target(page)
+
     def test_peer_connection_enabled(self):
         add_on = extension_id(self.unpacked)
+        call = '''(async () => {
+            const setting = browser.privacy.network.peerConnectionEnabled;
+            return {result: await setting.%s, get: await setting.get({})};
+        })()'''
+        on = {'value': True, 'levelOfControl': 'controllable_by_this_extension'}
+        off = {'value': False, 'levelOfControl': 'controlled_by_this_extension'}
         background = self.browser.extension_background(add_on)
         try:
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
-            result = background.eval('''(async () => {
-                const setting = browser.privacy.network.peerConnectionEnabled;
-                return {error: self.error ?? null, set: self.setResult,
-                        get: await setting.get({}),
-                        clear: await setting.clear({})};
-            })()''')
+            self.assertEqual(background.eval('[self.error ?? null, self.setResult]'), [None, True])
+            self.assertEqual(background.eval(call % 'get({})')['get'], off)
+            self.assertEqual(self.in_new_page(), self.OFF)
+
+            open_page = self.browser.new_tab('data:text/html,<body>page')
+            try:
+                self.assertEqual(background.eval(call % 'clear({})'), {'result': True, 'get': on})
+                wait_for(lambda: self.in_new_page() == self.ON, what='WebRTC in new pages')
+                self.assertEqual(open_page.eval('typeof RTCPeerConnection'), 'undefined')
+            finally:
+                self.browser.close_target(open_page)
+
+            self.assertEqual(background.eval(call % 'set({value: false})'),
+                             {'result': True, 'get': off})
+            wait_for(lambda: self.in_new_page() == self.OFF, what='no WebRTC in new pages')
         finally:
             background.close()
-        self.assertEqual(result, {'error': None, 'set': False, 'clear': False,
-                                  'get': {'value': True, 'levelOfControl': 'not_controllable'}})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            page.eval(f'chrome.management.setEnabled({json.dumps(add_on)}, false)')
+            wait_for(lambda: self.in_new_page() == self.ON, what='WebRTC without the add-on')
+        finally:
+            page.eval(f'chrome.management.setEnabled({json.dumps(add_on)}, true)')
+            self.browser.close_target(page)
 
 
 class FirefoxPrivacySettingsTest(FirefoxTest):
