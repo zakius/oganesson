@@ -8297,6 +8297,38 @@ class FirefoxUpdateFilterBindingsTest(FirefoxTest):
                          ['This event does not support filters'] * 2)
 
 
+class FirefoxPopupCloseTest(FirefoxTest):
+    """A popup that asks the browser for something and closes itself at once still gets the answer,
+    as in Firefox. Multi-Account Containers' "Always Open This Site in..." does that."""
+
+    def test_answer_after_close(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Popup close', 'version': '1',
+                              'permissions': ['tabs'],
+                              'browser_action': {'default_popup': 'popup.html'},
+                              'background': {'scripts': ['background.js']}},
+            'background.js': """
+                browser.runtime.onMessage.addListener(() => {
+                    browser.test.sendMessage('asked');
+                });""",
+            'popup.html': '<!DOCTYPE html><meta charset="utf-8"><script src="popup.js"></script>',
+            'popup.js': """
+                async function sendTab() {
+                    const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                    await browser.runtime.sendMessage(tab.url);
+                }
+                function sendTabAndClose() {
+                    sendTab();
+                    window.close();
+                }"""})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        for _ in range(10):
+            popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+            popup.eval('void setTimeout(sendTabAndClose, 100)')
+            extension.await_message('asked')
+
+
 class FirefoxPopupWidthTest(FirefoxTest):
     """An add-on's popup gets Firefox's width (zakius/dubna#244) in the cases
     that Firefox's own tests don't cover. A Chrome extension's keeps
