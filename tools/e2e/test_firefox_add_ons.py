@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -3973,6 +3974,214 @@ class FirefoxProxyAuthorizationTest(BrowserTest):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn('ProxyInfoData: Invalid proxy server authorization header', errors[0])
         self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
+
+
+class RecordingSocksProxy:
+    """A SOCKS 4 and 5 proxy that keeps its connections open. `requests` has
+    the path of each HTTP request through it, with the host it was asked for,
+    the login (username and password for SOCKS 5, the username for SOCKS 4,
+    None for none) and the connection (the browser's port). `logins` has each
+    SOCKS 5 login; it refuses those with the password "wrong"."""
+
+    def __init__(self):
+        self.requests = {}
+        self.logins = []
+        proxy = self
+
+        class Handler(socketserver.StreamRequestHandler):
+
+            def read(self, size):
+                data = self.rfile.read(size)
+                if len(data) < size:
+                    raise ConnectionError('closed')
+                return data
+
+            def text(self):
+                return self.read(self.read(1)[0]).decode()
+
+            def until_null(self):
+                data = b''
+                while (byte := self.read(1)) != b'\0':
+                    data += byte
+                return data.decode()
+
+            def socks4(self):
+                address = self.read(7)[3:]
+                login = self.until_null()
+                # SOCKS 4a: 0.0.0.x, and the host's name follows.
+                host = (self.until_null() if address[:3] == b'\0\0\0'
+                        else socket.inet_ntoa(address))
+                self.wfile.write(b'\0\x5a' + b'\0' * 6)
+                return login, host
+
+            def socks5(self):
+                login = None
+                if 2 in self.read(self.read(1)[0]):
+                    self.wfile.write(b'\x05\x02')
+                    self.read(1)
+                    login = (self.text(), self.text())
+                    proxy.logins.append(login)
+                    if login[1] == 'wrong':
+                        self.wfile.write(b'\x01\x01')
+                        raise ConnectionError('refused')
+                    self.wfile.write(b'\x01\x00')
+                else:
+                    self.wfile.write(b'\x05\x00')
+                self.read(4)
+                host = self.text()
+                self.read(2)
+                self.wfile.write(b'\x05\x00\x00\x01' + b'\0' * 6)
+                return login, host
+
+            def handle(self):
+                try:
+                    login, host = self.socks4() if self.read(1) == b'\x04' else self.socks5()
+                    while line := self.rfile.readline():
+                        while self.rfile.readline().strip():
+                            pass
+                        path = line.split()[1].decode()
+                        proxy.requests[path] = (host, login, self.client_address[1])
+                        self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nproxied')
+                except ConnectionError:
+                    pass
+
+        self.server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FirefoxProxyLoginTest(BrowserTest):
+    """The username, password, connectionIsolationKey, failoverTimeout and
+    proxyDNS of a proxy.onRequest answer. A SOCKS 5 proxy gets the login, and
+    no NetLog or webRequest listener does; connections with different logins or
+    isolation keys are never shared; a proxy that refused the login is tried
+    again after its failoverTimeout."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.socks = RecordingSocksProxy()
+        cls.http = RecordingProxy()
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-login-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_AUTHORIZATION_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.net_log = cls.folder / 'net.json'
+        # Only local.test resolves in the browser.
+        cls.browser_args = (
+            f'--load-extension={cls.unpacked}', f'--log-net-log={cls.net_log}',
+            '--host-resolver-rules=MAP local.test 127.0.0.1, MAP *.test ~NOTFOUND')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.socks.stop()
+        cls.http.stop()
+        shutil.rmtree(cls.folder)
+
+    def setUp(self):
+        self.background = self.browser.extension_background(extension_id(self.unpacked))
+        self.addCleanup(self.background.close)
+        wait_for(lambda: self.background.eval('self.started === true'),
+                 what='the background script')
+
+    def fetch(self, url, answer):
+        """What a request to `url` gets when the add-on answers `answer`."""
+        host = url.split('/')[2]
+        self.background.eval(f'self.answers[{json.dumps(host)}] = {json.dumps(answer)}, 0')
+        return self.background.eval(f'{PROXY_FETCH}({json.dumps(url)})')
+
+    def proxy(self, kind='socks', **options):
+        port = (self.http if kind == 'http' else self.socks).port
+        return {'type': kind, 'host': '127.0.0.1', 'port': port, **options}
+
+    def test_login_and_isolation_key(self):
+        self.background.eval("""self.infos = [], browser.webRequest.onCompleted.addListener(
+            details => { self.infos.push(details.proxyInfo); }, {urls: ['http://*.test/*']}), 0""")
+        one = {'username': 'one-secret-name', 'password': 'one-secret'}
+        two = {'username': 'one-secret-name', 'password': 'two-secret'}
+        key = {**one, 'connectionIsolationKey': 'key-secret'}
+        for path, options in (('one', one), ('two', two), ('key', key), ('key-again', key),
+                              ('one-again', one), ('none', {})):
+            self.assertEqual(self.fetch(f'http://same.test/{path}', self.proxy(**options)),
+                             'proxied', path)
+        for path, options in (('a', {'connectionIsolationKey': 'a'}),
+                              ('b', {'connectionIsolationKey': 'b'}), ('none', {})):
+            self.assertEqual(self.fetch(f'http://http.test/{path}', self.proxy('http', **options)),
+                             'proxied', path)
+        infos = json.dumps(self.background.eval('self.infos'))
+
+        # The browser writes its NetLog in batches: more requests push the
+        # first ones out.
+        def logged():
+            self.fetch('http://more.test/more', self.proxy())
+            return 'http://same.test/none' in self.net_log.read_text(errors='replace')
+
+        wait_for(logged, what='the requests in the NetLog')
+
+        requests = {path: request for path, request in self.socks.requests.items()
+                    if request[0] == 'same.test'}
+        login_one, login_two = tuple(one.values()), tuple(two.values())
+        self.assertEqual({path: login for path, (_, login, _) in requests.items()}, {
+            '/one': login_one, '/two': login_two, '/key': login_one, '/key-again': login_one,
+            '/one-again': login_one, '/none': None})
+        connections = {path: request[2] for path, request in requests.items()}
+        self.assertEqual(connections['/one'], connections['/one-again'])
+        self.assertEqual(connections['/key'], connections['/key-again'])
+        self.assertEqual(
+            len({connections[path] for path in ('/one', '/two', '/key', '/none')}), 4, connections)
+        http_connections = {connection for target, _, connection in self.http.requests
+                            if target.startswith('http://http.test/')}
+        self.assertEqual(len(http_connections), 3, self.http.requests)
+        self.assertIn('127.0.0.1', infos)
+        self.assertNotIn('-secret', infos)
+        self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
+
+    def test_refused_login_and_failover_timeout(self):
+        wrong = self.proxy(username='retry', password='wrong', failoverTimeout=5)
+        self.assertEqual(self.fetch('http://refused.test/', wrong), 'failed: TypeError')
+
+        def tries():
+            return self.socks.logins.count(('retry', 'wrong'))
+
+        proxies = [wrong, self.proxy()]
+        self.assertEqual(self.fetch('http://retry.test/first', proxies), 'proxied')
+        first = tries()
+        self.assertGreaterEqual(first, 2)
+        self.assertEqual(self.fetch('http://retry.test/second', proxies), 'proxied')
+        self.assertEqual(tries(), first)
+        # Less than the 10 s of a proxy without a failoverTimeout.
+        time.sleep(5.5)
+        self.assertEqual(self.fetch('http://retry.test/third', proxies), 'proxied')
+        self.assertGreater(tries(), first)
+
+    def test_socks4(self):
+        """The proxy looks up the host with proxyDNS, the browser without."""
+        remote = self.proxy('socks4', username='four', proxyDNS=True)
+        self.assertEqual(self.fetch('http://remote.test/remote', remote), 'proxied')
+        self.assertEqual(self.socks.requests['/remote'][:2], ('remote.test', 'four'))
+        local = self.proxy('socks4', username='four')
+        self.assertEqual(self.fetch('http://local.test/local', local), 'proxied')
+        self.assertEqual(self.socks.requests['/local'][:2], ('127.0.0.1', 'four'))
+
+    def test_too_long(self):
+        self.background.eval('self.errors = [], 0')
+        for proxy in (self.proxy(username='x' * 256), self.proxy(username='x', password='x' * 256),
+                      self.proxy('http', proxyAuthorizationHeader='x' * 20000),
+                      self.proxy(connectionIsolationKey='x' * 20000)):
+            self.assertEqual(self.fetch('http://long.test/', proxy), 'failed: TypeError')
+        wait_for(lambda: self.background.eval('self.errors.length === 4'), what='proxy.onError')
+        for error, what in zip(self.background.eval('self.errors'), (
+                'server username', 'server password', 'server authorization header',
+                'connection isolation key')):
+            self.assertIn(f'ProxyInfoData: Invalid proxy {what}', error)
 
 
 GECKO_ID = 'gecko-id@oganesson.test'
