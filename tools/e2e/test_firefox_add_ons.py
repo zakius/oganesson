@@ -11369,5 +11369,109 @@ class FirefoxWindowOptionsTest(FirefoxTest):
         other.unload()
 
 
+class FirefoxScriptingAnswersTest(FirefoxTest):
+    """A Firefox add-on gets Firefox's answers from the scripting API and from
+    testMatchOutcome() (dubna#400): a frame's result has the error that its
+    script threw, a registered script has a cssOrigin, an update may change its
+    world and leaves it persistent, a page that the add-on may not script gives
+    Firefox's error, and testMatchOutcome() takes includeOtherExtensions. A
+    Chrome extension of the same code keeps Chromium's. The ports of Firefox's
+    test_ext_scripting_*.js and test_ext_dnr_*.js cover the rest."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<p>page</p>')}
+    MANIFEST = {
+        'manifest_version': 3,
+        'permissions': ['scripting', 'declarativeNetRequest', 'declarativeNetRequestFeedback',
+                        'tabs'],
+        'host_permissions': ['http://127.0.0.1/*'],
+    }
+    BACKGROUND = JS("""async function() {
+      const {scripting, tabs, declarativeNetRequest: dnr} = chrome;
+      const error = call => Promise.resolve().then(call).then(() => null, e => e.message);
+      chrome.test.onMessage.addListener(async otherHost => {
+        const answers = {};
+        const [{id: tabId}] = await tabs.query({url: "http://127.0.0.1/*"});
+        const run = func => scripting.executeScript({target: {tabId}, func});
+        const [thrown] = await run(() => { throw new TypeError("thrown"); });
+        answers.error = "error" in thrown &&
+            [thrown.error instanceof TypeError, thrown.error.message, "result" in thrown];
+        const [rejected] = await run(
+            () => Promise.reject(new DOMException("gone", "AbortError")));
+        answers.domException = "error" in rejected && [rejected.error.name, rejected.error.message];
+        const [value] = await run(() => ({a: 1}));
+        answers.value = [value.result, "error" in value];
+
+        const script = {id: "a", matches: ["http://127.0.0.1/*"], js: ["script.js"]};
+        answers.cssOriginRefused = await error(
+            () => scripting.registerContentScripts([{...script, cssOrigin: "user"}])) !== null;
+        if (answers.cssOriginRefused) {
+          await scripting.registerContentScripts([script]);
+        }
+        await scripting.updateContentScripts([{id: "a", world: "MAIN"}]);
+        const [registered] = await scripting.getRegisteredContentScripts();
+        answers.registered = [registered.cssOrigin ?? null, registered.world,
+                              registered.persistAcrossSessions];
+        await scripting.unregisterContentScripts();
+
+        const other = await tabs.create({url: otherHost, active: false});
+        answers.noPermission = (await error(() => scripting.insertCSS(
+            {target: {tabId: other.id, allFrames: true}, css: "a {}"}))) ===
+                "Missing host permission for the tab or frames";
+        await tabs.remove(other.id);
+
+        await dnr.updateSessionRules({addRules: [
+            {id: 1, condition: {urlFilter: "blocked"}, action: {type: "block"}}]});
+        const request = {url: "http://127.0.0.1/blocked", type: "image"};
+        answers.matched = (await dnr.testMatchOutcome(request)).matchedRules;
+        answers.includeOtherRefused = await error(
+            () => dnr.testMatchOutcome(request, {includeOtherExtensions: true})) !== null;
+        chrome.test.sendMessage("answers", answers);
+      });
+      chrome.test.sendMessage("ready");
+    }""")
+
+    def answers(self, extension):
+        page = self.open_tab(self.server.url('/'))
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(self.server.url('/', host='localhost'))
+        answers = extension.await_message('answers')
+        extension.unload()
+        self.browser.close_target(page)
+        return answers
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files={'script.js': ''})
+        self.assertEqual(self.answers(extension), {
+            'error': [True, 'thrown', False],
+            'domException': ['AbortError', 'gone'],
+            'value': [{'a': 1}, False],
+            'cssOriginRefused': False,
+            'registered': ['user', 'MAIN', True],
+            'noPermission': True,
+            'matched': [{'ruleId': 1, 'rulesetId': '_session'}],
+            'includeOtherRefused': False,
+        })
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+            'script.js': '',
+        })
+        self.assertEqual(self.answers(extension), {
+            'error': False,
+            'domException': False,
+            'value': [{'a': 1}, False],
+            'cssOriginRefused': True,
+            'registered': [None, 'ISOLATED', False],
+            'noPermission': False,
+            'matched': [{'ruleId': 1, 'rulesetId': '_session'}],
+            'includeOtherRefused': True,
+        })
+
+
 if __name__ == '__main__':
     unittest.main()
