@@ -245,38 +245,66 @@ class IpAddressTest(UboTest):
             self.assertTrue(self.loads(host), host)
 
 
-@unittest.skip('zakius/dubna#90: webRequest.filterResponseData is for Firefox add-ons only')
 class BodyFilteringTest(UboTest):
-    """Items 3 and 4: uBO changes a response's body on its way to the page."""
+    """Items 3 and 4: uBO changes a response's body on its way to the page
+    (dubna/patches/ublock-html-filtering.patch)."""
 
     routes = {
-        '/scripts': (200, HTML, b'<!doctype html><title>scripts</title>'
-                                b'<script>window.adcode = true</script>'
-                                b'<script>window.other = true</script>'),
+        '/scripts': (200, {'Content-Type': 'text/html; charset=windows-1250'},
+                     '<!doctype html><title>zażółć</title>'
+                     '<script>window.adcode = true</script>'
+                     '<script>window.other = true</script>'.encode('cp1250')),
         '/data.json': (200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'},
                        b'{"kind": "ad"}'),
+        '/other.json': (200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'},
+                        b'{"kind": "ad"}'),
     }
+
+    def html_filters(self):
+        """How many HTML filters uBO has loaded."""
+        return self.ubo('''import('/js/html-filtering.js')
+            .then(module => module.default.getFilterCount())''')
 
     def test_1_ubo_can_filter_bodies(self):
         self.assertTrue(self.ubo('µBlock.canFilterResponseData'))
         # Lists have their HTML filters behind `!#if cap_html_filtering`.
         self.assertTrue(self.ubo("vAPI.webextFlavor.soup.has('html_filtering')"))
+        # Those of the lists that uBO brings.
+        self.assertGreater(self.html_filters(), 0)
 
     def test_2_an_html_filter_removes_a_script_before_it_runs(self):
         def ran():
             return self.in_tab(self.server.url('/scripts', 'first.test'),
-                               '[window.adcode === true, window.other === true]')
-        self.assertEqual(ran(), [True, True])
+                               '[document.title, window.adcode === true, window.other === true]')
+        self.assertEqual(ran(), ['zażółć', True, True])
         self.add_filters('first.test##^script:has-text(adcode)')
-        self.assertEqual(ran(), [False, True])
+        self.assertEqual(ran(), ['zażółć', False, True])
 
     def test_3_replace_changes_the_body_the_page_reads(self):
-        def data():
-            return self.in_tab(self.server.url('/empty', 'first.test'),
-                               "fetch('/data.json').then(response => response.text())")
-        self.assertEqual(data(), '{"kind": "ad"}')
+        def fetched(path):
+            """The body, and whether it is the server's as it came: a filtered
+            response has no Content-Length."""
+            return self.in_tab(self.server.url('/empty', 'first.test'), f'''fetch('{path}')
+                .then(async response => [await response.text(),
+                                         response.headers.has('Content-Length')])''')
+        self.assertEqual(fetched('/data.json'), ['{"kind": "ad"}', True])
         self.add_filters('||first.test/data.json$replace=/ad/xx/')
-        self.assertEqual(data(), '{"kind": "xx"}')
+        self.assertEqual(fetched('/data.json'), ['{"kind": "xx"}', False])
+        # A response that no filter is for keeps Chromium's path.
+        self.assertEqual(fetched('/other.json'), ['{"kind": "ad"}', True])
+
+    def test_4_lists_compiled_without_these_filters_are_compiled_again(self):
+        """A profile from before uBO had them: its number for the compiled
+        lists' format was 72."""
+        filters = self.html_filters()
+        self.ubo('''Promise.all([import('/js/assets.js'), import('/js/cachestorage.js')])
+            .then(async ([assets, storage]) => {
+                await assets.default.toCache('compiled/ublock-filters', '72\\n');
+                await storage.default.set({compiledMagic: 72, selfieMagic: 72});
+            })''')
+        self.browser.quit()
+        self.browser.start()
+        self.assertGreaterEqual(self.html_filters(), filters)
 
 
 class LaunchTest(UboTest):
