@@ -569,7 +569,12 @@ class Extension:
                 page = Page(target)
                 try:
                     for context in self.content_script_contexts(page):
-                        page.call('Runtime.evaluate', expression=expression, contextId=context)
+                        try:
+                            page.call('Runtime.evaluate', expression=expression, contextId=context)
+                        except RuntimeError as error:
+                            # The page navigated meanwhile.
+                            if 'Cannot find context' not in str(error):
+                                raise
                 finally:
                     page.close()
 
@@ -699,6 +704,15 @@ class Extension:
                                   'message queue is empty')
 
 
+def no_https_upgrades(browser_args):
+    """`browser_args` without Chromium's HTTPS upgrades. The browser reads only
+    the last --disable-features, so this adds to the one there is."""
+    disabled = [arg for arg in browser_args if arg.startswith('--disable-features=')]
+    features = [arg.partition('=')[2] for arg in disabled] + ['HttpsUpgrades']
+    return (*(arg for arg in browser_args if arg not in disabled),
+            f'--disable-features={",".join(features)}')
+
+
 class FirefoxTest(BrowserTest):
     """A Firefox test file: one browser, and the add-ons its tasks load. Its
     tests are Firefox's add_task() functions, in order (test_01_..., test_02_...)."""
@@ -727,7 +741,9 @@ class FirefoxTest(BrowserTest):
         if cls.hosts:
             # The servers speak plain HTTP, as Firefox's do: no HTTPS-Only
             # Mode, which this browser has on, nor Chromium's HTTPS-First
-            # Mode in private windows.
+            # Mode in private windows, nor its silent try of https:// first
+            # (HttpsUpgrades), whose requests an add-on sees.
+            cls.browser_args = no_https_upgrades(cls.browser_args)
             cls.prefs = {'https_only_mode_enabled': False,
                          'https_first_mode_incognito_enabled': False, **cls.prefs}
         super().setUpClass()

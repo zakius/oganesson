@@ -757,12 +757,14 @@ def log_in(test, user, password):
     box = browser.wait_view('LoginView').bounds
     fields = [view for view in browser.views('Textfield')
               if view.visible and box['y'] <= view.center[1] < box['y'] + box['height']]
+    # The prompt is a window of its own, which the click gives the input focus,
+    # and Browser.key() would take it away.
     browser.click_view(min(fields, key=lambda view: view.bounds['y']))
-    browser.key('ctrl+a')  # Also gives the window the input focus.
+    browser.xdotool('key', 'ctrl+a')
     browser.xdotool('type', '--delay', '20', user)
-    browser.key('Tab')
+    browser.xdotool('key', 'Tab')
     browser.xdotool('type', '--delay', '20', password)
-    browser.key('Return')
+    browser.xdotool('key', 'Return')
     wait_for(lambda: not browser.views('LoginView'), what='the login prompt to go')
 
 

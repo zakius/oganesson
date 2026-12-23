@@ -7,6 +7,7 @@ import gzip
 
 
 import base64
+import contextlib
 import hashlib
 import http.server
 import json
@@ -4956,6 +4957,9 @@ class FirefoxProxyDetailsTest(BrowserTest):
         finally:
             background.close()
 
+        # Before each request, Helium's dns.resolve() for the bundled uBlock
+        # Origin looks up a proxy for its URL, outside any container.
+        seen = [d for d in seen if (d['type'], d['cookieStoreId']) != ('speculative', 'firefox-default')]
         for url, (kind, method, third_party) in urls.items():
             details = next(d for d in seen if d['url'] == url)
             with self.subTest(url=url):
@@ -5039,8 +5043,8 @@ PROXY_INFO_ADD_ON = {
         'background': {'scripts': ['background.js']},
         'permissions': ['proxy', 'webRequest', 'webRequestBlocking', '<all_urls>'],
     }),
-    # self.port is the test's proxy, and self.closed a port that nothing
-    # listens on.
+    # self.port is the test's proxy, and self.closedPort a port that
+    # nothing listens on.
     'background.js': """
         self.asked = [];
         self.events = [];
@@ -5048,7 +5052,7 @@ PROXY_INFO_ADD_ON = {
             self.asked.push(details.url);
             switch (new URL(details.url).hostname) {
                 case 'direct.test': return {type: 'direct'};
-                case 'closed.test': return {type: 'http', host: '127.0.0.1', port: self.closed};
+                case 'closed.test': return {type: 'http', host: '127.0.0.1', port: self.closedPort};
                 default: return {type: 'http', host: '127.0.0.1', port: self.port};
             }
         }, {urls: ['<all_urls>']});
@@ -5099,7 +5103,7 @@ class FirefoxProxyInfoTest(BrowserTest):
         background = self.browser.extension_background(extension_id(self.unpacked))
         self.addCleanup(background.close)
         wait_for(lambda: background.eval('self.started === true'), what='the background script')
-        background.eval(f'self.port = {self.proxy.port}; self.closed = {closed}')
+        background.eval(f'self.port = {self.proxy.port}; self.closedPort = {closed}')
 
         def events(url, last):
             """The proxy's port in each event of the request to `url`, up to
@@ -5465,7 +5469,7 @@ RECORD_PROXY_INFO = """
     for (const name of ['onBeforeRequest', 'onCompleted']) {
         browser.webRequest[name].addListener(
             ({url, proxyInfo}) => { self.infos[name + ' ' + new URL(url).pathname] = proxyInfo; },
-            {urls: ['http://same.test/*']});
+            {urls: ['http://page.test/*']});
     }
     0
 """
@@ -5498,7 +5502,8 @@ class FirefoxProxyLoginTest(BrowserTest):
         # Only local.test resolves in the browser.
         cls.browser_args = (
             f'--load-extension={cls.unpacked},{cls.watcher}', f'--log-net-log={cls.net_log}',
-            '--host-resolver-rules=MAP local.test 127.0.0.1, MAP *.test ~NOTFOUND')
+            '--host-resolver-rules=MAP local.test 127.0.0.1, MAP *.test ~NOTFOUND',
+            '--disable-features=HttpsUpgrades')
         super().setUpClass()
 
     @classmethod
@@ -5541,9 +5546,13 @@ class FirefoxProxyLoginTest(BrowserTest):
                               ('b', {'connectionIsolationKey': 'b'}), ('none', {})):
             self.assertEqual(self.fetch(f'http://http.test/{path}', self.proxy('http', **options)),
                              'proxied', path)
+        # A web page's request, because an add-on sees none of another's.
+        self.background.eval(f'self.answers["page.test"] = {json.dumps(self.proxy(**key))}, 0')
+        page = self.browser.new_tab('http://page.test/page')
         for add_on in (self.background, watcher):
-            wait_for(lambda: add_on.eval('"onCompleted /none" in self.infos'),
-                     what="the last request's proxyInfo")
+            wait_for(lambda: add_on.eval('"onCompleted /page" in self.infos'),
+                     what="the page's proxyInfo")
+        self.browser.close_target(page)
         infos, watched = self.background.eval('self.infos'), watcher.eval('self.infos')
 
         # The browser writes its NetLog in batches: more requests push the
@@ -5570,10 +5579,10 @@ class FirefoxProxyLoginTest(BrowserTest):
         self.assertEqual(len(http_connections), 3, self.http.requests)
         plain = {'host': '127.0.0.1', 'port': self.socks.port, 'type': 'socks', 'proxyDNS': True}
         for event in ('onBeforeRequest', 'onCompleted'):
-            self.assertEqual(infos[f'{event} /key'], {
+            self.assertEqual(infos[f'{event} /page'], {
                 **plain, 'username': 'one-secret-name', 'connectionIsolationKey': 'key-secret',
                 'proxyAuthorizationHeader': '', 'failoverTimeout': 10})
-            self.assertEqual(watched[f'{event} /key'], {**plain, 'username': ''})
+            self.assertEqual(watched[f'{event} /page'], {**plain, 'username': ''})
         self.assertNotIn('-secret', self.net_log.read_text(errors='replace'))
 
     def test_refused_login_and_failover_timeout(self):
@@ -6990,7 +6999,10 @@ def svg_xpi(gecko_id, action, color, background={'page': 'background/background.
         # Taller than wide, with only a viewBox: drawn at the middle.
         'icons/tall.svg': svg(SVG_SET_COLOR, view_box='0 0 8 16'),
         'background/background.html': '<!doctype html><script src="background.js"></script>',
-        'background/background.js': 'self.started = true;',
+        # Without a listener, an event page starts with the browser.
+        'background/background.js': '''
+            browser.runtime.onUpdateAvailable.addListener(() => {});
+            self.started = true;''',
     }
     return zipped(amo_signed(files, gecko_id))
 
@@ -9256,8 +9268,12 @@ class FirefoxCaptureTabTest(FirefoxTest):
       // The image's size, and its colours at `points`.
       async function read(url, points) {
         const image = new Image();
-        image.src = url;
-        await image.decode();
+        // decode() waits for a frame, which this page never draws.
+        await new Promise((done, failed) => {
+          image.onload = done;
+          image.onerror = failed;
+          image.src = url;
+        });
         const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
         context.drawImage(image, 0, 0);
         return {
@@ -9275,6 +9291,11 @@ class FirefoxCaptureTabTest(FirefoxTest):
         area: await read(await browser.tabs.captureTab(tab.id, {rect, scale: 2}), corners),
       };
       await browser.tabs.setZoom(tab.id, 2);
+      // The zoom reaches a background tab's page a moment later.
+      let ratio = 0;
+      while (ratio !== 2) {
+        [ratio] = await browser.tabs.executeScript(tab.id, {code: "devicePixelRatio"});
+      }
       result.zoomed = await read(
         await browser.tabs.captureTab(tab.id, {rect, scale: 1}), corners);
       await browser.tabs.executeScript({code: "document.body.style.background = '#ff0'; 0"});
@@ -9490,9 +9511,10 @@ class FirefoxFindTest(FirefoxTest):
         first, second = result['rectData']
         self.assertEqual([first['text'], second['text']], ['needle', 'Needle'])
         self.assertEqual(first['rectsAndTexts']['textList'], ['needle'])
-        # From the top of the page, not of what the window shows.
-        self.assertAlmostEqual(first['rectsAndTexts']['rectList'][0]['top'], 0, delta=3)
-        self.assertAlmostEqual(second['rectsAndTexts']['rectList'][0]['top'], 3020, delta=3)
+        # From the top of the page, not of what the window shows. The font can
+        # be a few pixels taller than its line.
+        self.assertAlmostEqual(first['rectsAndTexts']['rectList'][0]['top'], 0, delta=5)
+        self.assertAlmostEqual(second['rectsAndTexts']['rectList'][0]['top'], 3020, delta=5)
 
         find('highlightResults')
         self.assertEqual(page.eval(self.HIGHLIGHTED), ['needle', 'Needle'])
@@ -9742,6 +9764,8 @@ class FirefoxHiddenTabsTest(FirefoxTest):
           })(document.body)'''
         listed = wait_for(lambda: next((t for t in [search.eval(text)] if 'two page' in t), None),
                           what="tab search's list")
+        # Not the tabs of other tests under Recently Closed.
+        listed = listed.partition('Recently Closed')[0]
         self.assertNotIn('one page', listed)
         self.assertNotIn('three page', listed)
         self.browser.key('Escape')
@@ -10078,7 +10102,9 @@ class FirefoxWebPopupTest(FirefoxTest):
         extension = self.load_add_on()
         self.set_popup(extension, self.PAGE)
         page = self.click()
-        page.eval("void open('/other')")
+        # The new tab closes the popup, often before it answers.
+        with contextlib.suppress(ConnectionError):
+            page.eval("void open('/other')")
         wait_for(lambda: any(t['url'] == 'http://localhost/other' for t in self.browser.targets()),
                  what='the new tab')
         page.close()
@@ -10193,6 +10219,8 @@ class FirefoxBrowserObjectTest(FirefoxTest):
                 [browser.runtime.lastError?.message,
                  browser.runtime.lastError === chrome.runtime.lastError])));
               browser.test.assertTrue(!!message && same, "lastError in both");
+              // This runs in a microtask of the callback, which still has it.
+              await new Promise(done => setTimeout(done));
               browser.test.assertEq(null, browser.runtime.lastError, "lastError after the callback");
               browser.test.notifyPass("shared");
             }"""))
@@ -10636,12 +10664,12 @@ class FirefoxSidebarWebsiteTest(FirefoxTest):
         extension = self.load(use_addon_manager='permanent')
         self.assertFalse(head.sidebar_is_open(self))
         self.open_sidebar(extension).close()
-        self.restart_browser()
+        self.restart_from_profile()
         head.wait_sidebar(self, extension)
 
         # One that the user closed stays closed.
         head.hide_sidebar(self)
-        self.restart_browser()
+        self.restart_from_profile()
         self.browser.extension_background(extension.id).close()
         time.sleep(1)
         self.assertFalse(head.sidebar_is_open(self))
@@ -10837,6 +10865,9 @@ class FirefoxDownloadsStoreTest(FirefoxTest):
                 download_id = self.call(extension, 'download', {'url': url, **options})
                 self.assertNotIn(download_id, downloads)
                 downloads[download_id] = store
+                if store == 'firefox-private':
+                    # Chromium always asks there.
+                    self.browser.answer_save_dialog()
                 item = self.wait_state(extension, download_id, 'complete')
                 self.assertIn(f'store={store}', Path(item['filename']).read_text())
                 created = self.call(extension, 'created', download_id)
@@ -10927,6 +10958,8 @@ class FirefoxDownloadsStoreTest(FirefoxTest):
         for options in ({}, {'incognito': True}, {'cookieStoreId': 'firefox-container-1'}):
             with self.subTest(options=options):
                 download_id = self.call(extension, 'blob', 'text of the blob', options)
+                if options.get('incognito'):
+                    self.browser.answer_save_dialog()
                 item = self.wait_state(extension, download_id, 'complete')
                 self.assertEqual(Path(item['filename']).read_text(), 'text of the blob')
         extension.unload()
@@ -11081,6 +11114,9 @@ class FirefoxDevToolsTest(FirefoxTest):
             self.assertEqual(add_on.await_message(f'panel theme {name}'), ['dark', 'dark'])
 
         toolbox.switch_theme('light')
+        self.assertEqual(add_on.await_message('page theme'), 'light')
+        for name in shown:
+            self.assertEqual(add_on.await_message(f'panel theme {name}'), ['light', 'light'])
         toolbox.close()
         add_on.unload()
         chrome_extension.unload()
@@ -11096,6 +11132,7 @@ class FirefoxDevToolsTest(FirefoxTest):
                               'version': '1', 'devtools_page': 'page.html'}})
         extension.startup()
         toolbox = head_devtools.open_toolbox_for_tab(self, tab, 'network')
+        extension.await_message('created')
         extension.await_message('inspected')
         toolbox.wait_selected('elements')
         self.assertEqual(len(toolbox.extension_panels(extension)), 1)
@@ -11227,6 +11264,9 @@ class FirefoxBrowsingDataTest(FirefoxTest):
     data leaves the user's addresses alone, and the cache goes in the
     containers too, whatever `since` says."""
 
+    # Helium saves no addresses by default.
+    prefs = {'autofill': {'profile_enabled': True}}
+
     # The page's title says whether /cached was in the cache, and then it is.
     routes = {
         '/': (200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}, b"""<!doctype html>
@@ -11248,12 +11288,15 @@ class FirefoxBrowsingDataTest(FirefoxTest):
         page = self.open_tab('chrome://settings/addresses')
         wait_for(lambda: page.eval('!!chrome.autofillPrivate'), what='chrome.autofillPrivate')
         # It refuses until the browser has loaded the addresses.
-        wait_for(lambda: page.eval("""chrome.autofillPrivate.saveAddress({fields: [
-            {type: 'NAME_FULL', value: 'Marie Curie'},
-            {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
-            {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]}).then(() => true, () => false)"""),
-                 what='the address to save')
-        wait_for(lambda: self.addresses(page) == 1, what='the saved address')
+        def saved():
+            if self.addresses(page):
+                return True
+            page.eval("""chrome.autofillPrivate.saveAddress({fields: [
+                {type: 'NAME_FULL', value: 'Marie Curie'},
+                {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
+                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]})""")
+            return False
+        wait_for(saved, interval=1, what='the saved address')
         extension = self.load_extension(
             manifest={'permissions': ['browsingData']},
             background=JS("""async function background() {

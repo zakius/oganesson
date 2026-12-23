@@ -77,6 +77,7 @@ import inspect
 import json
 import os
 import re
+import resource
 import select
 import shutil
 import signal
@@ -118,8 +119,13 @@ LIBC = ctypes.CDLL(None)
 def die_with_harness():
     """preexec_fn: the child gets SIGTERM when the harness dies, even by
     SIGKILL. A browser that relaunched itself isn't covered: its parent is the
-    old browser."""
+    old browser. Nor does it dump core: a renderer that a test crashes would
+    stay for the many seconds that writing its core takes, and only then be
+    gone for the browser. The kernel ignores a limit of 0 when core_pattern is
+    a pipe, but takes 1 as no dump (core(5)). Crashpad's dump stays in the
+    profile."""
     LIBC.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    resource.setrlimit(resource.RLIMIT_CORE, (1, resource.getrlimit(resource.RLIMIT_CORE)[1]))
 
 
 def processes(text):
