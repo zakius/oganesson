@@ -1654,21 +1654,34 @@ BROWSER_SETTINGS_ADD_ON = {
 }
 
 # Each setting's get(), then a set() and a clear() as gesture and zoom add-ons
-# call them, and the value after them.
+# call them, and the values after them.
 BROWSER_SETTINGS_CALLS = '''(async () => {
     const settings = {};
-    for (const name of Object.keys(browser.browserSettings).sort()) {
-        settings[name] = await browser.browserSettings[name].get({});
-    }
+    const read = async (object, prefix) => {
+        for (const name of Object.keys(object).sort()) {
+            if (object[name].get) {
+                settings[prefix + name] = await object[name].get({});
+            } else {
+                await read(object[name], `${prefix}${name}.`);
+            }
+        }
+    };
+    await read(browser.browserSettings, '');
     const results = [
         await browser.browserSettings.contextMenuShowEvent.set({value: 'mouseup'}),
-        // A value only Firefox takes.
+        // Firefox's older name for "auto".
         await browser.browserSettings.overrideContentColorScheme.set({value: 'system'}),
+        // Another add-on's, or nobody's: not this one's to clear.
         await browser.browserSettings.zoomSiteSpecific.clear({}),
+        // Read-only, as in Firefox.
+        await browser.browserSettings.homepageOverride.set({value: 'https://example.com/'}),
+        await browser.browserSettings.homepageOverride.clear({}),
     ];
     return {settings, results: results.map(String),
             after: (await browser.browserSettings.contextMenuShowEvent.get({})).value,
-            verticalTabs: 'verticalTabs' in browser.browserSettings,
+            colorScheme: await browser.browserSettings.overrideContentColorScheme.get({}),
+            incognito: await browser.browserSettings.overrideContentColorScheme.get(
+                {incognito: true}),
             warnings: await browser.management.getPermissionWarningsByManifest(JSON.stringify(
                 {manifest_version: 2, name: 'Warnings', version: '1',
                  permissions: ['browserSettings']}))};
@@ -1676,10 +1689,10 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
 
 
 class FirefoxBrowserSettingsTest(BrowserTest):
-    """Firefox's browserSettings, read-only: get() gives each setting's value
-    in this browser, from its pref where it has one; set() and clear() change
-    nothing and resolve without a value, which reads as Firefox's false. The
-    add-on sets contextMenuShowEvent (FirefoxContextMenuShowEventTest)."""
+    """Firefox's browserSettings: get() gives each setting's value in this
+    browser, from its pref where it has one, and who controls it; set() and
+    clear() resolve true or false, as in Firefox. What they change is in
+    FirefoxBrowserSettingsSetTest and FirefoxContextMenuShowEventTest."""
     prefs = {
         **DEVELOPER_MODE,
         'homepage': 'https://example.org/start',
@@ -1723,10 +1736,14 @@ class FirefoxBrowserSettingsTest(BrowserTest):
             'imageAnimationBehavior': 'once',
             'overrideDocumentColors': 'never',
             'webNotificationsDisabled': True,
+            'verticalTabs': False,
             # What Chromium always does, on Linux.
             'allowPopupsForUserEvents': True,
             'cacheEnabled': True,
             'closeTabsByDoubleClick': False,
+            'colorManagement.mode': 'full',
+            'colorManagement.useNativeSRGB': False,
+            'colorManagement.useWebRenderCompositor': False,
             'contextMenuShowEvent': 'mousedown',
             'ftpProtocolEnabled': False,
             'openBookmarksInNewTabs': False,
@@ -1737,16 +1754,118 @@ class FirefoxBrowserSettingsTest(BrowserTest):
             'zoomFullPage': True,
             'zoomSiteSpecific': True,
         })
-        controls = {name: setting['levelOfControl'] for name, setting in result['settings'].items()}
-        self.assertEqual(controls.pop('contextMenuShowEvent'), 'controllable_by_this_extension')
-        self.assertEqual(set(controls.values()), {'not_controllable'})
-        self.assertEqual(result['results'], ['true', 'undefined', 'undefined'])
+        read_only = {name for name, setting in result['settings'].items()
+                     if setting['levelOfControl'] == 'not_controllable'}
+        self.assertEqual(read_only,
+                         {'ftpProtocolEnabled', 'homepageOverride', 'newTabPageOverride'})
+        self.assertEqual({setting['levelOfControl'] for name, setting in result['settings'].items()
+                          if name not in read_only}, {'controllable_by_this_extension'})
+        self.assertEqual(result['results'], ['true', 'true', 'false', 'false', 'false'])
         self.assertEqual(result['after'], 'mouseup')
-        # Tree Style Tab checks for it: this browser has no equal.
-        self.assertFalse(result['verticalTabs'])
+        self.assertEqual(result['colorScheme'],
+                         {'value': 'auto', 'levelOfControl': 'controlled_by_this_extension'})
+        self.assertEqual(result['incognito'],
+                         {'value': 'auto', 'levelOfControl': 'not_controllable'})
         # Firefox's warning.
         self.assertEqual(result['warnings'], ['Read and modify browser settings'])
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxBrowserSettingsSetTest(FirefoxTest):
+    """browserSettings.set(), clear() and onChange (dubna#149): an add-on's
+    webNotificationsDisabled decides whether a page may ask for notifications,
+    and its verticalTabs changes the layout, over the user's own choice. onChange fires
+    once a change, also for newTabPosition, which is two prefs here, and gives
+    another add-on the setting's level for it. clear(), and the add-on's
+    removal, bring the user's settings back."""
+    # New tabs next to the current one: "afterCurrent".
+    prefs = {'helium': {'browser': {'new_tab_next_to_active': True}}}
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>')}
+    BACKGROUND = JS("""function background() {
+      const settings = browser.browserSettings;
+      const changes = [];
+      for (const name of ["newTabPosition", "verticalTabs", "zoomFullPage"]) {
+        settings[name].onChange.addListener(details => changes.push([name, details]));
+      }
+      browser.test.onMessage.addListener(async (method, name, value) => {
+        if (method == "changes") {
+          browser.test.sendMessage(method, changes.splice(0));
+          return;
+        }
+        const result = await settings[name][method](method == "set" ? {value} : {});
+        browser.test.sendMessage(method, result);
+      });
+    }""")
+
+    @staticmethod
+    def call(extension, method, *args):
+        extension.send_message(method, *args)
+        return extension.await_message(method)
+
+    def changes(self, extension):
+        """The add-on's onChange events, once there is one."""
+        return wait_for(lambda: self.call(extension, 'changes'), what='onChange')
+
+    def notifications(self):
+        """The page's permission for notifications. A page on this computer is
+        secure without HTTPS; others would always be denied."""
+        page = self.browser.new_tab(self.server.url('/page'))
+        try:
+            wait_for(lambda: title(page) == 'Page', what='the page')
+            return page.eval("navigator.permissions.query({name: 'notifications'})"
+                             '.then(status => status.state)')
+        finally:
+            self.browser.close_target(page)
+
+    def layout(self):
+        return self.browser.profile_prefs()['helium']['browser']['layout']['value']
+
+    def test_set_and_clear(self):
+        extension, other = (self.load_extension(manifest={'permissions': ['browserSettings']},
+                                                background=self.BACKGROUND) for _ in range(2))
+        # The one loaded last wins in Chromium, so `other`, which sets nothing,
+        # sees what the first controls.
+        extension.startup()
+        other.startup()
+        before = self.notifications()
+
+        for disabled, permission in ((False, 'prompt'), (True, 'denied')):
+            self.assertIs(self.call(extension, 'set', 'webNotificationsDisabled', disabled), True)
+            self.assertEqual(self.notifications(), permission)
+        self.assertIs(self.call(extension, 'clear', 'webNotificationsDisabled'), True)
+        self.assertEqual(self.notifications(), before)
+        self.assertIs(self.call(extension, 'clear', 'webNotificationsDisabled'), False)
+
+        self.assertIs(self.call(extension, 'set', 'verticalTabs', True), True)
+        self.assertEqual(self.layout(), 2)
+        self.assertEqual(self.changes(extension), [['verticalTabs', {
+            'value': True, 'levelOfControl': 'controlled_by_this_extension'}]])
+        self.assertEqual(self.changes(other), [['verticalTabs', {
+            'value': True, 'levelOfControl': 'controllable_by_this_extension'}]])
+
+        self.assertIs(self.call(extension, 'set', 'newTabPosition', 'atEnd'), True)
+        position = {'value': 'atEnd', 'levelOfControl': 'controlled_by_this_extension'}
+        self.assertEqual(self.changes(extension), [['newTabPosition', position]])
+        self.assertEqual(self.call(extension, 'get', 'newTabPosition'), position)
+
+        # Stored without effect: get() and onChange give it back.
+        self.assertIs(self.call(extension, 'set', 'zoomFullPage', False), True)
+        zoom = {'value': False, 'levelOfControl': 'controlled_by_this_extension'}
+        self.assertEqual(self.changes(extension), [['zoomFullPage', zoom]])
+        self.assertEqual(self.call(extension, 'get', 'zoomFullPage'), zoom)
+
+        self.assertIs(self.call(extension, 'clear', 'newTabPosition'), True)
+        self.assertEqual(self.call(extension, 'get', 'newTabPosition'),
+                         {'value': 'afterCurrent',
+                          'levelOfControl': 'controllable_by_this_extension'})
+
+        # The removal drops the rest.
+        extension.unload()
+        self.assertEqual(self.layout(), 0)
+        for name, value in (('verticalTabs', False), ('zoomFullPage', True)):
+            self.assertEqual(self.call(other, 'get', name), {
+                'value': value, 'levelOfControl': 'controllable_by_this_extension'})
+        other.unload()
 
 
 # Logs the right button's events in `seen`; the page leaves the context menu
@@ -2485,7 +2604,7 @@ PEER_CONNECTION_ADD_ON = {
 
 class FirefoxPeerConnectionTest(BrowserTest):
     """Firefox's privacy.network.peerConnectionEnabled, read-only: get() gives
-    true, and set() and clear() change nothing and resolve without a value."""
+    true, and set() and clear() change nothing and resolve false."""
 
     @classmethod
     def setUpClass(cls):
@@ -2510,13 +2629,13 @@ class FirefoxPeerConnectionTest(BrowserTest):
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
             result = background.eval('''(async () => {
                 const setting = browser.privacy.network.peerConnectionEnabled;
-                return {error: self.error ?? null, set: self.setResult === undefined,
+                return {error: self.error ?? null, set: self.setResult,
                         get: await setting.get({}),
-                        clear: (await setting.clear({})) === undefined};
+                        clear: await setting.clear({})};
             })()''')
         finally:
             background.close()
-        self.assertEqual(result, {'error': None, 'set': True, 'clear': True,
+        self.assertEqual(result, {'error': None, 'set': False, 'clear': False,
                                   'get': {'value': True, 'levelOfControl': 'not_controllable'}})
         self.assertFalse(self.browser.extension_errors(add_on))
 

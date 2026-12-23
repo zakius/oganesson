@@ -4,11 +4,12 @@ toolkit/components/extensions/test/xpcshell/test_ext_browserSettings.js.
 After each set(), Firefox's test reads Gecko's prefs. Here those that have an
 equal in this browser are read from its profile prefs (chrome://prefs-internals)
 and given in Firefox's form (FIREFOX_PREFS); the class's `prefs` set them first,
-as Firefox's test sets its prefs. The checks of the others are left out, since
-this browser has no such setting: the cache (browser.cache.*), the events that
-may open pop-ups (dom.popup_allowed_events), double-click to close a tab, opening
-bookmarks, searches and address bar results in new tabs, the content colour
-scheme, document fonts, zoom, colour management and vertical tabs. Left out
+as Firefox's test sets its prefs. For the others the port checks only what the
+API gives, set()'s result, get() and onChange, since this browser stores them
+without effect: the cache (browser.cache.*), the events that may open pop-ups
+(dom.popup_allowed_events), double-click to close a tab, opening bookmarks,
+searches and address bar results in new tabs, the content colour scheme,
+document fonts, zoom and colour management. Left out
 too: AddonTestUtils' start and stop of Gecko's add-on manager.
 
 In delay_updates_settings_after_restart, Gecko's add-on manager checks for the
@@ -64,6 +65,8 @@ FIREFOX_PREFS = {
     'browser.tabs.insertAfterCurrent':
         lambda prefs: prefs['helium']['browser']['new_tab_next_to_active']['value'],
     'browser.display.document_color_use': document_color_use,
+    # Helium's layout, 2 for vertical tabs.
+    'sidebar.verticalTabs': lambda prefs: prefs['helium']['browser']['layout']['value'] == 2,
     # The pref that browserSettings.contextMenuShowEvent sets (dubna#94).
     'ui.context_menus.after_mouseup':
         lambda prefs: prefs['firefox_add_ons']['context_menu_on_mouse_up']['value'],
