@@ -141,7 +141,7 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
        IDS_BROWSER_TRAFFIC_CERTIFICATES_DESCRIPTION},
       {"browserTrafficRow_drm", IDS_BROWSER_TRAFFIC_DRM},
       {"browserTrafficRowDescription_drm", IDS_BROWSER_TRAFFIC_DRM_DESCRIPTION},
-      {"browserTrafficRow_extensions", IDS_BROWSER_TRAFFIC_EXTENSIONS},
+      {"browserTrafficRow_extensions", IDS_BROWSER_TRAFFIC_CHROME_EXTENSIONS},
       {"browserTrafficRowDescription_extensions",
        IDS_BROWSER_TRAFFIC_EXTENSIONS_DESCRIPTION},
       {"browserTrafficRow_firefox_extensions",

@@ -11,9 +11,13 @@ Widevine is Helium's on demand (helium/core/drm-consent.patch): a page that
 asks for it (the EME API) gets a prompt, and only Allow downloads it, through
 the DRM row's route; Linux loads it after a relaunch, which the prompt offers.
 Another key system, or chrome://media-internals, doesn't prompt.
+
+Firefox add-ons have a row of their own, which only goes direct, to
+addons.mozilla.org (AMO); a local HTTPS server stands in for it.
 """
 
 import json
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -21,12 +25,14 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from harness import BrowserTest, Server, wait_for
+from harness import BrowserTest, Server, amo_signed, signature_root_arg, wait_for, zipped
 
 GOOGLE_HOST = 'update.googleapis.com'
+AMO_HOST = 'addons.mozilla.org'
 GOOGLE_PATH = '/service/update2/json'
 CRLSET = 'hfnkpimlhhgieaddgfemjhofmfblmnib'
 PKI_METADATA = 'efniojlnjndmcbiieegkicadnoecjjef'
@@ -62,15 +68,20 @@ def certificate(folder, host):
 class TrafficTest(BrowserTest):
     """A Google stand-in and a user's server, both recording."""
 
+    # A subclass's own stand-ins, by host, and browser arguments.
+    stand_ins = {}
+    extra_args = ()
+
     @classmethod
     def setUpClass(cls):
         cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-traffic-'))
         reply = (200, {'Content-Type': 'application/json'}, NO_UPDATE)
         cls.google = Server({GOOGLE_PATH: reply}, tls=certificate(cls.folder, GOOGLE_HOST))
         cls.own = Server({'/com': reply, '/connectivitycheck': (204, {}, b'')})
-        cls.browser_args = (
-            f'--host-resolver-rules=MAP {GOOGLE_HOST} 127.0.0.1:{cls.google.port}',
-            '--ignore-certificate-errors', '--component-updater=fast-update')
+        rules = ','.join(f'MAP {host} 127.0.0.1:{server.port}' for host, server in
+                         {GOOGLE_HOST: cls.google, **cls.stand_ins}.items())
+        cls.browser_args = (f'--host-resolver-rules={rules}', '--ignore-certificate-errors',
+                            '--component-updater=fast-update', *cls.extra_args)
         super().setUpClass()
 
     @classmethod
@@ -193,6 +204,120 @@ class ProxyTest(TrafficTest):
         _, state = self.traffic_state()
         self.assertTrue(all(row['idle'] for row in state['rows'] if row['hasProxy']))
         self.assertTrue(state['needsServer'])
+
+
+class FirefoxAddOnsRowTest(TrafficTest):
+    """The Firefox add-ons row, next to the row of Chrome Web Store
+    extensions. AMO has a newer version of an installed add-on."""
+
+    GECKO_ID = 'traffic-row@oganesson.test'
+    NAME = 'Browser traffic test add-on'
+    API_PATH = f'/api/v5/addons/addon/{urllib.parse.quote(GECKO_ID, safe="")}/'
+
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(tempfile.mkdtemp(prefix='oganesson-traffic-amo-'))
+        cls.addClassCleanup(shutil.rmtree, folder)
+        cls.amo = Server({'/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>')},
+                         tls=certificate(folder, AMO_HOST))
+        cls.addClassCleanup(cls.amo.stop)
+        cls.stand_ins = {AMO_HOST: cls.amo}
+        cls.extra_args = (signature_root_arg(),)
+        super().setUpClass()
+
+    def serve(self, version):
+        """AMO has the add-on's `version`, at the path this returns."""
+        path = f'/{version}.xpi'
+        self.amo.routes[path] = (200, {'Content-Type': 'application/x-xpinstall'}, zipped(
+            amo_signed({
+                'manifest.json': json.dumps({
+                    'manifest_version': 2, 'name': self.NAME, 'version': version,
+                    'browser_specific_settings': {'gecko': {'id': self.GECKO_ID}},
+                    'background': {'scripts': ['background.js']}}),
+                'background.js': '',
+            }, self.GECKO_ID)))
+        self.amo.routes[self.API_PATH] = (200, {'Content-Type': 'application/json'}, json.dumps(
+            {'current_version': {'version': version, 'file': {
+                'url': f'https://{AMO_HOST}{path}'}}}).encode())
+        return path
+
+    def version(self):
+        """The installed add-on's version, or None."""
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            return page.eval('chrome.developerPrivate.getExtensionsInfo().then(all =>'
+                             f' all.find(each => each.name === {json.dumps(self.NAME)})?.version)')
+        finally:
+            self.browser.close_target(page)
+
+    def wait_version(self, version):
+        wait_for(lambda: self.version() == version, timeout=60, interval=0.5,
+                 what=f'version {version}')
+
+    def open_page(self):
+        """The Browser traffic page, once it has the row."""
+        page, _ = self.traffic_state()
+        wait_for(lambda: page.eval(f"!!{self.row('firefox_extensions')}"), what='the row')
+        return page
+
+    def wait_download(self, page, value):
+        download = f"{self.row('firefox_extensions')}.querySelector('.download').value"
+        wait_for(lambda: page.eval(download) == value, what=f'{value} on the row')
+
+    def test_row(self):
+        self.browser.download(f'https://{AMO_HOST}/', self.serve('1.0'))
+        self.browser.accept_install_prompt()
+        self.wait_version('1.0')
+
+        row = self.row('firefox_extensions')
+        page = self.open_page()
+        chrome_row = self.row('extensions')
+        self.assertEqual(page.eval(f'{chrome_row}.nextElementSibling.id'),
+                         'row_firefox_extensions')
+        self.assertIn('Chrome Web Store extensions', page.eval(f'{chrome_row}.innerText'))
+        text = page.eval(f'{row}.innerText')
+        for part in ('Firefox add-ons', 'from addons.mozilla.org', 'Direct only'):
+            self.assertIn(part, text)
+        self.assertTrue(page.eval(f"{row}.querySelector('.route').hidden"))
+
+        # The presets set it.
+        self.wait_download(page, 'automatic')
+        page.eval("chrome.send('applyBrowserTrafficPreset', ['shutIn'])")
+        self.wait_download(page, 'onRequest')
+        page.eval("chrome.send('applyBrowserTrafficPreset', ['throughServer'])")
+        self.wait_download(page, 'automatic')
+        page.eval("chrome.send('applyBrowserTrafficPreset', ['shutIn'])")
+        self.wait_download(page, 'onRequest')
+
+        # On request: no check at the browser's start.
+        self.browser.quit()
+        self.serve('2.0')
+        self.amo.requests.clear()
+        self.browser.start()
+        self.assertEqual(self.version(), '1.0')
+        # The check would have come by now.
+        time.sleep(5)
+        self.assertNotIn(self.API_PATH, self.amo.requests)
+
+        page = self.open_page()
+        self.wait_download(page, 'onRequest')
+        page.eval(f"{row}.querySelector('.update-now').click()")
+        wait_for(lambda: page.eval(f"{row}.querySelector('.good')?.textContent.trim()")
+                 == 'Up to date', timeout=30, what="Update now's result on the row")
+        self.assertIn(self.API_PATH, self.amo.requests)
+        self.assertEqual(self.version(), '2.0')
+
+        # Automatic on this row alone: the next version comes by itself.
+        self.serve('3.0')
+        page.eval(f"""(select => {{
+            select.value = 'automatic';
+            select.dispatchEvent(new Event('change'));
+        }})({row}.querySelector('.download'))""")
+        self.wait_version('3.0')
+        rows = {each['name']: each['automatic'] for each in self.traffic_state()[1]['rows']}
+        self.assertTrue(rows['firefox_extensions'])
+        self.assertFalse(rows['extensions'])
 
 
 class ListsUpdateTest(TrafficTest):
