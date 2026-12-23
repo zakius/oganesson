@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head, head_browserAction, head_containers
+from firefox import head, head_browserAction, head_containers, head_search
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
@@ -2061,6 +2061,149 @@ class FirefoxSearchTest(FirefoxTest):
         self.assertEqual(result['other']['tabId'], result['tab'])
         self.assertEqual(result['unknown'], 'No such engine was not found')
         self.assertEqual(result['both'], "Cannot set both 'disposition' and 'tabId'")
+        extension.unload()
+
+
+class FirefoxSearchEngineTest(FirefoxTest):
+    """An add-on's search engine, chrome_settings_overrides.search_provider
+    (dubna#391): it is in the browser's list while the add-on is enabled, and
+    only the user makes it the default. Firefox's own tests are in
+    firefox/test_ext_settings_overrides_search.py and firefox/browser_ext_search*.py."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>Results</title>')}
+
+    def provider(self, **changes):
+        return {'name': 'Climb Search',
+                'search_url': self.server.url('/', host='localhost'),
+                'search_url_get_params': 'q={searchTerms}&from=climb', **changes}
+
+    def set_enabled(self, extension, enabled):
+        """The user turns the add-on off or on in chrome://extensions."""
+        page = self.open_tab('chrome://extensions')
+        try:
+            page.eval(f'chrome.management.setEnabled({json.dumps(extension.id)}, '
+                      f'{json.dumps(enabled)})')
+        finally:
+            self.browser.close_target(page)
+
+    def test_engine(self):
+        first = head_search.default_engine(self)
+        extension = self.load_extension(
+            manifest={'permissions': ['search', 'tabs'],
+                      'chrome_settings_overrides': {
+                          'homepage': 'https://example.com/home',
+                          'startup_pages': ['https://example.com/start'],
+                          'search_provider': self.provider(keyword=['@Climb', '@other'],
+                                                           is_default=True)}},
+            background=JS("""function background() {
+              browser.tabs.onUpdated.addListener((id, {status}, {url}) => {
+                if (status === "complete" && url.includes("climbquery")) {
+                  browser.test.sendMessage("searched", url);
+                }
+              });
+              browser.test.onMessage.addListener(async () => {
+                browser.test.sendMessage("engines", await browser.search.get());
+                await browser.search.search({query: "climbquery", engine: "Climb Search"});
+              });
+            }"""))
+        extension.startup()
+        engines = head_search.engines(self)
+        self.assertEqual([name for name, engine in engines.items() if engine['default']], [first])
+        engine = engines['Climb Search']
+        self.assertEqual(engine['keyword'], '@climb')
+        self.assertTrue(engine['canBeDefault'])
+        # It would come back with the add-on's next start.
+        self.assertFalse(engine['canBeRemoved'])
+
+        if sys.platform == 'linux':
+            # Chromium has the home page and startup pages of an add-on on
+            # Windows and macOS only.
+            settings = self.open_tab('chrome://settings/onStartup')
+            for pref in ('homepage', 'session.startup_urls'):
+                value = settings.eval(f'chrome.settingsPrivate.getPref({pref!r})')
+                self.assertNotIn('extensionId', value)
+                self.assertNotIn('example.com', json.dumps(value))
+            self.browser.close_target(settings)
+
+        extension.send_message('search')
+        self.assertIn({'name': 'Climb Search', 'isDefault': False, 'alias': '@climb'},
+                      extension.await_message('engines'))
+        self.assertEqual(extension.await_message('searched'),
+                         self.server.url('/?q=climbquery&from=climb', host='localhost'))
+
+        self.set_enabled(extension, False)
+        wait_for(lambda: 'Climb Search' not in head_search.engines(self),
+                 what="the disabled add-on's engine to go")
+        self.set_enabled(extension, True)
+        wait_for(lambda: 'Climb Search' in head_search.engines(self),
+                 what="the enabled add-on's engine")
+        extension.unload()
+        self.assertNotIn('Climb Search', head_search.engines(self))
+
+    def test_default(self):
+        first = head_search.default_engine(self)
+        extension = self.load_extension(
+            manifest={'chrome_settings_overrides': {'search_provider': self.provider()}},
+            use_addon_manager='permanent')
+        extension.startup()
+        self.assertEqual(head_search.default_engine(self), first)
+
+        # The user's pick stays over a restart.
+        head_search.make_default(self, 'Climb Search')
+        self.restart_browser()
+        self.assertEqual(head_search.default_engine(self), 'Climb Search')
+
+        # With the add-on off, the browser's own default is back, and stays.
+        self.set_enabled(extension, False)
+        wait_for(lambda: head_search.default_engine(self) == first, what="the browser's default")
+        self.assertNotIn('Climb Search', head_search.engines(self))
+        self.set_enabled(extension, True)
+        wait_for(lambda: 'Climb Search' in head_search.engines(self), what="the add-on's engine")
+        self.assertEqual(head_search.default_engine(self), first)
+
+        # A removed add-on leaves nothing in the profile.
+        head_search.make_default(self, 'Climb Search')
+        extension.unload()
+        for _ in range(2):
+            self.assertNotIn('Climb Search', head_search.engines(self))
+            self.assertEqual(head_search.default_engine(self), first)
+            self.restart_browser()
+
+    def test_gone_after_restart(self):
+        """An add-on that isn't there any more as the browser starts: a
+        temporary one, whose engine is still in the profile."""
+        first = head_search.default_engine(self)
+        self.load_extension(
+            manifest={'chrome_settings_overrides': {'search_provider': self.provider()}}).startup()
+        head_search.make_default(self, 'Climb Search')
+        self.restart_browser()
+        wait_for(lambda: head_search.default_engine(self) == first, what="the browser's default")
+        self.assertNotIn('Climb Search', head_search.engines(self))
+
+    def test_same_keyword(self):
+        """Two engines with one keyword would hide each other in Settings."""
+        extensions = [
+            self.load_extension(manifest={'chrome_settings_overrides': {
+                'search_provider': self.provider(name=name, keyword='climb')}})
+            for name in ('Climb One', 'Climb Two')]
+        for extension in extensions:
+            extension.startup()
+        engines = head_search.engines(self)
+        self.assertEqual([engines['Climb One']['keyword'], engines['Climb Two']['keyword']],
+                         ['climb', 'climb2'])
+        for extension in extensions:
+            extension.unload()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Chromium adds the engine there')
+    def test_chrome_extension(self):
+        """Chromium has the key on Windows and macOS only."""
+        extension = self.load_extension(files={'manifest.json': {
+            'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+            'chrome_settings_overrides': {'search_provider': self.provider(
+                keyword='climb', encoding='UTF-8', is_default=True,
+                favicon_url='https://example.com/icon.png')}}})
+        extension.startup()
+        self.assertNotIn('Climb Search', head_search.engines(self))
         extension.unload()
 
 
