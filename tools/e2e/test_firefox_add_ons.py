@@ -11198,5 +11198,82 @@ class FirefoxBrowsingDataTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxWindowOptionsTest(FirefoxTest):
+    """What the ports of Firefox's windows and webNavigation tests don't check
+    (dubna#399): allowScriptsToClose after the tab went to another page, which
+    Chromium's own rule refuses, the tab of a popup without a URL, and that
+    another add-on doesn't hear of an add-on's own pages."""
+
+    hosts = ('mochi.test',)
+    routes = {f'/{name}.html': (200, {'Content-Type': 'text/html'},
+                                f'<!DOCTYPE html><title>{name}</title>'.encode())
+              for name in ('first', 'second')}
+
+    def test_scripts_close_the_window_after_a_navigation(self):
+        extension = self.load_extension(background=JS("""function () {
+            browser.windows.onRemoved.addListener(id => browser.test.sendMessage("closed", id));
+            browser.test.onMessage.addListener(async options => {
+                browser.test.sendMessage("window", (await browser.windows.create(options)).id);
+            });
+        }"""))
+        extension.startup()
+        for allow in (False, True):
+            with self.subTest(allowScriptsToClose=allow):
+                extension.send_message({'url': 'http://mochi.test:8888/first.html',
+                                        'allowScriptsToClose': allow})
+                window = extension.await_message('window')
+                page = self.browser.page('/first.html')
+                page.wait_loaded('http://mochi.test:8888/first.html')
+                self.load_url(page, 'http://mochi.test:8888/second.html')
+                self.assertEqual(page.eval('history.length'), 2)
+                page.eval('setTimeout(() => window.close())')
+                if allow:
+                    self.assertEqual(extension.await_message('closed'), window)
+                else:
+                    time.sleep(1)
+                    self.assertEqual(page.eval('document.title'), 'second')
+                    self.browser.close_target(page)
+                    extension.await_message('closed')
+        extension.unload()
+
+    def test_popup_without_a_url_has_a_tab(self):
+        extension = self.load_extension(background=JS("""async function () {
+            const {id, type, tabs} = await browser.windows.create({type: "popup"});
+            browser.test.assertEq("popup", type, "a popup");
+            browser.test.assertEq(1, tabs.length, "with a tab");
+            await browser.windows.remove(id);
+            browser.test.sendMessage("done");
+        }"""))
+        extension.startup()
+        extension.await_message('done')
+        extension.unload()
+
+    def test_events_of_own_pages_only(self):
+        listen = """function () {
+            for (const event of ["onBeforeNavigate", "onDOMContentLoaded", "onCompleted"]) {
+                browser.webNavigation[event].addListener(({url}) => {
+                    if (url.endsWith("/page.html") || url.endsWith("/first.html")) {
+                        browser.test.sendMessage(event, new URL(url).pathname);
+                    }
+                });
+            }
+        }"""
+        own, other = [self.load_extension(manifest={'permissions': ['webNavigation']},
+                                          background=JS(listen),
+                                          files={'page.html': '<!DOCTYPE html><title>page</title>'})
+                      for _ in range(2)]
+        own.startup()
+        other.startup()
+        for url in (f'chrome-extension://{own.id}/page.html', 'http://mochi.test:8888/first.html'):
+            self.open_tab(url)
+        for event in ('onBeforeNavigate', 'onDOMContentLoaded', 'onCompleted'):
+            self.assertEqual(own.await_message(event), '/page.html')
+            self.assertEqual(own.await_message(event), '/first.html')
+            # The first that the other add-on hears of is the website's.
+            self.assertEqual(other.await_message(event), '/first.html')
+        own.unload()
+        other.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
