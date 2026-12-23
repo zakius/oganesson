@@ -6723,5 +6723,76 @@ class FirefoxStorageCloneTest(FirefoxTest):
         chrome.unload()
 
 
+class FirefoxHistoryTitleTest(FirefoxTest):
+    """history.onTitleChanged (dubna#76): a page's first title and a later one."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>first</title>')}
+
+    def test_title(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['history']},
+            background=JS("""function background() {
+              browser.history.onTitleChanged.addListener(
+                changed => browser.test.sendMessage(changed.title, changed));
+              browser.test.sendMessage("ready");
+            }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab('http://example.com/page')
+        first = extension.await_message('first')
+        self.assertEqual(first, {'id': first['id'], 'title': 'first',
+                                 'url': 'http://example.com/page'})
+        self.assertRegex(first['id'], r'^\d+$')
+        page.eval("document.title = 'second'")
+        self.assertEqual(extension.await_message('second'), {**first, 'title': 'second'})
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxNotificationsTest(FirefoxTest):
+    """What Firefox's test_ext_notifications.html doesn't check of a
+    notification that Chromium refuses (dubna#77): options that don't fit the
+    type, an icon that doesn't load, and a priority below 0."""
+
+    def test_refused_by_chromium(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['notifications']},
+            background=JS("""async function background() {
+              const text = {title: "Title", message: "Message"};
+              const cases = {
+                badIcon: {...text, type: "basic", iconUrl: "missing.png"},
+                lowPriority: {...text, type: "basic", priority: -1},
+                imageWithoutImage: {...text, type: "image"},
+                listWithoutItems: {...text, type: "list"},
+                basicWithItems: {...text, type: "basic", items: [{title: "a", message: "b"}]},
+                basicWithProgress: {...text, type: "basic", progress: 50},
+              };
+              const result = {};
+              for (const [id, options] of Object.entries(cases)) {
+                const shown = new Promise(resolve => {
+                  browser.notifications.onShown.addListener(function listener(id) {
+                    browser.notifications.onShown.removeListener(listener);
+                    resolve(id);
+                  });
+                });
+                try {
+                  await browser.notifications.create(id, options);
+                  result[id] = await shown;
+                } catch (error) {
+                  result[id] = error.message;
+                }
+                await browser.notifications.clear(id);
+              }
+              browser.test.sendMessage("result", result);
+            }"""))
+        extension.startup()
+        result = extension.await_message('result')
+        self.assertEqual(len(result), 6)
+        for notification, shown in result.items():
+            self.assertEqual(shown, notification)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
