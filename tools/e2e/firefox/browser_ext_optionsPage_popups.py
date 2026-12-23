@@ -8,6 +8,8 @@ and for copying it are this browser's items of the context menu. Left out: the
 item for a container, which Firefox's test expects only with containers on.
 """
 
+import time
+
 from extension_test_utils import JS, FirefoxTest
 from firefox import head
 from firefox.head_options_ui import BACKGROUND, OPTIONS_HTML, OPTIONS_SCRIPT, options_page
@@ -37,8 +39,14 @@ class OptionsPagePopupsTest(FirefoxTest):
     def open_context_menu(self, extensions_tab, page):
         """openContextMenuInOptionsPage()."""
         contents = head.window_view(self, 'ContentsWebView')
-        left, top = extensions_tab.eval(DIALOG_POINT)
-        x, y = head.point(page, 'a')
+        # The dialog still moves and grows after its page has loaded.
+        still_since, place = time.monotonic(), None
+        while time.monotonic() - still_since < 0.5:
+            now = extensions_tab.eval(DIALOG_POINT), head.point(page, 'a')
+            if now != place:
+                still_since, place = time.monotonic(), now
+            time.sleep(0.05)
+        (left, top), (x, y) = place
         self.browser.xdotool('mousemove', str(contents.bounds['x'] + int(left + x)),
                              str(contents.bounds['y'] + int(top + y)), 'click', '3')
         return head.first_menu(self)
