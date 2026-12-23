@@ -4790,6 +4790,131 @@ class FirefoxBookmarksMenuTest(FirefoxTest):
         self.extension.unload()
 
 
+class FirefoxBookmarkSeparatorsTest(FirefoxTest):
+    """An add-on's separator is a bookmark of its own URL and title here, which
+    the bookmark bar and a folder's menu show as a line that opens nothing. A
+    bookmark that the user gave the URL as a heading isn't one."""
+
+    LINE = '──────────'
+    BACKGROUND = JS(r'''function background() {
+      const events = [];
+      const {bookmarks} = browser;
+      bookmarks.onCreated.addListener((id, node) =>
+        events.push(["created", node.type, node.title, node.url]));
+      bookmarks.onRemoved.addListener((id, {node}) =>
+        events.push(["removed", node.type, node.title, node.url]));
+
+      const bar = {parentId: "toolbar_____"};
+      const show = nodes => nodes.map(({type, title, url}) => [type, title, url]);
+      const error = call => call.then(() => null, e => e.message);
+      const separator = async () => (await bookmarks.getChildren(bar.parentId))[1];
+      const steps = {
+        async create() {
+          await bookmarks.create({...bar, title: "a", url: "https://a.example/"});
+          await bookmarks.create({...bar, title: "b", url: "https://b.example/"});
+          await bookmarks.create({...bar, type: "separator", index: 1});
+          const folder = await bookmarks.create({...bar, title: "Folder"});
+          await bookmarks.create({parentId: folder.id, title: "c", url: "https://c.example/"});
+          await bookmarks.create({parentId: folder.id, type: "separator"});
+          return {
+            children: show(await bookmarks.getChildren(bar.parentId)),
+            recent: (await bookmarks.getRecent(10)).map(node => node.title),
+          };
+        },
+        async change() {
+          const {id} = await separator();
+          const same = await bookmarks.update(id, {title: ""});
+          return {
+            errors: [
+              await error(bookmarks.create({type: "separator", title: "x"})),
+              await error(bookmarks.update(id, {title: "x"})),
+              await error(bookmarks.update(id, {url: "https://x.example/"})),
+            ],
+            same: show([same])[0],
+          };
+        },
+        async remove() {
+          await bookmarks.remove((await separator()).id);
+          return show(await bookmarks.getChildren(bar.parentId));
+        },
+      };
+      browser.test.onMessage.addListener(async step => {
+        const result = await steps[step]();
+        browser.test.sendMessage(step, {result, events: events.splice(0)});
+      });
+    }''')
+
+    def run_step(self, name):
+        self.extension.send_message(name)
+        answer = self.extension.await_message(name)
+        return answer['result'], answer['events']
+
+    def bar_buttons(self, count):
+        def buttons():
+            found = sorted((v for v in self.browser.views('BookmarkButton') if v.visible),
+                           key=lambda v: v.bounds['x'])
+            return found if len(found) == count else None
+        return self.browser.wait_settled(buttons, what=f'{count} bookmarks in the bookmark bar')
+
+    def page_urls(self):
+        return sorted(t['url'] for t in self.browser.targets() if t['type'] == 'page')
+
+    def test_separators(self):
+        self.extension = self.load_extension(
+            background=self.BACKGROUND, manifest={'permissions': ['bookmarks']})
+        self.extension.startup()
+        separator = ['separator', '', 'data:']
+        result, events = self.run_step('create')
+        self.assertEqual(result['children'], [
+            ['bookmark', 'a', 'https://a.example/'], separator,
+            ['bookmark', 'b', 'https://b.example/'], ['folder', 'Folder', None]])
+        self.assertEqual(sorted(result['recent']), ['a', 'b', 'c'])
+        self.assertEqual(events[2], ['created', *separator])
+
+        self.assertEqual(self.run_step('change'), ({
+            'errors': [
+                'Invalid bookmark: {"title":"x","type":3,"parentGuid":"unfiled_____"}',
+                "Bookmarks.sys.mjs: update: Invalid value for property 'title': \"x\"",
+                "Bookmarks.sys.mjs: update: Invalid value for property 'url': "
+                '"https://x.example/"',
+            ],
+            'same': separator,
+        }, []))
+
+        # What the user has: a bookmark with a line for its title, and a heading
+        # of their own.
+        page = self.open_tab('chrome://bookmarks')
+        nodes = page.eval('''(async () => {
+          await chrome.bookmarks.create({parentId: "1", index: 3, title: "News", url: "data:"});
+          return (await chrome.bookmarks.getChildren("1")).map(node => [node.title, node.url]);
+        })()''')
+        self.assertEqual(nodes[1], [self.LINE, 'data:'])
+
+        head.toggle_bookmarks_toolbar(self, True)
+        self.addCleanup(head.toggle_bookmarks_toolbar, self, False)
+        buttons = self.bar_buttons(4)
+        self.assertEqual([button['Text'] for button in buttons], ['a', '│', 'b', 'News'])
+        before = self.page_urls()
+        self.browser.click_view(buttons[1])
+        time.sleep(2)
+        self.assertEqual(self.page_urls(), before, 'a click on the separator opens nothing')
+
+        folder = next(v for v in self.browser.views('BookmarkFolderButton')
+                      if v.visible and v['Text'] == 'Folder')
+        self.browser.click_view(folder)
+        menus = wait_for(self.browser.menus, what="the folder's menu")
+        self.assertEqual([head.label_of(item) for group in menus[0] for item in group],
+                         ['c', self.LINE])
+        self.browser.key('Escape')
+        wait_for(lambda: not self.browser.menus(), what='the menu to close')
+
+        result, events = self.run_step('remove')
+        self.assertEqual([title for _, title, _ in result], ['a', 'b', 'News', 'Folder'])
+        self.assertEqual(result[2][0], 'bookmark')
+        self.assertEqual(events[-1], ['removed', *separator])
+        self.extension.unload()
+
+
 
 XPI_GECKO_ID = 'xpi-install@oganesson.test'
 # The ID of an add-on without a Gecko ID, in its signature.
