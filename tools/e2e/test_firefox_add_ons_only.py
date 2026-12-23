@@ -24,7 +24,8 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
                'search', 'history', 'notifications', 'sessions',
                'find', 'https://example.com/*', '<all_urls>',
-               'webRequest', 'webRequestBlocking']
+               'webRequest', 'webRequestBlocking',
+               'menus.overrideContext']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -36,7 +37,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
            'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
            'proxy.onRequest', 'proxy.onError', 'contextMenus.onShown', 'contextMenus.onHidden',
-           'contextMenus.refresh', 'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
+           'contextMenus.refresh', 'contextMenus.overrideContext',
+           'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
            'contentScripts', 'storage.session', 'scripting', 'browserSettings',

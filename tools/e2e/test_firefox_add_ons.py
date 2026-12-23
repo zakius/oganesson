@@ -7413,6 +7413,68 @@ class FirefoxMenusRefreshTest(head.ContextMenuTest):
         head.close_context_menu(self)
 
 
+class FirefoxMenusOverrideTest(head.ContextMenuTest):
+    """menus.overrideContext() (dubna#221) and menus.refresh() in one menu:
+    the menu that an add-on's page opens for a tab has the add-on's items, a
+    separator and other add-ons' items, also after either add-on changed its
+    items in the open menu. Firefox's own tests of overrideContext() are
+    ported as firefox/browser_ext_menus_replace_menu*.py."""
+
+    BACKGROUND = JS('''function background() {
+      browser.test.onMessage.addListener(async (method, ...args) => {
+        await browser.menus[method](...args);
+        await browser.menus.refresh();
+        browser.test.sendMessage("refreshed");
+      });
+      browser.menus.create({id: "tab", title: browser.runtime.getManifest().description,
+                            contexts: ["tab"]}, () => browser.test.sendMessage("ready"));
+    }''')
+
+    def titles(self):
+        """The open menu's groups of items, by their labels."""
+        return [[head.label_of(item) for item in group] for group in self.browser.menus()[0]]
+
+    def test_refresh_in_the_menu_of_a_tab(self):
+        other = self.load_extension(
+            manifest={'permissions': ['menus'], 'description': 'theirs'},
+            background=self.BACKGROUND)
+        own = self.load_extension(
+            manifest={'permissions': ['menus', 'menus.overrideContext', 'tabs'],
+                      'description': 'own'},
+            files={'page.html': '<!DOCTYPE html><script src="page.js"></script><p>a tab',
+                   'page.js': '''document.addEventListener("contextmenu", () => {
+                     browser.menus.overrideContext({context: "tab", tabId});
+                   });
+                   let tabId;
+                   browser.tabs.getCurrent().then(tab => {
+                     tabId = tab.id;
+                     browser.test.sendMessage("page");
+                   });'''},
+            background=self.BACKGROUND)
+        for extension in (other, own):
+            extension.startup()
+            extension.await_message('ready')
+        page = self.open_tab(f'chrome-extension://{own.id}/page.html')
+        own.await_message('page')
+
+        head.open_context_menu(self, page, 'p')
+        self.assertEqual(self.titles(), [['own'], ['theirs']])
+        for extension, call, expected in (
+                (own, ('update', 'tab', {'title': 'own, changed'}),
+                 [['own, changed'], ['theirs']]),
+                (other, ('update', 'tab', {'title': 'theirs, changed'}),
+                 [['own, changed'], ['theirs, changed']]),
+                # No separator above or below no items.
+                (own, ('remove', 'tab'), [['theirs, changed']]),
+                (own, ('create', {'title': 'own, new', 'contexts': ['tab']}),
+                 [['own, new'], ['theirs, changed']]),
+                (other, ('remove', 'tab'), [['own, new']])):
+            extension.send_message(*call)
+            extension.await_message('refreshed')
+            wait_for(lambda: self.titles() == expected, what=f'{expected} in the menu')
+        head.close_context_menu(self)
+
+
 STORED_MENUS_ADD_ON = {
     'manifest.json': {
         'manifest_version': 2,

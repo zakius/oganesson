@@ -355,14 +355,19 @@ def open_whole_context_menu(test, page, selector='#img1', frame_index=None,
     return Menu(test, menu.items + open_submenu(test, top[0]).items)
 
 
-def open_context_menu_in_sidebar(test, page, selector='body'):
-    """openContextMenuInSidebar(): a right click on `selector` in `page`,
-    an add-on's page in the side panel, as DevTools' input, since the side
-    panel isn't the tab's view; the context menu that opens. The same for
-    openContextMenuInPopup(), with the add-on's popup (Browser.open_popup())."""
+def right_click_in_sidebar(test, page, selector='body'):
+    """A right click on `selector` in `page`, an add-on's page in the side
+    panel, as DevTools' input, since the side panel isn't the tab's view."""
     x, y = point(page, selector)
     for kind in ('mousePressed', 'mouseReleased'):
         page.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right', clickCount=1)
+
+
+def open_context_menu_in_sidebar(test, page, selector='body'):
+    """openContextMenuInSidebar(): a right click on `selector` in `page`
+    (right_click_in_sidebar()); the context menu that opens. The same for
+    openContextMenuInPopup(), with the add-on's popup (Browser.open_popup())."""
+    right_click_in_sidebar(test, page, selector)
     menus = open_menus(test)
     return Menu(test, [item for group in menus[0] for item in group])
 
