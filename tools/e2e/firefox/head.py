@@ -947,3 +947,221 @@ def window_colors(page, *names):
         link.remove();
         return colors;
     })(%s)''' % json.dumps(names))
+
+
+# file_dummy.html
+FILE_DUMMY_HTML = b'''<html>
+<head>
+<title>Dummy test page</title>
+<meta http-equiv="Content-Type" content="text/html;charset=utf-8"></meta>
+</head>
+<body>
+<p>Dummy test page</p>
+<a id="link_to_example_com" href="https://example.com/#linkclick">link</a>
+</body>
+</html>
+'''
+
+
+def get_incognito_window(test, url):
+    """getIncognitoWindow(): a new private window whose tab is at `url`: its
+    page, and its {tabId, windowId}, which an add-on that sees private
+    windows reports, for add-ons that don't."""
+    window_watcher = test.load_extension(
+        manifest={
+            'permissions': ['tabs'],
+        },
+        background=JS('''function background(expectUrl) {
+    browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (changeInfo.status === "complete" && tab.url === expectUrl) {
+        browser.test.sendMessage("data", { tabId, windowId: tab.windowId });
+      }
+    });
+  }''', url),
+        incognito_override='spanning')
+    window_watcher.startup()
+
+    page = open_private_window(test)
+    test.load_url(page, url)
+
+    details = window_watcher.await_message('data')
+    window_watcher.unload()
+    return page, details
+
+
+def start_incognito_monitor_extension(test):
+    """startIncognitoMonitorExtension(): an add-on that fails the test when
+    it sees a private tab or window."""
+    extension = test.load_extension(
+        manifest={
+            'permissions': ['tabs'],
+        },
+        incognito_override='not_allowed',
+        background=JS(r'''function background() {
+    // Bug 1513220 - We're unable to get the tab during onRemoved, so we track
+    // valid tabs in "seen" so we can at least validate tabs that we have "seen"
+    // during onRemoved.  This means that the monitor extension must be started
+    // prior to creating any tabs that will be removed.
+
+    // Map<tabId -> tab>
+    let seenTabs = new Map();
+    function getTabById(tabId) {
+      return seenTabs.has(tabId)
+        ? seenTabs.get(tabId)
+        : browser.tabs.get(tabId);
+    }
+
+    async function testTab(tabOrId, eventName) {
+      let tab = tabOrId;
+      if (typeof tabOrId == "number") {
+        let tabId = tabOrId;
+        try {
+          tab = await getTabById(tabId);
+        } catch (e) {
+          browser.test.fail(
+            `tabs.${eventName} for id ${tabOrId} unexpected failure ${e}\n`
+          );
+          return;
+        }
+      }
+      browser.test.assertFalse(
+        tab.incognito,
+        `tabs.${eventName} ${tab.id}: monitor extension got expected incognito value`
+      );
+      seenTabs.set(tab.id, tab);
+    }
+    async function testTabInfo(tabInfo, eventName) {
+      if (typeof tabInfo == "number") {
+        await testTab(tabInfo, eventName);
+      } else if (typeof tabInfo == "object") {
+        if (tabInfo.id !== undefined) {
+          await testTab(tabInfo, eventName);
+        } else if (tabInfo.tab !== undefined) {
+          await testTab(tabInfo.tab, eventName);
+        } else if (tabInfo.tabIds !== undefined) {
+          await Promise.all(
+            tabInfo.tabIds.map(tabId => testTab(tabId, eventName))
+          );
+        } else if (tabInfo.tabId !== undefined) {
+          await testTab(tabInfo.tabId, eventName);
+        }
+      }
+    }
+    let tabEvents = [
+      "onUpdated",
+      "onCreated",
+      "onAttached",
+      "onDetached",
+      "onRemoved",
+      "onMoved",
+      "onZoomChange",
+      "onHighlighted",
+    ];
+    for (let eventName of tabEvents) {
+      browser.tabs[eventName].addListener(async details => {
+        await testTabInfo(details, eventName);
+      });
+    }
+    browser.tabs.onReplaced.addListener(async (addedTabId, removedTabId) => {
+      await testTabInfo(addedTabId, "onReplaced (addedTabId)");
+      await testTabInfo(removedTabId, "onReplaced (removedTabId)");
+    });
+
+    // Map<windowId -> window>
+    let seenWindows = new Map();
+    function getWindowById(windowId) {
+      return seenWindows.has(windowId)
+        ? seenWindows.get(windowId)
+        : browser.windows.get(windowId);
+    }
+
+    browser.windows.onCreated.addListener(window => {
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onCreated monitor extension got expected incognito value`
+      );
+      seenWindows.set(window.id, window);
+    });
+    browser.windows.onRemoved.addListener(async windowId => {
+      let window;
+      try {
+        window = await getWindowById(windowId);
+      } catch (e) {
+        browser.test.fail(
+          `windows.onCreated for id ${windowId} unexpected failure ${e}\n`
+        );
+        return;
+      }
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onRemoved ${window.id}: monitor extension got expected incognito value`
+      );
+    });
+    browser.windows.onFocusChanged.addListener(async windowId => {
+      if (windowId == browser.windows.WINDOW_ID_NONE) {
+        return;
+      }
+      // onFocusChanged will also fire for blur so check actual window.incognito value.
+      let window;
+      try {
+        window = await getWindowById(windowId);
+      } catch (e) {
+        browser.test.fail(
+          `windows.onFocusChanged for id ${windowId} unexpected failure ${e}\n`
+        );
+        return;
+      }
+      browser.test.assertFalse(
+        window.incognito,
+        `windows.onFocusChanged ${window.id}: monitor extesion got expected incognito value`
+      );
+      seenWindows.set(window.id, window);
+    });
+  }'''))
+    extension.startup()
+    return extension
+
+
+def window_ids(test):
+    """The browser's windows, in the order they opened: their DevTools IDs,
+    which grow, and are the IDs that add-ons get."""
+    browser = test.browser
+    return sorted({browser.browser_call('Browser.getWindowForTarget', targetId=target['id'])['windowId']
+                   for target in browser.targets() if target['type'] == 'page'})
+
+
+def window_bounds(test, window_id):
+    """The window's left, top, width, height and windowState ("normal",
+    "minimized", "maximized" or "fullscreen")."""
+    return test.browser.browser_call('Browser.getWindowBounds', windowId=window_id)['bounds']
+
+
+def wait_window_bounds(test, window_id, expected):
+    """TestUtils.waitForCondition() until the window's bounds have the values
+    of `expected`; the bounds at the end, which the test compares."""
+    def reached():
+        bounds = window_bounds(test, window_id)
+        return bounds if expected.items() <= bounds.items() else None
+    try:
+        return wait_for(reached, timeout=5, what=f'the window at {expected}')
+    except AssertionError:
+        return window_bounds(test, window_id)
+
+
+def screen_windows(test):
+    """The windows on the X11 display, by X window ID, which grows: their
+    left, top, width and height. DevTools finds a window by its tab, and
+    windows.create() makes a popup without a URL that has none."""
+    def xdotool(*args):
+        return subprocess.run(['xdotool', *args], env=test.browser.env(), capture_output=True,
+                              text=True, check=False).stdout.split()
+
+    windows = {}
+    for window in xdotool('search', '--onlyvisible', '--maxdepth', '1', '--class', '.'):
+        # Nothing for a window that has closed meanwhile.
+        geometry = dict(line.split('=') for line in xdotool('getwindowgeometry', '--shell', window))
+        if geometry:
+            windows[int(window)] = {
+                'left': int(geometry['X']), 'top': int(geometry['Y']),
+                'width': int(geometry['WIDTH']), 'height': int(geometry['HEIGHT'])}
+    return windows
