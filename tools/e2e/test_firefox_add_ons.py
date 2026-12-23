@@ -135,10 +135,12 @@ class FirefoxAddOnsTest(FirefoxAddOn):
             self.browser.close_target(page)
 
     def test_menus_is_context_menus(self):
-        # The same object under both names. An add-on that reaches both, as
-        # DuckDuckGo Privacy Essentials does, stopped at the second name.
+        # The same object under both names, in browser and in chrome. An add-on
+        # that reaches both, as DuckDuckGo Privacy Essentials does, stopped at
+        # the second name.
         same = self.background_eval('''new Promise(done => {
-            const same = browser.contextMenus === browser.menus && chrome.menus === browser.menus;
+            const same = browser.contextMenus === browser.menus &&
+                chrome.contextMenus === chrome.menus && chrome.menus !== browser.menus;
             setTimeout(() => done(same), 0);
         })''')
         self.assertTrue(same)
@@ -9766,6 +9768,112 @@ class FirefoxWebPopupTest(FirefoxTest):
                       'javascript:1', 'view-source:http://localhost/popup'):
             with self.subTest(popup=popup):
                 self.assertEqual(self.set_popup(extension, popup), f'Access denied for URL {popup}')
+        extension.unload()
+
+
+class FirefoxBrowserObjectTest(FirefoxTest):
+    """browser's and chrome's API objects (dubna#115): two in the pages of a
+    Manifest V2 add-on, as in Firefox, so a function that the add-on sets on
+    one can call the other's."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_replaced_functions(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['cookies', 'storage']},
+            background=JS("""async function background() {
+              // Cookie Manager's, set before browser.cookies is first read.
+              chrome.cookies.getAllCookieStores = callback => {
+                browser.cookies.getAllCookieStores().then(callback);
+              };
+              const stores = await new Promise(done => chrome.cookies.getAllCookieStores(done));
+              browser.test.assertEq("firefox-default", stores[0].id, "the cookie stores");
+
+              // The other way round, and in an object of an API's object.
+              browser.storage.local.get = key =>
+                new Promise(done => chrome.storage.local.get(key, done));
+              await browser.storage.local.set({key: "value"});
+              const {key} = await browser.storage.local.get("key");
+              browser.test.assertEq("value", key, "the stored value");
+
+              // An event's function.
+              browser.runtime.onMessage.addListener = listener =>
+                chrome.runtime.onMessage.addListener(listener);
+              const listener = () => {};
+              browser.runtime.onMessage.addListener(listener);
+              browser.test.assertTrue(browser.runtime.onMessage.hasListener(listener),
+                                      "the listener was added");
+              browser.test.notifyPass("replaced");
+            }"""))
+        extension.startup()
+        extension.await_finish('replaced')
+        extension.unload()
+
+    def test_shared_state(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'storage', 'webRequest', 'http://example.com/*']},
+            background=JS("""async function background() {
+              const at = (root, path) => path.split(".").reduce((o, name) => o[name], root);
+              for (const [path, ...args] of [
+                ["tabs.onUpdated"],
+                ["storage.local.onChanged"],
+                ["webRequest.onCompleted", {urls: ["http://example.com/*"]}],
+              ]) {
+                for (const [first, second] of [[browser, chrome], [chrome, browser]]) {
+                  const listener = () => {};
+                  at(first, path).addListener(listener, ...args);
+                  browser.test.assertTrue(at(second, path).hasListener(listener), `${path} has it`);
+                  at(second, path).removeListener(listener);
+                  browser.test.assertFalse(at(first, path).hasListener(listener), `${path} lost it`);
+                }
+                browser.test.assertFalse(at(browser, path) === at(chrome, path), `${path} is two`);
+              }
+
+              // A listener added under both names runs once.
+              const keys = [];
+              await new Promise(done => {
+                const listener = changes => {
+                  keys.push(...Object.keys(changes));
+                  if (changes.last) {
+                    done();
+                  }
+                };
+                browser.storage.onChanged.addListener(listener);
+                chrome.storage.onChanged.addListener(listener);
+                chrome.storage.local.set({first: 1}, () => browser.storage.local.set({last: 1}));
+              });
+              browser.test.assertDeepEq(["first", "last"], keys, "the changes");
+
+              const [message, same] = await new Promise(done => chrome.tabs.get(999999, () => done(
+                [browser.runtime.lastError?.message,
+                 browser.runtime.lastError === chrome.runtime.lastError])));
+              browser.test.assertTrue(!!message && same, "lastError in both");
+              browser.test.assertEq(null, browser.runtime.lastError, "lastError after the callback");
+              browser.test.notifyPass("shared");
+            }"""))
+        extension.startup()
+        extension.await_finish('shared')
+        extension.unload()
+
+    def test_one_object(self):
+        """Manifest V3 and content scripts, where Firefox has one object."""
+        report = 'browser.test.sendMessage(%s, browser.runtime === chrome.runtime);'
+        extension = self.load_extension(
+            manifest={'manifest_version': 3},
+            background=JS('function background() { %s }' % (report % '"background"')))
+        extension.startup()
+        self.assertTrue(extension.await_message('background'))
+        extension.unload()
+
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            files={'content.js': report % '"content"'})
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertTrue(extension.await_message('content'))
+        self.browser.close_target(page)
         extension.unload()
 
 
