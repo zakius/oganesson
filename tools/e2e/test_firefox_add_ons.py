@@ -9361,6 +9361,29 @@ class FirefoxSidebarOpenTest(FirefoxTest):
         self.assertFalse(head.sidebar_is_open(self))
         updated.unload()
 
+    def test_shortcut_toggles_the_sidebar(self):
+        """_execute_sidebar_action opens and closes the sidebar, also when the
+        sidebar has the focus, and sends no commands.onCommand."""
+        extension = self.load_extension(
+            manifest={
+                'commands': {
+                    '_execute_sidebar_action': {'suggested_key': {'default': 'Alt+Shift+J'}},
+                },
+                'sidebar_action': {'default_panel': 'panel.html', 'open_at_install': False},
+            },
+            background=JS('''() => {
+                browser.commands.onCommand.addListener(
+                    name => browser.test.fail(`onCommand got ${name}`));
+            }'''),
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'})
+        extension.startup()
+        for _ in range(2):
+            self.browser.key('alt+shift+j')
+            head.wait_sidebar(self, extension)
+            self.browser.key('alt+shift+j')
+            wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
+        extension.unload()
+
 
 if __name__ == '__main__':
     unittest.main()
