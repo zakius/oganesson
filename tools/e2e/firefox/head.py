@@ -14,9 +14,12 @@ Where Firefox gives an add-on with more than one item a submenu of its own
 import base64
 import json
 import subprocess
+import tempfile
+from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from harness import DEVELOPER_MODE, Page, wait_for
+from harness import DEVELOPER_MODE, Page, Server, wait_for
+from test_browser_traffic import certificate
 from test_google_lens import png
 
 DIR = '/browser/browser/components/extensions/test/browser/'
@@ -1165,3 +1168,24 @@ def screen_windows(test):
                 'left': int(geometry['X']), 'top': int(geometry['Y']),
                 'width': int(geometry['WIDTH']), 'height': int(geometry['HEIGHT'])}
     return windows
+
+
+class HttpsTest(FirefoxTest):
+    """A test file that loads https:// pages of `https_host`: a local HTTPS
+    server that serves `https_routes`."""
+    https_host = 'example.com'
+    https_routes = {'/': (200, {'Content-Type': 'text/html'},
+                          b'<!DOCTYPE html><title>mochitest index /</title>')}
+
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(tempfile.mkdtemp(prefix='oganesson-https-'))
+        cls.https = Server(cls.https_routes, tls=certificate(folder, cls.https_host))
+        cls.host_rules = (f'MAP {cls.https_host} 127.0.0.1:{cls.https.port}',)
+        cls.browser_args = (*cls.browser_args, '--ignore-certificate-errors')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.https.stop()
