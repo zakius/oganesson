@@ -27,7 +27,7 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'webRequest', 'webRequestBlocking']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
-            'permissions': PERMISSIONS, 'commands': {},
+            'user_scripts': {}, 'permissions': PERMISSIONS, 'commands': {},
             'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
                                  'js': ['content.js']}]}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
@@ -39,7 +39,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'contextMenus.refresh', 'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
-           'contentScripts', 'storage.session', 'scripting', 'browserSettings',
+           'contentScripts', 'userScripts', 'storage.session', 'scripting', 'browserSettings',
            'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
            'commands.openShortcutSettings', 'tabs.moveInSuccession',
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
