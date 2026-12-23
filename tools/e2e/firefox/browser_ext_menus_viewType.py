@@ -2,8 +2,9 @@
 browser/components/extensions/test/browser/browser_ext_menus_viewType.js.
 
 The sidebar task's sidebar is the side panel, where an add-on's
-`sidebar_action` page is to show (zakius/oganesson#103): head.py's
-open_context_menu_in_sidebar() right-clicks in that page."""
+`sidebar_action` page shows. Firefox opens it as the add-on installs; here
+head.show_sidebar() does, and head.open_context_menu_in_sidebar()
+right-clicks in its page."""
 
 from firefox import head
 from extension_test_utils import JS
@@ -105,6 +106,7 @@ class MenusViewTypeTest(head.ContextMenuTest):
             })
 
         extension.startup()
+        head.show_sidebar(self, extension)
         extension.await_message('ready')
 
         sidebar = self.browser.page(f'chrome-extension://{extension.id}/sidebar.html')

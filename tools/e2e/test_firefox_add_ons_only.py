@@ -31,7 +31,9 @@ MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
             'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
-                                 'js': ['content.js']}]}
+                                 'js': ['content.js']}],
+            # sidebarAction is there for an add-on with a sidebar_action.
+            'sidebar_action': {'default_panel': 'probe.js'}}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
 MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
@@ -53,7 +55,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.network.tlsVersionRestriction', 'privacy.websites.cookieConfig',
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
            'privacy.websites.trackingProtectionMode',
-           'tabs.hide', 'tabs.show']
+           'tabs.hide', 'tabs.show',
+           'sidebarAction']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {

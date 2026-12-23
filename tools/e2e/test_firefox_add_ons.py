@@ -34,6 +34,7 @@ from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_sign
                      wait_for, zipped)
 from test_browser_traffic import certificate
 from test_google_lens import png
+from test_importer import png as colour_png
 
 MENUS_PAGE = f'{head.BASE}context.html'
 
@@ -178,10 +179,16 @@ SIDEBAR_ADD_ON = {
         'name': 'Firefox sidebar test add-on',
         'version': '1',
         'browser_specific_settings': {'gecko': {'id': 'firefox-sidebar@oganesson.test'}},
-        'sidebar_action': {'default_panel': 'panel.html', 'default_title': 'Test sidebar'},
+        'sidebar_action': {'default_panel': 'panel.html', 'default_title': 'Test sidebar',
+                           'default_icon': 'sidebar.png'},
     }),
     'panel.html': '<!doctype html><title>Test sidebar</title><p>The sidebar panel</p>',
+    'other.html': '<!doctype html><title>Other</title><p>The other panel</p>',
+    'tab.html': '<!doctype html><title>Tab</title><p>The add-on in a tab</p>',
+    'sidebar.png': colour_png((255, 0, 0)),
+    'other.png': colour_png((0, 0, 160)),
 }
+SIDEBAR_IMAGES = {'sidebar.png': (255, 0, 0), 'other.png': (0, 0, 160)}
 
 
 class FirefoxSidebarTest(BrowserTest):
@@ -227,6 +234,83 @@ class FirefoxSidebarTest(BrowserTest):
             self.assertEqual(page.eval('document.body.innerText'), 'The sidebar panel')
         finally:
             page.close()
+
+    def wait_sidebar(self, title, icon):
+        """The side panel's header shows `title` and the image `icon`."""
+        expected = {'title': title, 'icon': icon}
+        found = {}
+
+        def shown():
+            found['state'] = head.sidebar_state(self, SIDEBAR_IMAGES)
+            return found['state'] == expected
+        try:
+            wait_for(shown, interval=0.2, what='the header')
+        except AssertionError:
+            self.assertEqual(found.get('state'), expected)
+
+    def wait_panel(self, name):
+        """The side panel shows the add-on's page `name`."""
+        wait_for(lambda: any(target['url'].endswith(f'/{name}') for target in self.browser.targets()),
+                 what=f'{name} in the side panel')
+
+    def test_sidebar_action_api(self):
+        """sidebarAction opens and closes the panel from a click, and sets its
+        page, title and icon for a tab, a window or everywhere."""
+        address = f'chrome-extension://{extension_id(self.unpacked)}'
+        tab = self.browser.new_tab(f'{address}/tab.html')
+        # No gesture yet: one lasts a few seconds.
+        tab.wait_loaded("the add-on's tab", gesture=False)
+        for method in ('open', 'close', 'toggle'):
+            self.assertEqual(
+                tab.eval(f'browser.sidebarAction.{method}().then(() => null, e => e.message)',
+                         gesture=False),
+                f'sidebarAction.{method} may only be called from a user input handler')
+
+        def call(source):
+            return tab.eval(f'browser.sidebarAction.{source}')
+
+        call('close()')
+        self.assertFalse(call('isOpen({})'))
+        call('open()')
+        self.assertTrue(call('isOpen({})'))
+        self.wait_panel('panel.html')
+        self.wait_sidebar('Test sidebar', 'sidebar.png')
+        call('toggle()')
+        self.assertFalse(call('isOpen({})'))
+        wait_for(lambda: not head.sidebar_is_open(self), what='the side panel to close')
+        call('toggle()')
+        self.assertTrue(call('isOpen({})'))
+
+        # Everywhere, then for the active tab alone.
+        tab_id = tab.eval('browser.tabs.getCurrent().then(({id}) => id)')
+        call("setTitle({title: 'Fish & chips'})")
+        call("setIcon({path: 'other.png'})")
+        self.wait_sidebar('Fish & chips', 'other.png')
+        call(f"setTitle({{title: 'This tab', tabId: {tab_id}}})")
+        call(f"setIcon({{path: 'sidebar.png', tabId: {tab_id}}})")
+        call(f"setPanel({{panel: 'other.html', tabId: {tab_id}}})")
+        self.wait_sidebar('This tab', 'sidebar.png')
+        self.wait_panel('other.html')
+        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{address}/other.html')
+        self.assertEqual(call('getPanel({})'), f'{address}/panel.html')
+
+        # The sidebar follows the active tab.
+        other = self.browser.new_tab('about:blank')
+        self.wait_sidebar('Fish & chips', 'other.png')
+        self.wait_panel('panel.html')
+        self.browser.close_target(other)
+        self.wait_sidebar('This tab', 'sidebar.png')
+        self.wait_panel('other.html')
+
+        # Null goes back to the global values, then to the manifest's.
+        for target in (f', tabId: {tab_id}', ''):
+            for method, key in (('setTitle', 'title'), ('setIcon', 'path'), ('setPanel', 'panel')):
+                call(f'{method}({{{key}: null{target}}})')
+        self.wait_sidebar('Test sidebar', 'sidebar.png')
+        self.wait_panel('panel.html')
+        call('close()')
+        wait_for(lambda: not head.sidebar_is_open(self), what='the side panel to close')
+        self.browser.close_target(tab)
 
 
 def mv3_add_on(name, background, files):

@@ -19,8 +19,9 @@ class Extension;
 // gives one, without the sidePanel permission Firefox add-ons don't ask for.
 inline constexpr char kFirefoxSidebarAction[] = "sidebar_action";
 
-// Whether `extension` gets its side panel from sidebar_action: it has that
-// key and not Chromium's own side_panel, which wins when both are there.
+// Whether `extension` gets its side panel from sidebar_action. Chromium's own
+// side_panel wins when both are there, except in a Firefox add-on: Firefox
+// doesn't know that key.
 bool IsFirefoxSidebar(const Extension& extension);
 
 // The side panel of such an add-on. Without a valid default_panel, null with

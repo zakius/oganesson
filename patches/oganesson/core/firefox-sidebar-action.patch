@@ -5,6 +5,10 @@
 # - BUILD.gn, _manifest_features.json: the new file, and the key in Manifest V2 and V3.
 # - extension_side_panel_manager.cc: such an add-on gets its side panel entry.
 # - extension_context_menu_model.cc: and "Open side panel" in its toolbar menu.
+# - extension_side_panel_coordinator.{h,cc}, ui/extensions/BUILD.gn: a window's panel shows the
+#   page, title and icon that dubna's sidebarAction API holds for the window and its active tab
+#   (zakius/oganesson#103, src/chrome/browser/ui/extensions/firefox_sidebar_updater.h), and its
+#   page unloads when another panel takes its place.
 --- a/chrome/browser/extensions/extension_context_menu_model.cc
 +++ b/chrome/browser/extensions/extension_context_menu_model.cc
 @@ -41,6 +41,7 @@
@@ -25,6 +29,84 @@
      return;
    }
  
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -291,6 +291,8 @@
+       "application_launch.cc",
+       "confirm_protocol_handler_dialog.cc",
+       "extension_enable_flow.cc",
++      "firefox_sidebar_updater.cc",
++      "firefox_sidebar_updater.h",
+       "hosted_app_browser_controller.cc",
+       "installation_error_infobar_delegate.cc",
+       "web_file_handlers/multiclient_util.cc",
+--- a/chrome/browser/ui/extensions/extension_side_panel_coordinator.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_coordinator.cc
+@@ -7,11 +7,13 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/extensions/firefox_sidebar_updater.h"
+ #include "chrome/browser/ui/side_panel/side_panel_entry.h"
+ #include "chrome/browser/ui/side_panel/side_panel_native_view.h"
+ #include "chrome/browser/ui/side_panel/side_panel_registry.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/common/extensions/api/side_panel.h"
++#include "chrome/common/extensions/api/side_panel/firefox_sidebar_action.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/web_contents.h"
+@@ -19,6 +21,7 @@
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
++#include "extensions/common/firefox_add_on.h"
+ #include "extensions/common/manifest_handlers/icons_handler.h"
+ #include "extensions/common/permissions/api_permission.h"
+ #include "extensions/common/permissions/permissions_data.h"
+@@ -87,6 +90,11 @@
+       side_panel_url_ = GetSidePanelURL(*extension, options);
+       CreateAndRegisterEntry();
+     }
++    if (browser_ && IsFirefoxAddOn(*extension) &&
++        IsFirefoxSidebar(*extension)) {
++      firefox_sidebar_updater_ =
++          std::make_unique<FirefoxSidebarUpdater>(*this, *browser_);
++    }
+   }
+ 
+   if (tab_interface_) {
+@@ -333,6 +341,9 @@
+     OnClosed();
+     is_panel_active_ = false;
+   }
++  if (firefox_sidebar_updater_) {
++    firefox_sidebar_updater_->OnReplaced();
++  }
+ }
+ 
+ void ExtensionSidePanelCoordinator::OnOpened() {
+--- a/chrome/browser/ui/extensions/extension_side_panel_coordinator.h
++++ b/chrome/browser/ui/extensions/extension_side_panel_coordinator.h
+@@ -36,6 +36,7 @@
+ namespace extensions {
+ 
+ class Extension;
++class FirefoxSidebarUpdater;
+ 
+ // ExtensionSidePanelCoordinator handles the creation and registration of
+ // SidePanelEntries for the associated extension and creates the view to be
+@@ -226,6 +227,10 @@
+   base::ScopedObservation<ExtensionHost, ExtensionHostObserver>
+       scoped_host_observation_{this};
+ 
++  // oganesson: the panel of a Firefox add-on's sidebar_action follows
++  // sidebarAction. Null for others and for a tab's coordinator.
++  std::unique_ptr<FirefoxSidebarUpdater> firefox_sidebar_updater_;
++
+   // Must be the last member.
+   base::WeakPtrFactory<ExtensionSidePanelCoordinator> weak_factory_{this};
+ };
 --- a/chrome/browser/ui/extensions/extension_side_panel_manager.cc
 +++ b/chrome/browser/ui/extensions/extension_side_panel_manager.cc
 @@ -15,6 +15,7 @@

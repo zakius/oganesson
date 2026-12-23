@@ -658,6 +658,67 @@ def action_button_state(test, images):
             'badge_background': background, 'badge_text_color': text}
 
 
+def sidebar_is_open(test):
+    """SidebarController.isOpen: a side panel shows."""
+    return any(view.visible for view in test.browser.views('SidePanel'))
+
+
+def show_sidebar(test, extension):
+    """SidebarController.show(), of the add-on's sidebar: its side panel in the
+    last focused window. Firefox opens an add-on's sidebar when it installs,
+    this browser doesn't: a port of a test that counts on that calls this. The
+    add-on opens it itself, with sidebarAction.open() from a user gesture in
+    its background, or, without one, in a tab with its manifest."""
+    browser = test.browser
+    if 'background' in extension.manifest:
+        page = browser.extension_background(extension.id)
+        close = page.close
+    else:
+        page = test.open_tab(f'chrome-extension://{extension.id}/manifest.json')
+        close = lambda: browser.close_target(page)
+    try:
+        page.eval('browser.sidebarAction.open()')
+        wait_for(lambda: page.eval('browser.sidebarAction.isOpen({})', gesture=False),
+                 what="the add-on's sidebar")
+    finally:
+        close()
+
+
+def hide_sidebar(test):
+    """SidebarController.hide(): a click on the side panel's close button."""
+    button = test.browser.wait_view('ImageButton', TooltipText='Close side panel')
+    test.browser.click_view(button)
+    wait_for(lambda: not sidebar_is_open(test), what='the sidebar to close')
+
+
+def sidebar_header(test):
+    """The header of the newest window's side panel, which has the sidebar's
+    icon and title, or None while no side panel shows there."""
+    window = max(view.widget for view in test.browser.views('BrowserView') if view.visible)
+    return next((view for view in test.browser.views('SidePanelHeader')
+                 if view.visible and view.widget == window), None)
+
+
+def sidebar_state(test, images):
+    """What the side panel's header (sidebar_header()) shows of an add-on's
+    sidebar, which must be open: `title`, and `icon`, the name of the image of
+    `images` (action_button_state()) in it, or None."""
+    header = test.browser.wait_settled(lambda: sidebar_header(test), what="the sidebar's header")
+
+    def inside(cls):
+        """The header's first view of class `cls`."""
+        box = header.bounds
+        found = [view for view in test.browser.views(cls)
+                 if view.visible and view.widget == header.widget
+                 and box['x'] <= view.center[0] < box['x'] + box['width']
+                 and box['y'] <= view.center[1] < box['y'] + box['height']]
+        return min(found, key=lambda view: view.bounds['x'])
+
+    colour = test.browser.pixel(*inside('ImageView').center)
+    return {'title': inside('Label')['Text'],
+            'icon': next((name for name, image in images.items() if colour == tuple(image)), None)}
+
+
 # Firefox's imageBuffer: a 1 x 1 PNG.
 IMAGE_BUFFER = base64.b64decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQImWNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==')
