@@ -710,17 +710,21 @@ class FirefoxTest(BrowserTest):
         extension.unload()
         return {'error': None, 'errors': warnings}
 
-    def restart_browser(self):
+    def restart_browser(self, *urls):
         """AddonTestUtils.promiseRestartManager(): the browser restarts, with
         the add-ons loaded with use_addon_manager='permanent'. The others go,
-        as Firefox's temporary add-ons do."""
+        as Firefox's temporary add-ons do. The browser opens `urls` as it
+        starts, from its command line: the earliest requests a test can make."""
         self.browser.quit()
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]
         if self.permanent:
             self.browser.args.append(
                 '--load-extension=' + ','.join(str(folder) for folder in self.permanent))
+        args = self.browser.args
+        self.browser.args = [*args, *urls]
         self.browser.start()
+        self.browser.args = args  # A later restart doesn't open them again.
         for extension in [e for e in self.extensions if not e.permanent]:
             extension.state = 'unloaded'
             self.extensions.remove(extension)
