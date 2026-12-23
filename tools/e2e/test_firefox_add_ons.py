@@ -3585,6 +3585,74 @@ class FirefoxProxyBypassTest(BrowserTest):
         self.assertEqual(self.proxy.requests, ['/page'])
 
 
+
+class FirefoxProxyStartTest(BrowserTest):
+    """Firefox's proxy.onRequest from the browser's start: a tab restored at
+    the start waits for the background of an add-on that listened before, and
+    loads through its proxy."""
+
+    # Continue where you left off, so that a restart restores the tab.
+    prefs = {'session': {'restore_on_startup': 1}}
+
+    @classmethod
+    def setUpClass(cls):
+        # A page from the cache would ask no proxy.
+        headers = {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}
+        cls.server = Server({
+            '/page': (200, headers, b'<!doctype html><title>Direct</title>direct')})
+        cls.proxy = Server({
+            '/page': (200, headers, b'<!doctype html><title>Through the proxy</title>proxied')})
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-start-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            archive.writestr('manifest.json', json.dumps({
+                'manifest_version': 2,
+                'name': 'Firefox proxy start test add-on',
+                'version': '1',
+                'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-start@oganesson.test'}},
+                'background': {'scripts': ['background.js']},
+                'permissions': ['proxy', '<all_urls>'],
+            }))
+            # It is slow to start, so that the tab's request always comes first.
+            archive.writestr('background.js', f"""
+                const start = Date.now();
+                while (Date.now() - start < 3000) {{}}
+                browser.proxy.onRequest.addListener(
+                    () => ({{type: 'http', host: '127.0.0.1', port: {cls.proxy.port}}}),
+                    {{urls: ['http://start.test/*']}});
+                self.started = true;
+            """)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',
+                            f'--host-resolver-rules=MAP start.test 127.0.0.1:{cls.server.port}')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_restored_tab(self):
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+        finally:
+            background.close()
+        page = self.browser.new_tab('http://start.test/page')
+        wait_for(lambda: title(page) == 'Through the proxy', what='the page through the proxy')
+        self.assertEqual(self.proxy.requests.count('/page'), 1)
+
+        self.browser.quit()
+        self.browser.start()
+        page = self.browser.page('http://start.test/page')
+        wait_for(lambda: title(page) in ('Through the proxy', 'Direct'), timeout=30,
+                 what='the restored tab to load')
+        self.assertEqual(title(page), 'Through the proxy')
+        self.assertEqual(self.proxy.requests.count('/page'), 2)
+        self.assertNotIn('/page', self.server.requests)
+
 PROXY_AUTHORIZATION_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
