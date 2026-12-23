@@ -1819,6 +1819,8 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
     application that exits without a reply or replies with too big a message,
     and a name that Chromium doesn't take and Firefox does."""
 
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
     APPS = {
         'exits': 'import sys; sys.exit(0)',
         'too_big': 'import struct, sys\n'
@@ -1857,6 +1859,25 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
                        'which exceeds the limit of 1048576 bytes.',
             'Not.Installed': 'No such native application Not.Installed',
         })
+        extension.unload()
+
+    def test_content_script(self):
+        # dubna#380: a content script has the function, which always fails.
+        extension = self.load_extension(
+            manifest={'permissions': ['nativeMessaging'],
+                      'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            files={'content.js': """
+                browser.runtime.sendNativeMessage("any", {}).then(
+                    () => null, error => error.message).then(promise =>
+                  chrome.runtime.sendNativeMessage("any", {}, () =>
+                    browser.test.sendMessage(
+                      "errors", [promise, chrome.runtime.lastError?.message])));"""})
+        extension.startup()
+        page = self.open_tab('http://example.com/page')
+        self.assertEqual(extension.await_message('errors'),
+                         ['An unexpected error occurred'] * 2)
+        self.browser.close_target(page)
         extension.unload()
 
 
