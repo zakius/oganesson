@@ -63,10 +63,15 @@ class ThemeIconsTest(FirefoxTest):
         head.open_extensions_panel(self)
         try:
             row = self.browser.wait_view('ExtensionsMenuButton', Text='Generated extension')
-            colour = self.browser.pixel(*head.check_image(self, row).center)
+            icon = head.check_image(self, row).center
+
+            def shown():
+                colour = self.browser.pixel(*icon)
+                return next((name for name, rgb in IMAGES.items() if rgb == colour), None)
+            # The panel fades in, and its icons with it.
+            return wait_for(shown, timeout=3, what='the icon in the panel')
         finally:
             head.close_extensions_panel(self)
-        return next((name for name, rgb in IMAGES.items() if rgb == colour), None)
 
     def check_browser_action(self, expected_icon, area='navbar'):
         """testBrowserAction(). The theme takes a moment to show."""

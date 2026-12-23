@@ -653,7 +653,10 @@ class Extension:
         if target:
             page = Page(target)
             try:
-                page.eval('globalThis.__fxtestFlush && __fxtestFlush()', gesture=False)
+                # A background that has just started may have no test API yet.
+                wait_for(lambda: page.eval('!!globalThis.__fxtestFlush && (__fxtestFlush(), true)',
+                                           gesture=False),
+                         what="the background's test API")
             finally:
                 page.close()
             self.test.wait_reports(lambda: self.flushed, "the background's reports", 10)
