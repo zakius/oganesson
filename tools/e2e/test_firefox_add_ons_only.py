@@ -55,7 +55,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.network.tlsVersionRestriction', 'privacy.websites.cookieConfig',
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
            'privacy.websites.trackingProtectionMode',
-           'tabs.hide', 'tabs.show',
+           'tabs.hide', 'tabs.show', 'dns.dohSettings',
            'sidebarAction']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.

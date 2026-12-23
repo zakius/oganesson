@@ -30,6 +30,7 @@ from pathlib import Path
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_browserAction, head_containers
 from firefox.head_proxy import ProxyServer
+from firefox.test_ext_dns_doh_settings import DohServer
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
@@ -10002,6 +10003,93 @@ class FirefoxDnsTest(FirefoxTest):
             'address': {'addresses': ['192.0.2.8'], 'canonicalName': '192.0.2.8', 'isTRR': False},
         })
         extension.unload()
+
+
+class FirefoxDohSettingsTest(FirefoxTest):
+    """Firefox's dns.dohSettings (dubna#249), where Firefox's own test doesn't
+    look: a cached address keeps isTRR, a config without a server gets one,
+    set() wins over what the user changed after the last one, clear() gives the
+    user the latest of their own values back, and only a set() of an add-on that
+    controls the setting changes anything."""
+
+    # The DoH server has a certificate of its own.
+    browser_args = (*FirefoxTest.browser_args, '--ignore-certificate-errors')
+
+    def secure_dns(self):
+        return [head_containers.get_pref(self, f'dns_over_https.{name}')
+                for name in ('mode', 'templates')]
+
+    def load(self, gecko_id):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['dns', 'proxy'],
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            background=JS("""function background() {
+              const {dohSettings} = browser.dns;
+              const steps = {
+                get: () => dohSettings.get({}),
+                set: value => dohSettings.set({value}),
+                clear: () => dohSettings.clear({}),
+                resolve: hostname => browser.dns.resolve(hostname),
+              };
+              browser.test.onMessage.addListener(
+                async (step, arg) => browser.test.sendMessage(step, await steps[step](arg)));
+            }"""))
+        extension.startup()
+
+        def run(step, *args):
+            extension.send_message(step, *args)
+            return extension.await_message(step)
+        return extension, run
+
+    def test_lookup(self):
+        server = DohServer('doh.test')
+        try:
+            server.register_doh_answers('name.test', 'A', {
+                'answers': [{'ttl': 300, 'data': '192.0.2.9'}]})
+            extension, run = self.load('doh-lookup@oganesson.test')
+            self.assertIs(run('set', {
+                'mode': 'doh-only', 'url': f'https://doh.test:{server.port()}/dns-query',
+                'bootstrapAddress': '127.0.0.1'}), True)
+            record = {'addresses': ['192.0.2.9'], 'isTRR': True}
+            self.assertEqual(run('resolve', 'name.test'), record)
+            self.assertEqual(run('resolve', 'name.test'), record)
+            self.assertEqual(server.request_count('name.test', 'A'), 1, 'the second is cached')
+            extension.unload()
+        finally:
+            server.stop()
+
+    def test_control(self):
+        before = self.secure_dns()
+        first, run = self.load('doh-first@oganesson.test')
+        self.assertIs(run('set', {'mode': 'doh-first'}), True)
+        mode, templates = self.secure_dns()
+        self.assertEqual(mode, 'automatic')
+        self.assertTrue(templates.startswith('https://'), templates)
+        self.assertEqual(run('get')['value'], {
+            'mode': 'doh-first', 'url': '', 'bootstrapAddress': '', 'excludedDomains': []})
+
+        head_containers.set_pref(self, 'dns_over_https.templates', 'https://user.test/dns')
+        head_containers.set_pref(self, 'dns_over_https.mode', 'secure')
+        self.assertEqual(run('get'), {
+            'levelOfControl': 'controlled_by_this_extension',
+            'value': {'mode': 'doh-only', 'url': 'https://user.test/dns',
+                      'bootstrapAddress': '', 'excludedDomains': []}})
+
+        second, run_second = self.load('doh-second@oganesson.test')
+        self.assertIs(run_second('set', {'mode': 'off'}), True)
+        self.assertEqual(self.secure_dns(), ['off', ''])
+        self.assertIs(run('set', {'mode': 'doh-first', 'url': 'https://first.test/dns'}), False)
+        self.assertEqual(self.secure_dns(), ['off', ''])
+        self.assertIs(run_second('clear'), True)
+        self.assertEqual(self.secure_dns(), ['automatic', 'https://first.test/dns'])
+        self.assertIs(run('clear'), True)
+        self.assertEqual(self.secure_dns(), ['secure', 'https://user.test/dns'])
+
+        head_containers.set_pref(self, 'dns_over_https.templates', before[1])
+        head_containers.set_pref(self, 'dns_over_https.mode', before[0])
+        first.unload()
+        second.unload()
 
 
 if __name__ == '__main__':
