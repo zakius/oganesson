@@ -69,6 +69,9 @@ CALLS = {
         'chrome.tabs.captureVisibleTab({resetScrollPosition: true}, () => {})',
     'tabs.captureVisibleTab rect':
         'chrome.tabs.captureVisibleTab({rect: {x: -0.5, y: 0, width: 1, height: 1}}, () => {})',
+
+
+    'tabs.discard several': 'chrome.tabs.discard([])',
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'runtime.sendNativeMessage string':

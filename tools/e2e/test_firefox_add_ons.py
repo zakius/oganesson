@@ -7891,6 +7891,77 @@ class FirefoxStorageCloneTest(FirefoxTest):
         chrome.unload()
 
 
+class FirefoxDiscardedTabsTest(FirefoxTest):
+    """Discarded tabs as Firefox gives them (dubna#217): tabs.discard() with
+    several tabs keeps them and their IDs, a tab that was opened discarded has
+    its URL as the title, tabs.query() finds both kinds, and tabs.onUpdated
+    says when each loads. Firefox's own tests are ported as
+    firefox/browser_ext_tabs_discard*.py."""
+
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<!DOCTYPE html><title>page {name}</title>'.encode())
+              for name in ('one', 'two', 'lazy')}
+
+    def test_discard_and_load(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS('''function background() {
+              const changes = [];
+              browser.tabs.onUpdated.addListener((tabId, change) => {
+                changes.push([tabId, change]);
+              }, {properties: ["discarded"]});
+              const seen = ({id, url, title, discarded}) => ({id, url, title, discarded});
+              const calls = {
+                changes: async () => changes.splice(0),
+                create: async options => seen(await browser.tabs.create(options)),
+                discard: ids => browser.tabs.discard(ids),
+                get: async id => seen(await browser.tabs.get(id)),
+                query: async options => (await browser.tabs.query(options)).map(tab => tab.id),
+                select: async id => void await browser.tabs.update(id, {active: true}),
+              };
+              browser.test.onMessage.addListener(async (name, ...args) => {
+                browser.test.sendMessage(name, await calls[name](...args));
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        def call(name, *args):
+            extension.send_message(name, *args)
+            return extension.await_message(name)
+
+        base = f'http://127.0.0.1:{self.server.port}'
+        tabs = []
+        for name in ('one', 'two'):
+            tab = call('create', {'url': f'{base}/{name}', 'active': False})['id']
+            loaded = {'id': tab, 'url': f'{base}/{name}', 'title': f'page {name}',
+                      'discarded': False}
+            wait_for(lambda: call('get', tab) == loaded, what=f'{name} to load')
+            tabs.append(loaded)
+        lazy = call('create', {'url': f'{base}/lazy', 'discarded': True})
+        self.assertEqual(lazy, {**lazy, 'url': f'{base}/lazy', 'title': f'{base}/lazy',
+                                'discarded': True})
+        self.assertEqual(call('changes'), [])
+
+        ids = [tab['id'] for tab in tabs]
+        call('discard', ids)
+        self.assertEqual(call('changes'), [[tab, {'discarded': True}] for tab in ids])
+        for tab in tabs:
+            self.assertEqual(call('get', tab['id']), {**tab, 'discarded': True})
+        self.assertCountEqual(call('query', {'discarded': True}), [*ids, lazy['id']])
+        self.assertFalse({*ids, lazy['id']} & {*call('query', {'discarded': False})})
+
+        tabs.append({**lazy, 'title': 'page lazy', 'discarded': False})
+        for tab in tabs:
+            call('select', tab['id'])
+            wait_for(lambda: call('changes') == [[tab['id'], {'discarded': False}]],
+                     what=f'the update of {tab["url"]}')
+            wait_for(lambda: call('get', tab['id']) == tab, what=f'{tab["url"]} to load')
+        self.assertEqual(call('query', {'discarded': True}), [])
+        extension.unload()
+
+
 class FirefoxHistoryTitleTest(FirefoxTest):
     """history.onTitleChanged (dubna#76): a page's first title and a later one."""
 
