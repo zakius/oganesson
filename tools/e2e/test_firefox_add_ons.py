@@ -7,6 +7,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -3266,15 +3267,22 @@ PROXY_ADD_ON = {
                 case 'later.test': return {type: 'gopher'};
             }
         };
-        // A request's type, tab and window aren't known: they filter nothing.
         self.typedListener = details => { self.typed.push(details.url); };
+        // No request comes from a tab or a window with these IDs.
+        self.elsewhere = [];
+        self.elsewhereListener = details => { self.elsewhere.push(details.url); };
         browser.proxy.onRequest.addListener(self.answer, {urls: ['*://*/*']}, ['requestHeaders']);
         browser.proxy.onRequest.addListener(self.onlyPromised, {urls: ['http://promised.test/*']});
         browser.proxy.onRequest.addListener(self.last, {urls: ['<all_urls>']});
         browser.proxy.onRequest.addListener(
-            self.typedListener, {urls: ['<all_urls>'], types: ['main_frame'], tabId: 5, windowId: 1});
+            self.typedListener, {urls: ['<all_urls>'], types: ['main_frame']});
+        browser.proxy.onRequest.addListener(
+            self.elsewhereListener, {urls: ['<all_urls>'], tabId: 0});
+        browser.proxy.onRequest.addListener(
+            self.elsewhereListener, {urls: ['<all_urls>'], windowId: 0});
         for (const filter of [{}, {urls: []}, {urls: ['<all_urls>'], properties: ['title']},
-                              {urls: ['<all_urls>'], incognito: 'no'}]) {
+                              {urls: ['<all_urls>'], incognito: 'no'},
+                              {urls: ['<all_urls>'], types: ['page']}]) {
             try {
                 browser.proxy.onRequest.addListener(() => {}, filter);
                 self.refused.push(null);
@@ -3306,9 +3314,8 @@ class FirefoxProxyTest(BrowserTest):
     a request, as far as their filters' URLs reach. Each answer builds on the
     one before, as in Firefox. An answer Firefox refuses, or a promise that
     rejects, goes to proxy.onError as an Error and changes nothing.
-    WebSockets are asked about too, and a filter's types, tabId and windowId,
-    which aren't known of a request, filter nothing. Without listeners,
-    nothing is asked."""
+    WebSockets are asked about too, and a filter's types, tabId and windowId
+    keep a listener to their requests. Without listeners, nothing is asked."""
 
     @classmethod
     def setUpClass(cls):
@@ -3372,11 +3379,13 @@ class FirefoxProxyTest(BrowserTest):
             # Without listeners, nothing is asked, and the request goes direct,
             # where .test names don't resolve.
             typed = background.eval('self.typed')
+            elsewhere = background.eval('self.elsewhere')
             background.eval('''
                 browser.proxy.onRequest.removeListener(self.answer);
                 browser.proxy.onRequest.removeListener(self.onlyPromised);
                 browser.proxy.onRequest.removeListener(self.last);
-                browser.proxy.onRequest.removeListener(self.typedListener);''')
+                browser.proxy.onRequest.removeListener(self.typedListener);
+                browser.proxy.onRequest.removeListener(self.elsewhereListener);''')
             after = background.eval(f'{PROXY_FETCH}("http://proxied.test/page")')
             seen_after = background.eval('self.seen.length')
         finally:
@@ -3398,13 +3407,15 @@ class FirefoxProxyTest(BrowserTest):
             [True, 'ProxyInfoData: proxyData must be an object or array of objects'],
             [True, 'ProxyInfoData: Invalid proxy server type: "gopher"']])
         self.assertIn('ws://socket.test/chat', [d['url'] for d in seen])
-        self.assertIn('http://proxied.test/page', typed)
+        self.assertEqual(typed, ['http://proxied.test/page'])
+        self.assertEqual(elsewhere, [])
         self.assertEqual(filtered, ['http://promised.test/page'])
         first = next(d for d in seen if d['url'] == 'http://proxied.test/page')
         self.assertIsInstance(first.pop('requestId'), str)
         self.assertIsInstance(first.pop('timeStamp'), (int, float))
-        self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'other',
-                                 'tabId': -1, 'frameId': -1, 'parentFrameId': -1,
+        self.assertGreater(first.pop('tabId'), 0)
+        self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'main_frame',
+                                 'method': 'GET', 'frameId': 0, 'parentFrameId': -1,
                                  'incognito': False, 'thirdParty': False, 'fromCache': False,
                                  'cookieStoreId': 'firefox-default'})
         self.assertEqual(refused_filters, [
@@ -3414,11 +3425,108 @@ class FirefoxProxyTest(BrowserTest):
             'Type error for parameter filter (Unexpected property "properties") for '
             'proxy.onRequest.',
             'Type error for parameter filter (Error processing incognito: Expected boolean) for '
-            'proxy.onRequest.'])
+            'proxy.onRequest.',
+            'Type error for parameter filter (Error processing types.0: Invalid enumeration value '
+            '"page") for proxy.onRequest.'])
         self.assertTrue(after.startswith('failed'), after)
         self.assertEqual(seen_after, len(seen))
         self.assertEqual(self.proxy.requests.count('/page'), pages)
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+PROXY_DETAILS_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxy details test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-details@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['proxy', 'cookies', 'tabs', '<all_urls>'],
+    }),
+    'background.js': '''
+        self.seen = [];
+        self.images = [];
+        browser.proxy.onRequest.addListener(details => {
+            self.seen.push(details);
+            return {type: 'http', host: '127.0.0.1', port: self.port};
+        }, {urls: ['<all_urls>']});
+        browser.proxy.onRequest.addListener(
+            details => { self.images.push(details.url); },
+            {urls: ['<all_urls>'], types: ['image']});
+        self.started = true;
+    ''',
+}
+
+
+class FirefoxProxyDetailsTest(BrowserTest):
+    """The details of Firefox's proxy.onRequest: the tab, the frame, the type,
+    the method and the full URL of a request, and its container, by which
+    add-ons such as Multi-Account Containers and Container Proxy pick a proxy.
+    The proxy is resolved in the network service, which knows none of them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = Server({
+            '/page': (200, {'Content-Type': 'text/html'}, b'''<!doctype html>
+                <title>In a container</title><img src="http://image.test/image">
+                <script>
+                    new WebSocket('ws://socket.test/chat');
+                    fetch('https://secure.test/path?query', {method: 'POST', mode: 'no-cors'})
+                        .catch(() => {});
+                </script>'''),
+            '/image': (200, {'Content-Type': 'image/svg+xml'},
+                       b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        })
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-details-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_DETAILS_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_details_in_a_container(self):
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        urls = {'http://page.test/page': ('main_frame', 'GET', False),
+                'http://image.test/image': ('image', 'GET', True),
+                'ws://socket.test/chat': ('websocket', 'GET', True),
+                'https://secure.test/path?query': ('xmlhttprequest', 'POST', True)}
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            background.eval(f'self.port = {self.proxy.port}')
+            tab = background.eval("""browser.tabs.create({
+                url: 'http://page.test/page', cookieStoreId: 'firefox-container-work',
+            }).then(tab => tab.id)""")
+            wait_for(lambda: set(urls) <= {d['url'] for d in background.eval('self.seen')},
+                     what='the page\'s requests to ask the add-on')
+            seen = background.eval('self.seen')
+            images = background.eval('self.images')
+            background.eval(f'browser.tabs.remove({tab})')
+        finally:
+            background.close()
+
+        for url, (kind, method, third_party) in urls.items():
+            details = next(d for d in seen if d['url'] == url)
+            with self.subTest(url=url):
+                self.assertEqual(details['type'], kind)
+                self.assertEqual(details['method'], method)
+                self.assertEqual(details['thirdParty'], third_party)
+                self.assertEqual(details['tabId'], tab)
+                self.assertEqual(details['frameId'], 0)
+                self.assertEqual(details['cookieStoreId'], 'firefox-container-work')
+        # Every request to these hosts names the container, a connection opened
+        # ahead of a request among them.
+        ours = [d for d in seen if re.match(r'\w+://(page|image|socket|secure)\.test/', d['url'])]
+        self.assertEqual({d['cookieStoreId'] for d in ours}, {'firefox-container-work'})
+        self.assertIn('http://image.test/image', images)
+        self.assertNotIn('http://page.test/page', images)
 
 
 class FirefoxProxyBypassTest(BrowserTest):
