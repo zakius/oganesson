@@ -8863,6 +8863,16 @@ class FirefoxReaderModeTest(FirefoxTest):
         self.assertIn('A sentence of the article', text)
         self.assertNotIn('Navigation', page.eval('document.body.innerText'))
 
+        # The article stays with its tab, also when it loads again: the
+        # distiller makes no request of its own, which would have the normal
+        # windows' cookies in a private window or a container.
+        page.eval('window.old = true; location.reload()')
+        text = wait_for(lambda: not page.eval('window.old')
+                        and page.eval("document.getElementById('content')?.innerText"),
+                        what='the article again')
+        self.assertIn('A sentence of the article', text)
+        self.assertEqual(self.server.requests.count('/article'), 1)
+
         length = page.eval('history.length')
         tab('toggle')
         wait_for(lambda: page.eval('location.href') == 'http://example.com/article',
