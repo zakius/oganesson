@@ -730,7 +730,9 @@ def wait_sidebar(test, extension):
     after the page's own load event."""
     background = test.browser.extension_background(extension.id)
     try:
-        wait_for(lambda: background.eval('browser.sidebarAction.isOpen({})', gesture=False),
+        # As the browser starts, the page may have no APIs yet.
+        wait_for(lambda: background.eval('self.browser?.sidebarAction?.isOpen({}) || false',
+                                         gesture=False),
                  what="the add-on's sidebar")
     finally:
         background.close()
@@ -982,7 +984,7 @@ def get_incognito_window(test, url):
         browser.test.sendMessage("data", { tabId, windowId: tab.windowId });
       }
     });
-  }''', url),
+  }''', json.dumps(url)),
         incognito_override='spanning')
     window_watcher.startup()
 

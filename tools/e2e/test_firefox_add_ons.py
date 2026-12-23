@@ -9878,7 +9878,8 @@ class FirefoxSidebarOpenTest(FirefoxTest):
         extension.startup()
         for _ in range(2):
             self.browser.key('alt+shift+j')
-            head.wait_sidebar(self, extension)
+            # A key press while the panel still slides in goes unheard.
+            self.browser.wait_settled(lambda: head.sidebar_header(self), what='the sidebar')
             self.browser.key('alt+shift+j')
             wait_for(lambda: not head.sidebar_is_open(self), what='the sidebar to close')
         extension.unload()

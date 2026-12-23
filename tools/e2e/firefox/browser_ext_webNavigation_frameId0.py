@@ -3,6 +3,8 @@ browser/components/extensions/test/browser/browser_ext_webNavigation_frameId0.js
 
 The add-on's code is Firefox's, as it is."""
 
+import json
+
 from extension_test_utils import JS, FirefoxTest
 from firefox import head
 
@@ -35,7 +37,7 @@ class WebNavigationFrameId0Test(FirefoxTest):
       "Main frame URL must match"
     );
     browser.test.notifyPass("frameId checked");
-  }''', DUMMY_URL))
+  }''', json.dumps(DUMMY_URL)))
 
         extension.startup()
         extension.await_finish('frameId checked')

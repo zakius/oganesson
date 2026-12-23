@@ -34,7 +34,7 @@ class NotificationsTest(FirefoxTest):
 
     def close_notification(self, extension, notification_id):
         page = self.browser.new_tab(f'chrome-extension://{extension.id}/{TEST_API_FILE}')
-        page.wait_loaded()
+        page.wait_loaded("the add-on's page")
         page.eval(f'chrome.notifications.clear({notification_id!r}); 0')
         self.browser.close_target(page)
 
