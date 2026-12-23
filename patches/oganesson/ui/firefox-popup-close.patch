@@ -1,0 +1,153 @@
+# A Firefox add-on's popup that closes itself keeps its page for half a second (zakius/dubna#410),
+# as in Firefox. Chromium deletes the page one task after window.close(), so a message that the
+# page sends once it has an answer (Multi-Account Containers' "Always Open This Site in...") was
+# lost.
+# - extension_popup.{h,cc}: the popup hides at once and closes later. Until then it owns its page as
+#   before, so a closing window or an unloaded add-on still takes the page with it.
+# - extension_view_host.h, extension_action_delegate_desktop.cc: the popup's button forgets the
+#   popup when it hides, so it isn't pressed and a click opens a new popup. The page action's button
+#   does the same (src/chrome/browser/ui/views/toolbar/firefox_page_actions_view.cc).
+--- a/chrome/browser/extensions/extension_view_host.h
++++ b/chrome/browser/extensions/extension_view_host.h
+@@ -76,6 +76,17 @@
+ 
+   ~ExtensionViewHost() override;
+ 
++  // Firefox add-ons (oganesson): what the popup's button does when the popup
++  // hides before this host goes (ExtensionPopup::HideBeforeClose()).
++  void set_popup_hidden_callback(base::OnceClosure callback) {
++    popup_hidden_callback_ = std::move(callback);
++  }
++  base::OnceClosure TakePopupHiddenCallback() {
++    return std::move(popup_hidden_callback_);
++  }
++  // Whether the page closed itself, unlike a popup that the user leaves.
++  bool closed_by_page() const { return closed_by_page_; }
++
+   void set_view(ExtensionView* view) { view_ = view; }
+   ExtensionView* view() { return view_; }
+ 
+@@ -89,6 +100,7 @@
+       content::NavigationHandle* navigation_handle) override;
+ 
+   // content::WebContentsDelegate
++  void CloseContents(content::WebContents* contents) override;
+   content::WebContents* OpenURLFromTab(
+       content::WebContents* source,
+       const content::OpenURLParams& params,
+@@ -129,6 +141,9 @@
+   // mojom::ViewType::kExtensionPopup.
+   bool IsEscapeInPopup(const input::NativeWebKeyboardEvent& event) const;
+ 
++  base::OnceClosure popup_hidden_callback_;
++  bool closed_by_page_ = false;
++
+   // Handles keyboard events that were not handled by HandleKeyboardEvent().
+   // Platform specific implementation may override this method to handle the
+   // event in platform specific way. Returns whether the events are handled.
+--- a/chrome/browser/ui/views/extensions/extension_popup.h
++++ b/chrome/browser/ui/views/extensions/extension_popup.h
+@@ -137,6 +137,14 @@
+   // Handles a signal from the extension host to close.
+   void HandleCloseExtensionHost(extensions::ExtensionHost* host);
+ 
++  // Firefox add-ons (oganesson): hides the popup now, and closes it a moment
++  // later. Its page can then still get an answer that it waits for, and send
++  // a message, as in Firefox.
++  void HideBeforeClose();
++
++  // Whether HideBeforeClose() hid the popup.
++  bool hidden_before_close_ = false;
++
+   raw_ptr<BrowserWindowInterface> browser_;
+ 
+   // The contained host for the view.
+--- a/chrome/browser/ui/views/extensions/extension_popup.cc
++++ b/chrome/browser/ui/views/extensions/extension_popup.cc
+@@ -17,6 +17,7 @@
+ #include "components/web_modal/web_modal_utils.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/web_contents.h"
++#include "extensions/common/firefox_add_on.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/mojom/dialog_button.mojom.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -393,6 +394,9 @@
+ 
+ void ExtensionPopup::CloseDeferredIfNecessary(
+     views::Widget::ClosedReason reason) {
++  if (hidden_before_close_) {
++    return;
++  }
+ #if BUILDFLAG(IS_MAC)
+   // On Mac, defer close if we're in a nested run loop (for example, showing a
+   // context menu) to avoid messaging deallocated objects.
+@@ -413,8 +417,42 @@
+ 
+ void ExtensionPopup::HandleCloseExtensionHost(extensions::ExtensionHost* host) {
+   CHECK_EQ(host, host_.get(), base::NotFatalUntil::M162);
++  if (host_->closed_by_page() && host->extension() &&
++      extensions::IsFirefoxAddOn(*host->extension())) {
++    HideBeforeClose();
++    return;
++  }
+   CloseDeferredIfNecessary();
+ }
+ 
++void ExtensionPopup::HideBeforeClose() {
++  hidden_before_close_ = true;
++  // A page that closes its popup while it loads doesn't show it any more.
++  Observe(nullptr);
++#if BUILDFLAG(IS_WIN)
++  // A window that hides keeps the focus on Windows.
++  const bool was_active = GetWidget()->IsActive();
++  GetWidget()->Hide();
++  if (was_active && anchor_widget()) {
++    anchor_widget()->Activate();
++  }
++#else
++  GetWidget()->Hide();
++#endif  // BUILDFLAG(IS_WIN)
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::WeakPtr<ExtensionPopup> popup) {
++            if (popup) {
++              popup->GetWidget()->Close();
++            }
++          },
++          deferred_close_weak_ptr_factory_.GetWeakPtr()),
++      base::Milliseconds(500));
++  if (base::OnceClosure callback = host_->TakePopupHiddenCallback()) {
++    std::move(callback).Run();
++  }
++}
++
+ BEGIN_METADATA(ExtensionPopup)
+ END_METADATA
+--- a/chrome/browser/ui/views/extensions/extension_action_delegate_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extension_action_delegate_desktop.cc
+@@ -59,6 +59,9 @@
+ 
+   popup_host_ = host.get();
+   popup_host_observation_.Observe(popup_host_.get());
++  popup_host_->set_popup_hidden_callback(
++      base::BindOnce(&ExtensionActionDelegateDesktop::HidePopup,
++                     weak_factory_.GetWeakPtr()));
+   extensions_container_views_->SetPopupOwner(model_);
+ 
+   extensions_container_views_->PopOutAction(
+--- a/chrome/browser/extensions/extension_view_host.cc
++++ b/chrome/browser/extensions/extension_view_host.cc
+@@ -115,6 +115,11 @@
+   }
+ }
+ 
++void ExtensionViewHost::CloseContents(content::WebContents* contents) {
++  closed_by_page_ = true;
++  ExtensionHost::CloseContents(contents);
++}
++
+ content::WebContents* ExtensionViewHost::OpenURLFromTab(
+     content::WebContents* source,
+     const content::OpenURLParams& params,

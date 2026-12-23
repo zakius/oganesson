@@ -11,6 +11,7 @@
 
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/extensions/extension_view_host.h"
@@ -177,6 +178,8 @@ class FirefoxPageActionsView::ActionDelegate
     HidePopup();
     popup_host_ = host.get();
     popup_host_observation_.Observe(popup_host_.get());
+    popup_host_->set_popup_hidden_callback(base::BindOnce(
+        &ActionDelegate::HidePopup, weak_factory_.GetWeakPtr()));
     ExtensionPopup::ShowPopup(
         browser_, std::move(host), views::BubbleAnchor(button_.get()),
         GetToolbarBubbleArrow(button_.get()), show_action, std::move(callback));
@@ -239,6 +242,7 @@ class FirefoxPageActionsView::ActionDelegate
       popup_host_observation_{this};
   base::ScopedObservation<views::View, views::ViewObserver> button_observation_{
       this};
+  base::WeakPtrFactory<ActionDelegate> weak_factory_{this};
 };
 
 FirefoxPageActionsView::FirefoxPageActionsView(BrowserWindowInterface* browser)

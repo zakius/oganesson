@@ -552,11 +552,12 @@ class View:
     Node ids are numbered anew on each query, so compare them only within
     one `views()` result."""
 
-    def __init__(self, cls, props, bounds, widget=None):
+    def __init__(self, cls, props, bounds, widget=None, widget_shown=True):
         self.cls = cls
         self.props = props
         self.bounds = bounds
         self.widget = widget
+        self.widget_shown = widget_shown
 
     def __getitem__(self, name):
         return self.props.get(name)
@@ -566,7 +567,8 @@ class View:
 
     @property
     def visible(self):
-        return self.props.get('Visible') == 'true' and self.bounds['width'] > 0
+        return (self.widget_shown and self.props.get('Visible') == 'true'
+                and self.bounds['width'] > 0)
 
     @property
     def center(self):
@@ -871,18 +873,22 @@ class Browser:
                 for child in node.get('children', []):
                     walk(child, widget)
 
+            def properties(node):
+                styles = session.call('CSS.getMatchedStylesForNode', nodeId=node)
+                return {p['name']: p['value']
+                        for rule in styles.get('matchedCSSRules', [])
+                        for p in rule['rule']['style']['cssProperties']}
+
             walk(root, None)
             found = []
             for node, widget in nodes:
                 try:
-                    styles = session.call('CSS.getMatchedStylesForNode', nodeId=node)
-                    values = {p['name']: p['value']
-                              for rule in styles.get('matchedCSSRules', [])
-                              for p in rule['rule']['style']['cssProperties']}
+                    values = properties(node)
                     if all(values.get(k) == v for k, v in props.items()):
                         bounds = session.call('DOM.getNodeBoundsInScreen',
                                               nodeId=node)['boundsInScreen']
-                        found.append(View(cls, values, bounds, widget))
+                        shown = widget is None or properties(widget).get('Visible') == 'true'
+                        found.append(View(cls, values, bounds, widget, shown))
                 except RuntimeError as error:
                     # A view removed since DOM.getDocument (the toolbar
                     # changes as a download starts) isn't there any more.
