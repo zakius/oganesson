@@ -7695,5 +7695,69 @@ class FirefoxSessionValuesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxCaptureTabTest(FirefoxTest):
+    """What Firefox's test_ext_tabs_captureTab.html doesn't check of
+    tabs.captureTab (dubna#71): that a background tab's image shows that tab,
+    also an area outside its viewport and its page, and in a zoomed tab; and
+    that captureVisibleTab shows what the add-on has just changed."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/background': (200, {'Content-Type': 'text/html'}, b"""<!DOCTYPE html>
+            <body style="margin: 0; background: #0f0">
+            <div style="position: absolute; top: 3000px; width: 100px; height: 100px;
+                        background: #00f"></div>"""),
+        '/active': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><body style="background: #f00">'),
+    }
+    BACKGROUND = """async function background() {
+      // The image's size, and its colours at `points`.
+      async function read(url, points) {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        context.drawImage(image, 0, 0);
+        return {
+          size: [image.width, image.height],
+          colors: points.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data].join()),
+        };
+      }
+      const [tab] = await browser.tabs.query({url: "http://example.com/background"});
+      const rect = {x: -10, y: 2990, width: 50, height: 50};
+      const corners = [[5, 50], [30, 5], [30, 60]];
+      const result = {
+        active: tab.active,
+        tab: [tab.width, tab.height],
+        viewport: await read(await browser.tabs.captureTab(tab.id, {scale: 1}), [[5, 5]]),
+        area: await read(await browser.tabs.captureTab(tab.id, {rect, scale: 2}), corners),
+      };
+      await browser.tabs.setZoom(tab.id, 2);
+      result.zoomed = await read(
+        await browser.tabs.captureTab(tab.id, {rect, scale: 1}), corners);
+      await browser.tabs.executeScript({code: "document.body.style.background = '#ff0'; 0"});
+      result.changed = await read(await browser.tabs.captureVisibleTab(), [[50, 50]]);
+      browser.test.sendMessage("result", result);
+    }"""
+
+    def test_capture(self):
+        background = self.open_tab('http://example.com/background')
+        active = self.open_tab('http://example.com/active')
+        extension = self.load_extension(manifest={'permissions': ['tabs', '<all_urls>']},
+                                        background=JS(self.BACKGROUND))
+        extension.startup()
+        result = extension.await_message('result')
+        green, blue, white = '0,255,0,255', '0,0,255,255', '255,255,255,255'
+        self.assertFalse(result['active'])
+        self.assertEqual(result['viewport'], {'size': result['tab'], 'colors': [green]})
+        area = {'size': [100, 100], 'colors': [white, green, blue]}
+        self.assertEqual(result['area'], area)
+        self.assertEqual(result['zoomed'], area)
+        self.assertEqual(result['changed']['colors'], ['255,255,0,255'])
+        self.browser.close_target(active)
+        self.browser.close_target(background)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()

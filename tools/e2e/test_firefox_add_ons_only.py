@@ -23,7 +23,7 @@ from test_webstore_updates import UPDATE_HOST, UPDATE_PATH, extension_id as key_
 PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy', 'storage',
                'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
                'search', 'history', 'notifications', 'sessions',
-               'https://example.com/*']
+               'https://example.com/*', '<all_urls>']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -43,7 +43,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'commands.openShortcutSettings', 'tabs.moveInSuccession',
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
            'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
-           'sessions.setTabValue', 'sessions.setWindowValue']
+           'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -55,6 +55,12 @@ CALLS = {
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
     'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',
+
+
+    'tabs.captureVisibleTab resetScrollPosition':
+        'chrome.tabs.captureVisibleTab({resetScrollPosition: true}, () => {})',
+    'tabs.captureVisibleTab rect':
+        'chrome.tabs.captureVisibleTab({rect: {x: -0.5, y: 0, width: 1, height: 1}}, () => {})',
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'runtime.sendNativeMessage string':
