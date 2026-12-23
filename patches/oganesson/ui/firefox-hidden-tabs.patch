@@ -35,19 +35,18 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/sessions/firefox_session_values.h"
  #include "chrome/browser/sessions/session_service_base_observer.h"
-@@ -692,6 +693,12 @@
+@@ -698,6 +699,11 @@
      command_storage_manager()->AppendRebuildCommand(
          sessions::CreateAddTabExtraDataCommand(session_id, key, value));
    }
-+
 +  for (const auto& [key, value] : extensions::FirefoxHiddenTabSessionData(
 +           *tabs::TabInterface::GetFromContents(tab))) {
 +    command_storage_manager()->AppendRebuildCommand(
 +        sessions::CreateAddTabExtraDataCommand(session_id, key, value));
 +  }
+ }
  
-   // Record the association between the sessionStorage namespace and the tab.
-   content::SessionStorageNamespaceHandle* session_storage_namespace =
+ void SessionServiceBase::BuildCommandsForBrowser(
 --- a/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
 +++ b/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
 @@ -20,6 +20,7 @@
@@ -165,14 +164,14 @@
  #include "chrome/browser/glic/glic_tab_restore_helper.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -219,6 +220,7 @@
+@@ -212,6 +213,7 @@
    // Firefox add-ons (dubna): what they keep with the tab.
    extra_data.merge(
        firefox_session_values::GetTabExtraData(*tab->GetContents()));
 +  extra_data.merge(extensions::FirefoxHiddenTabSessionData(*tab));
- 
-   return extra_data;
- }
+   if (auto* contextual_tasks_controller =
+           contextual_tasks::ContextualTasksPanelController::From(
+               &browser_.get())) {
 --- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
 +++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
 @@ -37,6 +37,7 @@
