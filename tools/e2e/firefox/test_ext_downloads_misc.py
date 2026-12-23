@@ -17,9 +17,10 @@ doesn't see the query, so the download that streams has a path of its own
 add-on's background page, for Firefox's windowless browser.
 
 The server's stalled responses have X-Content-Type-Options: nosniff. Without
-it, Chromium waits for more of the text to tell its type, and download()
-settles only once the response starts, where Firefox's does at once
-(test_ext_downloads_search.py's test_02_inprogress has that check).
+it, Chromium waits for more of the text to tell its type, and the download
+shows no bytes and has no partial file yet. The Content-Range of a resumed
+download has the unit "bytes", which HTTP requires and Firefox's test server
+leaves out: Chromium refuses a 206 response without it.
 
 Left out: the console's NotAllowedError in
 test_file_removeFile_permission_failure, the text of a Gecko exception, and
@@ -236,8 +237,8 @@ class DownloadsMiscTest(FirefoxTest):
                 start = int(matches[1] or 0)
                 end = int(matches[2] or INT_TOTAL_LEN - 1)
             if end is None or end >= INT_TOTAL_LEN:
-                return 416, {**text, 'Content-Range': f'*/{INT_TOTAL_LEN}'}, b''
-            return (206, {**text, 'Content-Range': f'{start}-{end}/{INT_TOTAL_LEN}'},
+                return 416, {**text, 'Content-Range': f'bytes */{INT_TOTAL_LEN}'}, b''
+            return (206, {**text, 'Content-Range': f'bytes {start}-{end}/{INT_TOTAL_LEN}'},
                     TEST_DATA[start:end + 1])
 
         def stalled():

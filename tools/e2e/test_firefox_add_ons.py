@@ -941,6 +941,117 @@ class FirefoxDownloadsQueryTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDownloadsAtOnceTest(FirefoxTest):
+    """A Firefox add-on's download exists before the server answers, and
+    follows what the add-on or the server then does (dubna#359)."""
+
+    prefs = {'download': {'prompt_for_download': False}}
+    # Lets the server answer a path.
+    answers = {path: threading.Event() for path in ('/named', '/cancelled', '/erased', '/paused')}
+
+    def slow(answer):
+        def respond(headers):
+            answer.wait()
+            return 200, {'Content-Type': 'text/plain',
+                         'Content-Disposition': 'attachment; filename="named by the server.txt"'
+                         }, b'file'
+        return respond
+
+    routes = dict(zip(answers, map(slow, answers.values())))
+
+    @classmethod
+    def tearDownClass(cls):
+        for answer in cls.answers.values():
+            answer.set()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              const created = [];
+              browser.downloads.onCreated.addListener(({id}) => created.push(id));
+              browser.test.onMessage.addListener(async (name, arg) => {
+                try {
+                  const result = await browser.downloads[name](arg);
+                  browser.test.sendMessage("result", {result, created});
+                } catch (error) {
+                  browser.test.sendMessage("result", {error: error.message});
+                }
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        self.extension.startup()
+        self.extension.await_message('ready')
+
+    def call(self, name, arg):
+        self.extension.send_message(name, arg)
+        answer = self.extension.await_message('result')
+        self.assertNotIn('error', answer)
+        return answer
+
+    def item(self, download_id):
+        [item] = self.call('search', {'id': download_id})['result']
+        return item
+
+    def wait_state(self, download_id, state):
+        return wait_for(lambda: (item := self.item(download_id))['state'] == state and item,
+                        what=f'the download to be {state}')
+
+    def start(self, path):
+        """Starts the download of a path whose server doesn't answer yet."""
+        answer = self.call('download', {'url': self.server.url(path)})
+        self.assertIn(answer['result'], answer['created'])
+        self.assertEqual(self.item(answer['result'])['state'], 'in_progress')
+        wait_for(lambda: path in self.server.requests, what=f'the request for {path}')
+        return answer['result']
+
+    def files(self):
+        return sorted(file.name for file in (self.browser.home / 'Downloads').iterdir())
+
+    def test_name_from_the_answer(self):
+        download_id = self.start('/named')
+        self.answers['/named'].set()
+        item = self.wait_state(download_id, 'complete')
+        self.assertEqual(Path(item['filename']).name, 'named by the server.txt')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'file')
+        Path(item['filename']).unlink()
+
+    def test_cancel_and_erase_before_the_answer(self):
+        before = self.files()
+        cancelled = self.start('/cancelled')
+        self.call('cancel', cancelled)
+        erased = self.start('/erased')
+        self.call('erase', {'id': erased})
+        self.answers['/cancelled'].set()
+        self.answers['/erased'].set()
+        # The time a small download would take to be there.
+        time.sleep(2)
+        item = self.item(cancelled)
+        self.assertEqual((item['state'], item['error']), ('interrupted', 'USER_CANCELED'))
+        self.assertEqual(self.call('search', {'id': erased})['result'], [])
+        self.assertEqual(self.files(), before)
+
+    def test_pause_before_the_answer(self):
+        download_id = self.start('/paused')
+        self.call('pause', download_id)
+        self.answers['/paused'].set()
+        self.assertTrue(self.wait_state(download_id, 'interrupted')['paused'])
+        self.call('resume', download_id)
+        item = self.wait_state(download_id, 'complete')
+        self.assertEqual(Path(item['filename']).read_bytes(), b'file')
+        Path(item['filename']).unlink()
+
+    def test_no_server(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            answer = self.call('download', {
+                'url': f'http://127.0.0.1:{unused.getsockname()[1]}/file.txt'})
+            item = self.wait_state(answer['result'], 'interrupted')
+        self.assertEqual((item['error'], item['paused']), ('NETWORK_FAILED', False))
+
+
 WEB_REQUEST_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
