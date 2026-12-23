@@ -16,6 +16,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -4308,6 +4309,7 @@ class FirefoxProxySettingsTest(FirefoxTest):
     which PAC add-ons (ZeroOmega) make and revoke, decides too, and a set() or
     clear() right after it wins. clear() gives the settings back."""
     hosts = ('example.com', 'example.org', 'www.example.org')
+    host_rules = ('MAP far.test ~NOTFOUND',)
     routes = {'/page': (200, {'Content-Type': 'text/html'},
                         b'<!doctype html><title>Direct</title>')}
 
@@ -4400,6 +4402,133 @@ class FirefoxProxySettingsTest(FirefoxTest):
         self.assertIs(run('clear'), True)
         self.assertEqual(run('get'), before)
         self.assertIs(run('clear'), False)
+        extension.unload()
+
+    def test_proxy_dns(self):
+        """proxyDNS says who looks up the host for a SOCKS proxy: the proxy
+        gets the host's name or, from the browser, its address. By default a
+        SOCKS 5 proxy looks it up and a SOCKS 4 one doesn't. webRequest's
+        proxyInfo says the same."""
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy', 'webRequest', '<all_urls>']},
+            background=JS("""function background(port) {
+              browser.webRequest.onBeforeRequest.addListener(
+                ({proxyInfo}) => browser.test.sendMessage("proxyDNS", proxyInfo.proxyDNS),
+                {urls: ["http://*/*"], types: ["main_frame"]});
+              browser.test.onMessage.addListener(async value => {
+                await browser.proxy.settings.set({value: {
+                  proxyType: "manual", socks: `127.0.0.1:${port}`, ...value}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        # example.com is 127.0.0.1 in this browser, and far.test nowhere.
+        for value, remote in (({'socksVersion': 4}, False),
+                              ({'socksVersion': 4, 'proxyDNS': True}, True),
+                              ({'socksVersion': 5}, True),
+                              ({'socksVersion': 5, 'proxyDNS': False}, False)):
+            with self.subTest(value):
+                extension.send_message(value)
+                extension.await_message('set')
+                host = 'far.test' if remote else 'example.com'
+                del self.proxy.requests[:]
+                page = self.browser.new_tab(f'http://{host}/page')
+                self.assertIs(extension.await_message('proxyDNS'), remote)
+                # The browser's own requests go through the proxy too.
+                kind = 'socks' if value['socksVersion'] == 5 else 'socks4'
+                target = 'far.test:80' if remote else '127.0.0.1:80'
+                wait_for(lambda: (kind, target) in [r[:2] for r in self.proxy.requests],
+                         what=f'a request for {target} at the {kind} proxy')
+                self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxProxyAutoLoginTest(FirefoxTest):
+    """The autoLogin of Firefox's proxy.settings: a proxy that asks for a login
+    gets the saved one without the dialog. Without autoLogin, or once the proxy
+    refused that login, the dialog shows."""
+    host_rules = ('MAP *.test ~NOTFOUND',)
+    prefs = {'https_only_mode_enabled': False}  # The proxy speaks plain HTTP.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.logins = []
+        cls.accepts = 'user:pass'
+
+        def answer(headers):
+            given = headers.get('proxy-authorization')
+            login = given and base64.b64decode(given.split()[1]).decode()
+            cls.logins.append((headers.get('host'), login))
+            if login == cls.accepts:
+                return (200, {'Content-Type': 'text/html', 'Connection': 'close'},
+                        b'<!doctype html><link rel="icon" href="data:,"><title>Proxied</title>')
+            return (407, {'Content-Type': 'text/html', 'Connection': 'close',
+                          'Proxy-Authenticate': 'Basic realm="office"'}, b'')
+
+        cls.proxy = ProxyServer(answer=answer)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+
+    def save_login(self):
+        """Saves user:pass for the proxy, as its dialog would."""
+        passwords = self.browser.new_tab('chrome://password-manager')
+        wait_for(lambda: passwords.eval('!!chrome.passwordsPrivate'),
+                 what='chrome://password-manager')
+        passwords.eval("chrome.passwordsPrivate.addPassword({url: 'https://proxy.example/', "
+                       "username: 'user', password: 'pass', note: '', useAccountStore: false})")
+        self.browser.quit()
+        with sqlite3.connect(self.browser.profile / 'Default/Login Data') as db:
+            changed = db.execute(
+                "UPDATE logins SET scheme = 1, signon_realm = ?, origin_url = ? "  # 1: Basic
+                "WHERE username_value = 'user'",
+                (f'127.0.0.1:{self.proxy.port}/office', f'http://127.0.0.1:{self.proxy.port}/'))
+            self.assertEqual(changed.rowcount, 1)
+        self.browser.start()
+
+    def test_auto_login(self):
+        self.save_login()
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              browser.test.onMessage.addListener(async autoLogin => {
+                await browser.proxy.settings.set({value: {
+                  proxyType: "manual", http: `127.0.0.1:${port}`, autoLogin}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+
+        def set_auto_login(value):
+            extension.send_message(value)
+            extension.await_message('set')
+
+        def asked(host):
+            """The logins the proxy gets for a page before the dialog shows."""
+            page = self.browser.new_tab(f'http://{host}/')
+            self.browser.wait_view('LoginView')
+            self.browser.close_target(page)
+            wait_for(lambda: not self.browser.views('LoginView'), what='the dialog to go')
+            return [login for asked_host, login in self.logins if asked_host == host and login]
+
+        set_auto_login(False)
+        self.assertEqual(asked('off.test'), [])
+
+        set_auto_login(True)
+        page = self.browser.new_tab('http://on.test/')
+        wait_for(lambda: title(page) == 'Proxied', what='the page through the proxy')
+        self.assertEqual(self.browser.views('LoginView'), [])
+        self.assertIn(('on.test', 'user:pass'), self.logins)
+        self.browser.close_target(page)
+
+        # The saved login isn't sent over and over.
+        type(self).accepts = None
+        self.assertLessEqual(len(asked('refused.test')), 3)
         extension.unload()
 
 

@@ -642,7 +642,7 @@ class FirefoxTest(BrowserTest):
         # Developer mode, without which the browser disables an unpacked
         # add-on that reloads (allow_in_incognito()).
         cls.prefs = {**DEVELOPER_MODE, **(cls.prefs or {})}
-        cls.server = Server(cls.routes) if cls.routes else None
+        cls.server = Server(cls.routes) if cls.routes or cls.hosts else None
         rules = [f'MAP {host} 127.0.0.1:{cls.server.port}' for host in cls.hosts]
         rules += cls.host_rules
         if rules:

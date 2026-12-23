@@ -5,9 +5,8 @@ The add-on's code is Firefox's, as it is. After each set(), Firefox's test
 reads Gecko's network.proxy.* prefs. Here they are read from the browser's
 proxy pref (chrome://prefs-internals), in Firefox's form (firefox_prefs()).
 The checks of those that this browser's proxy settings have no equal of are
-left out: signon.autologin.proxy, network.proxy.socks_remote_dns and
-socks5_remote_dns, share_proxy_settings (the http and ssl proxies are checked)
-and network.http.proxy.respect-be-conservative.
+left out: share_proxy_settings (the http and ssl proxies are checked) and
+network.http.proxy.respect-be-conservative.
 
 Firefox's add-on is privileged in that test, as every temporary add-on is in
 xpcshell. Here none is, so get() has no respectBeConservative, set() rejects
@@ -34,13 +33,18 @@ TYPES = {'direct': PROXYCONFIG_DIRECT, 'fixed_servers': PROXYCONFIG_MANUAL,
 def firefox_prefs(proxy):
     """Gecko's network.proxy.* prefs from the browser's proxy pref: {"mode",
     "server": "http=host:port;socks=socks4://host:port", "bypass_list",
-    "pac_url"}."""
+    "pac_url", "firefox": the add-on's value}."""
+    value = proxy['firefox']
     prefs = {
         'network.proxy.type': TYPES[proxy['mode']],
         # Chromium writes the URL with its path, "/".
         'network.proxy.autoconfig_url': proxy.get('pac_url', '').removesuffix('/'),
         'network.proxy.no_proxies_on': proxy.get('bypass_list', ''),
         'network.proxy.socks_version': 5,
+        # The browser reads these from the add-on's value.
+        'signon.autologin.proxy': value['autoLogin'],
+        'network.proxy.socks_remote_dns': value['proxyDNS'],
+        'network.proxy.socks5_remote_dns': value['proxyDNS'],
     }
     servers = dict(entry.split('=', 1) for entry in proxy.get('server', '').split(';') if entry)
     for key, scheme in (('http', 'http'), ('ssl', 'https'), ('socks', 'socks')):
@@ -108,19 +112,34 @@ class ProxyConfigTest(FirefoxTest):
             'proxyType': 'autoDetect',
             'autoLogin': True,
             'proxyDNS': True,
-        }, {'network.proxy.type': PROXYCONFIG_WPAD})
+        }, {
+            'network.proxy.type': PROXYCONFIG_WPAD,
+            'signon.autologin.proxy': True,
+            'network.proxy.socks_remote_dns': True,
+            'network.proxy.socks5_remote_dns': True,
+        })
 
         test_proxy({
             'proxyType': 'system',
             'autoLogin': False,
             'proxyDNS': False,
-        }, {'network.proxy.type': PROXYCONFIG_SYSTEM})
+        }, {
+            'network.proxy.type': PROXYCONFIG_SYSTEM,
+            'signon.autologin.proxy': False,
+            'network.proxy.socks_remote_dns': False,
+            'network.proxy.socks5_remote_dns': False,
+        })
 
         # Verify that proxyType is optional and it defaults to "system".
         test_proxy({
             'autoLogin': False,
             'proxyDNS': False,
-        }, {'network.proxy.type': PROXYCONFIG_SYSTEM})
+        }, {
+            'network.proxy.type': PROXYCONFIG_SYSTEM,
+            'signon.autologin.proxy': False,
+            'network.proxy.socks_remote_dns': False,
+            'network.proxy.socks5_remote_dns': False,
+        })
 
         test_proxy({
             'proxyType': 'autoConfig',
