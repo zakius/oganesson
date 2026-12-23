@@ -11019,7 +11019,9 @@ class FirefoxDownloadsStoreTest(FirefoxTest):
         url = self.server.url('/stalled')
         cancelled = self.call(extension, 'download', {
             'url': url, 'cookieStoreId': 'firefox-container-1'})
-        wait_for(lambda: self.sent['/stalled'], what='the first request')
+        # chrome://downloads leaves out a download that has no file yet.
+        wait_for(lambda: self.call(extension, 'search', {'id': cancelled})[0]['filename'],
+                 what="the first download's file")
         self.call(extension, 'cancel', cancelled)
         page = self.open_tab('chrome://downloads/')
         retry = f"""[...document.querySelector('downloads-manager').shadowRoot
