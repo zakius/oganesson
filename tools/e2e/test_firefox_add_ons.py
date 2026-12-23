@@ -5865,5 +5865,190 @@ class FirefoxPopupClassicScrollBarTest(FirefoxPopupWidthTest):
     browser_args = (*FirefoxPopupWidthTest.browser_args, '--disable-features=OverlayScrollbar')
 
 
+class FirefoxStorageCloneTest(FirefoxTest):
+    """A Firefox add-on's storage.local and storage.session keep values by
+    structured clone (dubna#126), and what JSON holds stays JSON on disk."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>page</p>')}
+
+    # What the add-on's pages and its content script run: `items()` makes the
+    # values, `describe()` says what came back of them.
+    VALUES = r"""
+        class Settings {
+          constructor() { this.a = 1; }
+          toJSON() { return "toJSON() was called"; }
+        }
+        const items = () => ({
+          date: new Date(5),
+          map: new Map([["k", new Set([1])]]),
+          bytes: new Uint8Array([1, 2, 255]),
+          undef: {a: undefined},
+          half: "\ud800",
+          numbers: [NaN, -0, 10n],
+          lookalike: {"dubna-structured-clone": "AAAA"},
+          plain: {n: 1.5, list: [true, null, "\u017c"], nested: {}},
+          settings: new Settings(),
+        });
+        const describe = found => ({
+          date: found.date instanceof Date && found.date.getTime(),
+          map: found.map instanceof Map && [...found.map.get("k")],
+          bytes: found.bytes instanceof Uint8Array && [...found.bytes],
+          undef: Object.keys(found.undef),
+          half: found.half.charCodeAt(0),
+          numbers: [isNaN(found.numbers[0]), Object.is(found.numbers[1], -0), String(found.numbers[2])],
+          lookalike: found.lookalike,
+          plain: found.plain,
+          settings: found.settings,
+        });
+    """
+    DESCRIBED = {
+        'date': 5,
+        'map': [1],
+        'bytes': [1, 2, 255],
+        'undef': ['a'],
+        'half': 0xd800,
+        'numbers': [True, True, '10'],
+        'lookalike': {'dubna-structured-clone': 'AAAA'},
+        'plain': {'n': 1.5, 'list': [True, None, 'ż'], 'nested': {}},
+        'settings': {'a': 1},
+    }
+
+    def load(self, **options):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['storage'],
+                'browser_specific_settings': {'gecko': {'id': 'storage-clone@oganesson.test'}},
+                'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['content.js']}],
+            },
+            background=self.VALUES,
+            files={'content.js': self.VALUES + """
+                (async () => {
+                  const found = describe(await browser.storage.local.get());
+                  await browser.storage.local.set({fromPage: new Date(6)});
+                  const error = await browser.storage.local.set({window}).catch(e => e.message);
+                  browser.test.sendMessage("content", {found, error});
+                })();"""},
+            **options)
+        extension.startup()
+        return extension
+
+    def test_areas(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            for area in ('local', 'session'):
+                with self.subTest(area):
+                    result = background.eval("""(async () => {
+                        const area = browser.storage.%s;
+                        const changed = new Promise(done => area.onChanged.addListener(done));
+                        const named = new Promise(done => browser.storage.onChanged.addListener(done));
+                        await area.set(items());
+                        const newValues = changes => describe(Object.fromEntries(
+                            Object.entries(changes).map(([key, change]) => [key, change.newValue])));
+                        const found = {
+                          all: describe(await area.get()),
+                          keys: describe(await area.get(Object.keys(items()))),
+                          callback: describe(await new Promise(done => chrome.storage.%s.get(null, done))),
+                          changed: newValues(await changed),
+                          named: newValues(await named),
+                        };
+                        const removed = new Promise(done => area.onChanged.addListener(done));
+                        await area.remove("date");
+                        const missing = await area.get({date: new Date(7), plain: 0});
+                        return {
+                          found,
+                          oldValue: (await removed).date.oldValue.getTime(),
+                          missing: [missing.date.getTime(), missing.plain.n],
+                        };
+                    })()""" % (area, area))
+                    for way, described in result['found'].items():
+                        self.assertEqual(described, self.DESCRIBED, way)
+                    self.assertEqual(result['oldValue'], 5)
+                    self.assertEqual(result['missing'], [7, 1.5])
+        finally:
+            background.close()
+        extension.unload()
+
+    def test_refused_values(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            result = background.eval("""(async () => {
+                const refused = {function: () => {}, window, element: document.body,
+                                 nested: [{f() {}}], symbol: Symbol()};
+                const errors = {};
+                for (const [name, value] of Object.entries(refused)) {
+                  errors[name] = await browser.storage.local.set({good: 1, value}).catch(e => e.message);
+                }
+                errors.callback = await new Promise(done => chrome.storage.session.set(
+                    {value: () => {}}, () => done(chrome.runtime.lastError.message)));
+                return {errors, stored: await browser.storage.local.get()};
+            })()""")
+        finally:
+            background.close()
+        for name, error in result['errors'].items():
+            self.assertEqual(error, 'DataCloneError: The object could not be cloned.', name)
+        self.assertEqual(result['stored'], {})
+        extension.unload()
+
+    def test_on_disk(self):
+        extension = self.load(use_addon_manager='permanent')
+        background = self.browser.extension_background(extension.id)
+        try:
+            background.eval('browser.storage.local.set(items())')
+            stored = background.call('Extensions.getStorageItems', id=extension.id,
+                                     storageArea='local')['data']
+            # As a browser without the format stored it.
+            background.call('Extensions.setStorageItems', id=extension.id, storageArea='local',
+                            values={'earlier': {'list': [1, {'a': None}]}})
+        finally:
+            background.close()
+        plain = {name for name, value in stored.items()
+                 if not (isinstance(value, dict) and 'dubna-structured-clone' in value)}
+        self.assertEqual(plain, {'plain', 'settings'})
+        self.assertEqual(stored['plain'], self.DESCRIBED['plain'])
+        self.assertEqual(stored['settings'], self.DESCRIBED['settings'])
+
+        self.restart_browser()
+        background = self.browser.extension_background(extension.id)
+        try:
+            wait_for(lambda: background.eval('typeof describe') == 'function', what='the background script')
+            self.assertEqual(background.eval('browser.storage.local.get().then(describe)'),
+                             self.DESCRIBED)
+            self.assertEqual(background.eval("browser.storage.local.get('earlier')"),
+                             {'earlier': {'list': [1, {'a': None}]}})
+        finally:
+            background.close()
+
+        page = self.open_tab('http://example.com/')
+        content = extension.await_message('content')
+        self.assertEqual(content['found'], self.DESCRIBED)
+        self.assertEqual(content['error'], 'DataCloneError: The object could not be cloned.')
+        background = self.browser.extension_background(extension.id)
+        try:
+            self.assertEqual(background.eval(
+                "browser.storage.local.get('fromPage').then(found => found.fromPage.getTime())"), 6)
+        finally:
+            background.close()
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_chrome_extension(self):
+        # Chromium's JSON, as before.
+        chrome = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['storage'],
+                              'background': {'service_worker': 'worker.js'}},
+            'worker.js': """(async () => {
+                await chrome.storage.local.set({date: new Date(5), f: () => {}});
+                chrome.test.sendMessage("stored", JSON.stringify(await chrome.storage.local.get()));
+            })();""",
+        })
+        chrome.startup()
+        self.assertEqual(json.loads(chrome.await_message('stored'))['date'], {})
+        chrome.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
