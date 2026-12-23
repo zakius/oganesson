@@ -11128,5 +11128,75 @@ class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
     ERROR = {'overridableErrorCategory': 'trust_error', 'isUntrusted': True}
 
 
+class FirefoxBrowsingDataTest(FirefoxTest):
+    """What Firefox's own tests of browsingData (dubna#405) don't check: form
+    data leaves the user's addresses alone, and the cache goes in the
+    containers too, whatever `since` says."""
+
+    # The page's title says whether /cached was in the cache, and then it is.
+    routes = {
+        '/': (200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'}, b"""<!doctype html>
+            <title>page</title><script>
+            fetch('/cached', {cache: 'only-if-cached', mode: 'same-origin'})
+              .then(() => 'cached', () => 'missing')
+              .then(async state => {
+                await (await fetch('/cached', {cache: 'reload'})).text();
+                document.title = state;
+              });
+            </script>"""),
+        '/cached': (200, {'Content-Type': 'text/plain', 'Cache-Control': 'max-age=3600'}, b'x'),
+    }
+
+    def addresses(self, page):
+        return page.eval('chrome.autofillPrivate.getAddressList().then(list => list.length)')
+
+    def test_form_data_keeps_addresses(self):
+        page = self.open_tab('chrome://settings/addresses')
+        wait_for(lambda: page.eval('!!chrome.autofillPrivate'), what='chrome.autofillPrivate')
+        # It refuses until the browser has loaded the addresses.
+        wait_for(lambda: page.eval("""chrome.autofillPrivate.saveAddress({fields: [
+            {type: 'NAME_FULL', value: 'Marie Curie'},
+            {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
+            {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]}).then(() => true, () => false)"""),
+                 what='the address to save')
+        wait_for(lambda: self.addresses(page) == 1, what='the saved address')
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData']},
+            background=JS("""async function background() {
+              await browser.browsingData.removeFormData({});
+              await browser.browsingData.remove({since: Date.now() - 3600000}, {formData: true});
+              browser.test.sendMessage("removed");
+            }"""))
+        extension.startup()
+        extension.await_message('removed')
+        page.call('Page.reload')
+        wait_for(lambda: page.eval('!!chrome.autofillPrivate'), what='chrome.autofillPrivate')
+        self.assertEqual(self.addresses(page), 1)
+        extension.unload()
+
+    def test_cache_of_containers(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData', 'cookies', 'tabs']},
+            background=JS("""async function background(url) {
+              const visit = async () => {
+                const {id} = await browser.tabs.create({url, cookieStoreId: "firefox-container-1"});
+                let title;
+                do {
+                  await new Promise(resolve => setTimeout(resolve, 50));
+                  title = (await browser.tabs.get(id)).title;
+                } while (title !== "cached" && title !== "missing");
+                await browser.tabs.remove(id);
+                return title;
+              };
+              const states = [await visit(), await visit()];
+              await browser.browsingData.removeCache({since: Date.now()});
+              states.push(await visit());
+              browser.test.sendMessage("states", states);
+            }""", json.dumps(self.server.url('/'))))
+        extension.startup()
+        self.assertEqual(extension.await_message('states'), ['missing', 'cached', 'missing'])
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
