@@ -760,3 +760,34 @@ def set_enabled(test, extension, enabled):
                   f'{json.dumps(enabled)})')
     finally:
         test.browser.close_target(page)
+
+
+def colors_page(browser, new_window=False):
+    """A page of the browser's own, in a new tab or window, whose window's
+    colours frame_color() reads. Firefox's theme tests read them from the
+    window's DOM."""
+    target = browser.browser_call('Target.createTarget', url='chrome://bookmarks',
+                                  newWindow=new_window)['targetId']
+    page = Page(wait_for(lambda: next((t for t in browser.targets() if t['id'] == target), None),
+                         what='the bookmarks page'))
+    page.wait_loaded('chrome://bookmarks')
+    return page
+
+
+def frame_color(page):
+    """The frame colour of the window that `page`, from colors_page(), is in:
+    the theme of its colours is the window's."""
+    return page.eval('''(async () => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'chrome://theme/colors.css?sets=ui&version=' + Date.now();
+        await new Promise((resolve, reject) => {
+            link.onload = resolve;
+            link.onerror = reject;
+            document.body.append(link);
+        });
+        const color = getComputedStyle(document.documentElement)
+            .getPropertyValue('--color-frame-active').trim();
+        link.remove();
+        return color.slice(0, 7);
+    })()''')

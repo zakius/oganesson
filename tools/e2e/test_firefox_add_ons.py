@@ -4,6 +4,9 @@ each on the same small Manifest V2 add-on, as most of AMO's are. An add-on in
 the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 
 import gzip
+
+
+import base64
 import hashlib
 import http.server
 import json
@@ -2072,8 +2075,8 @@ def brightness(color):
 
 
 class FirefoxThemeTest(BrowserTest):
-    """Firefox's theme API, read-only: getCurrent() gives the colours of the
-    browser's theme in Firefox's key names, for the last focused window or a
+    """Firefox's theme API without the theme permission, read-only:
+    getCurrent() gives the colours of the browser's theme in Firefox's key names, for the last focused window or a
     given one, and onUpdated fires with the new colours when the browser
     switches from light to dark. Images and properties are null, as in
     Firefox's empty theme."""
@@ -2129,6 +2132,7 @@ class FirefoxThemeTest(BrowserTest):
                 await browser.theme.getCurrent(987654).catch(e => { error = e.message; });
                 return {theme: await browser.theme.getCurrent(),
                         window: await browser.theme.getCurrent(window.id), error,
+                        update: typeof browser.theme.update, reset: typeof browser.theme.reset,
                         // Throws for a permission this browser doesn't know.
                         permission: await browser.permissions.contains({permissions: ['theme']}),
                         warnings: await browser.management.getPermissionWarningsByManifest(
@@ -2152,6 +2156,7 @@ class FirefoxThemeTest(BrowserTest):
         # The permission that theme.update() needs is known, not granted here,
         # and warns of nothing, as in Firefox.
         self.assertFalse(light['permission'])
+        self.assertEqual([light['update'], light['reset']], ['undefined', 'undefined'])
         self.assertEqual(light['warnings'], [])
         self.assertGreater(brightness(colors['toolbar']), 0.6)
         self.assertLess(brightness(colors['toolbar_text']), 0.4)
@@ -2167,6 +2172,141 @@ class FirefoxThemeTest(BrowserTest):
         for update in dark['updates'][:-1]:
             self.assertEqual(update, {'theme': light['theme']})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+THEME_UPDATE_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox theme update test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-theme-update@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['theme'],
+    }),
+    'background.js': 'self.started = true;',
+}
+RED_SQUARE = 'data:image/png;base64,' + base64.b64encode(png()).decode()
+
+
+class FirefoxThemeUpdateTest(BrowserTest):
+    """theme.update() and theme.reset() of a Firefox add-on: the windows show
+    the add-on's colours, dark or light and frame image, in all windows or
+    one, and the browser's own theme is back after reset(), when the add-on is
+    disabled and after a crash."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-theme-update-'))
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (cls.folder / name).write_text(text)
+        cls.add_on = extension_id(cls.folder)
+        cls.browser_args = (f'--load-extension={cls.folder}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def background(self):
+        page = self.browser.extension_background(self.add_on)
+        wait_for(lambda: page.eval('self.started === true'), what='the background script')
+        return page
+
+    def call(self, expression):
+        """The result of `expression` in the add-on's background."""
+        page = self.background()
+        try:
+            return page.eval(f'(async () => {{ return {expression}; }})()')
+        finally:
+            page.close()
+
+    def wait_frame(self, page, color):
+        wait_for(lambda: head.frame_color(page) == color, what=f'a frame in {color}')
+
+    def toolbar_pixel(self):
+        """The toolbar's colour on the screen, at its left edge, before the
+        first button."""
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        return self.browser.pixel(toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2)
+
+    def wait_toolbar(self, color):
+        wait_for(lambda: near(self.toolbar_pixel(), color), what=f'the toolbar in rgb{color}')
+
+    def test_update_and_reset(self):
+        first = head.colors_page(self.browser)
+        own_frame, own_toolbar = head.frame_color(first), self.toolbar_pixel()
+        theme = {'colors': {'frame': '#204060', 'toolbar': 'rgb(160, 40, 40)',
+                            'tab_background_text': [255, 255, 255], 'bookmark_text': '#fff'}}
+        self.call(f'browser.theme.update({json.dumps(theme)})')
+        self.wait_frame(first, '#204060')
+        self.wait_toolbar((160, 40, 40))
+        self.assertEqual(self.call('browser.theme.getCurrent()'),
+                         {**theme, 'images': None, 'properties': None})
+        # The pages stay light, as nothing says that the theme is dark.
+        dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        self.assertFalse(first.eval(dark))
+
+        # One window.
+        window = self.call('(await browser.windows.getLastFocused()).id')
+        second = head.colors_page(self.browser, new_window=True)
+        self.wait_frame(second, '#204060')
+        other = self.call('(await browser.windows.getAll()).map(w => w.id)'
+                          f'.find(id => id !== {window})')
+        self.call(f"browser.theme.update({other}, {{colors: {{frame: '#106010'}},"
+                  " properties: {color_scheme: 'dark'}})")
+        self.wait_frame(second, '#106010')
+        wait_for(lambda: second.eval(dark), what='a dark page')
+        self.assertEqual(head.frame_color(first), '#204060')
+        self.assertFalse(first.eval(dark))
+        self.call(f'browser.theme.reset({other})')
+        self.wait_frame(second, '#204060')
+        wait_for(lambda: not second.eval(dark), what='a light page')
+        self.browser.close_window(second.id)
+
+        self.call('browser.theme.reset()')
+        self.wait_frame(first, own_frame)
+        self.wait_toolbar(own_toolbar)
+        self.assertFalse(self.browser.extension_errors(self.add_on))
+        self.browser.close_target(first)
+
+    def test_frame_image(self):
+        self.call(f"browser.theme.update({{images: {{theme_frame: '{RED_SQUARE}'}},"
+                  " colors: {frame: '#204060', tab_background_text: '#fff'}})")
+        try:
+            # The frame right of the tabs and the new tab button.
+            tab = max((v.bounds for v in self.browser.views('Tab') if v.visible),
+                      key=lambda b: b['x'])
+            x, y = tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2
+            wait_for(lambda: near(self.browser.pixel(x, y), (255, 0, 0)),
+                     what='the frame image')
+        finally:
+            self.call('browser.theme.reset()')
+
+    def test_user_theme_after_disable_and_crash(self):
+        page = head.colors_page(self.browser)
+        own_frame = head.frame_color(page)
+        update = "browser.theme.update({colors: {frame: '#204060'}})"
+        self.call(update)
+        self.wait_frame(page, '#204060')
+
+        extensions = self.browser.new_tab('chrome://extensions')
+        extensions.wait_loaded('chrome://extensions')
+        extensions.eval(f"chrome.management.setEnabled('{self.add_on}', false)")
+        self.wait_frame(page, own_frame)
+        extensions.eval(f"chrome.management.setEnabled('{self.add_on}', true)")
+        self.browser.close_target(extensions)
+
+        self.call(update)
+        self.wait_frame(page, '#204060')
+        self.browser.proc.kill()
+        self.browser.proc.wait(timeout=30)
+        self.browser.start()
+        self.background().close()
+        page = head.colors_page(self.browser)
+        self.assertEqual(head.frame_color(page), own_frame)
+        self.browser.close_target(page)
 
 
 BADGE_TEXT_COLOR_ADD_ON = {
