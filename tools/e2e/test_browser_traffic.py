@@ -31,7 +31,8 @@ GOOGLE_PATH = '/service/update2/json'
 CRLSET = 'hfnkpimlhhgieaddgfemjhofmfblmnib'
 PKI_METADATA = 'efniojlnjndmcbiieegkicadnoecjjef'
 WIDEVINE = 'oimompecagnajdejgnnjijobebaeigek'
-ROWS = ('certificates', 'drm', 'extensions', 'content_blocker', 'dictionaries')
+ROWS = ('certificates', 'drm', 'extensions', 'firefox_extensions', 'content_blocker',
+        'dictionaries')
 
 # A page that asks for Widevine as players do; window.drm settles to 'granted'
 # or the error's name.
@@ -146,7 +147,7 @@ class DirectTest(TrafficTest):
     def test_presets_set_the_rows(self):
         page, state = self.traffic_state()
         names = [row['name'] for row in state['rows']]
-        self.assertEqual(names[:6], [*ROWS, 'bangs'])
+        self.assertEqual(names[:7], [*ROWS, 'bangs'])
         # Linux: browser updates are the package manager's.
         self.assertNotIn('browser_updates', names)
         self.assertEqual(state['browserUpdates'], 'packageManager')

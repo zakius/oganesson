@@ -77,6 +77,7 @@ const SOURCES: Record<string, string> = {
   certificates: 'Google',
   drm: 'Google',
   extensions: 'Chrome Web Store',
+  firefox_extensions: 'addons.mozilla.org',
   dictionaries: 'Google',
   browser_updates: 'dubna.zakius.xyz',
 };

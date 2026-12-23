@@ -13,6 +13,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_traffic/browser_traffic_monitor.h"
+#include "chrome/browser/extensions/firefox_amo_updater.h"
 #include "chrome/browser/extensions/updater/extension_updater.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
@@ -143,6 +144,10 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
       {"browserTrafficRow_extensions", IDS_BROWSER_TRAFFIC_EXTENSIONS},
       {"browserTrafficRowDescription_extensions",
        IDS_BROWSER_TRAFFIC_EXTENSIONS_DESCRIPTION},
+      {"browserTrafficRow_firefox_extensions",
+       IDS_BROWSER_TRAFFIC_FIREFOX_EXTENSIONS},
+      {"browserTrafficRowDescription_firefox_extensions",
+       IDS_BROWSER_TRAFFIC_FIREFOX_EXTENSIONS_DESCRIPTION},
       {"browserTrafficRow_content_blocker",
        IDS_BROWSER_TRAFFIC_CONTENT_BLOCKER},
       {"browserTrafficRowDescription_content_blocker",
@@ -177,7 +182,8 @@ void BrowserTrafficHandler::AddStrings(content::WebUIDataSource* html_source) {
       {"browserTrafficFinishSetup", IDS_BROWSER_TRAFFIC_FINISH_SETUP},
   };
   html_source->AddLocalizedStrings(kStrings);
-  // Browser updates, a row on a Windows per-user install, go only direct.
+  // Browser updates, a row on a Windows per-user install, go only direct, as
+  // Firefox add-ons do everywhere.
   html_source->AddLocalizedString(
       "browserTrafficPresetThroughServerDescription",
       browser_traffic::GetBrowserUpdates() ==
@@ -379,6 +385,10 @@ void BrowserTrafficHandler::HandleUpdateNow(const base::ListValue& args) {
       extensions::ExtensionUpdater::Get(profile_)->CheckNow(std::move(params));
       break;
     }
+    case browser_traffic::Row::kFirefoxExtensions:
+      extensions::UpdateFirefoxAddOnsNow(profile_,
+                                         base::BindOnce(std::move(done), true));
+      break;
     case browser_traffic::Row::kDictionaries:
       UpdateDictionaries(std::move(done));
       break;

@@ -60,7 +60,7 @@ class RichSelectTest(BrowserTest):
         self.assertEqual(labels, [
             'Direct: Everything stays current, straight from each source.',
             'Through my server: Everything stays current, all through your Helium '
-            'services server.',
+            'services server but Firefox add-ons, which come only directly.',
             'Shut in: Nothing is downloaded unless you ask. Routes stay as you set them below.',
             'Custom: Your own mix. Change any row below.',
         ])

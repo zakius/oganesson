@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -5593,6 +5594,238 @@ class FirefoxAmoUserAgentTest(BrowserTest):
             self.assertEqual(self.server.requests.count('/redirected'), 1)
         finally:
             self.browser.close_target(page)
+
+
+class FirefoxAmoUpdateTest(BrowserTest):
+    """A packed Firefox add-on updates from addons.mozilla.org (AMO), as in
+    Firefox: the browser asks AMO's API for the add-on's current version, by
+    its Gecko ID and without cookies, and installs a higher one that AMO signed
+    for that ID. It keeps the add-on's storage. While the browser traffic
+    settings' Firefox add-ons row is On request, only "Update now" does. One
+    that asks for more permissions is disabled until the user accepts them. A
+    lower version, one that isn't signed for the add-on or isn't the version
+    AMO said, and a file from another host don't install. An unpacked add-on
+    and one with an update_url for Firefox aren't looked up. A local HTTPS
+    server stands in for AMO and for the other host."""
+
+    UNPACKED_GECKO_ID = 'amo-unpacked@oganesson.test'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-amo-update-'))
+        # AMO has a persistent cookie of the user's.
+        page = (200, {'Content-Type': 'text/html',
+                      'Set-Cookie': 'user=1; Max-Age=3600; Secure; SameSite=None'},
+                b'<p>add-ons</p>')
+        cls.server = Server({'/': page}, tls=certificate(cls.folder, AMO_HOST))
+        unpacked = cls.folder / 'unpacked'
+        unpacked.mkdir()
+        for name, text in cls.add_on(cls.UNPACKED_GECKO_ID, '1.0').items():
+            (unpacked / name).write_text(text)
+        cls.browser_args = (signature_root_arg(), f'--load-extension={unpacked}',
+                            f'--host-resolver-rules=MAP {AMO_HOST} 127.0.0.1:{cls.server.port},'
+                            f'MAP {OTHER_HOST} 127.0.0.1:{cls.server.port}',
+                            '--ignore-certificate-errors')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    @staticmethod
+    def add_on(gecko_id, version, permissions=('storage',), **gecko):
+        """The files of an add-on, unsigned. `gecko` adds to its
+        browser_specific_settings.gecko."""
+        return {
+            'manifest.json': json.dumps({
+                'manifest_version': 2,
+                'name': f'Firefox update test add-on {gecko_id}',
+                'version': version,
+                'browser_specific_settings': {'gecko': {'id': gecko_id, **gecko}},
+                'background': {'scripts': ['background.js']},
+                'permissions': list(permissions),
+            }),
+            'background.js': 'self.started = true;',
+        }
+
+    @staticmethod
+    def api_path(gecko_id):
+        return f'/api/v5/addons/addon/{urllib.parse.quote(gecko_id, safe="")}/'
+
+    def serve(self, path, files):
+        self.server.routes[path] = (200, {'Content-Type': 'application/x-xpinstall'},
+                                    zipped(files))
+
+    def install(self, gecko_id, **gecko):
+        """Installs version 1.0 of the add-on from AMO's page, and returns
+        its ID."""
+        self.serve('/old.xpi', amo_signed(self.add_on(gecko_id, '1.0', **gecko), gecko_id))
+        self.browser.download(f'https://{AMO_HOST}/', '/old.xpi')
+        self.browser.accept_install_prompt()
+        add_on = gecko_extension_id(gecko_id)
+        self.background_eval(add_on, 'true')
+        return add_on
+
+    @staticmethod
+    def file_path(gecko_id):
+        return f'/new/{gecko_id}.xpi'
+
+    def list_on_amo(self, gecko_id, version, files, host=AMO_HOST):
+        """AMO's current version of the add-on is `version`, a .xpi with
+        `files` on `host`."""
+        path = self.file_path(gecko_id)
+        self.serve(path, files)
+        self.server.routes[self.api_path(gecko_id)] = (
+            200, {'Content-Type': 'application/json'}, json.dumps({'current_version': {
+                'version': version, 'file': {'url': f'https://{host}{path}'}}}).encode())
+        self.server.requests.clear()
+
+    def background_eval(self, add_on, js):
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            return background.eval(js)
+        finally:
+            background.close()
+
+    def version(self, add_on):
+        return self.browser.extension_info(add_on)['version']
+
+    def wait_version(self, add_on, version):
+        wait_for(lambda: self.version(add_on) == version, timeout=60, interval=0.5,
+                 what=f'version {version}')
+
+    def restart(self, on_request=False):
+        """Restarts the browser, which checks for updates at its start, or
+        doesn't with the Firefox add-ons row On request."""
+        self.browser.quit()
+        path = self.browser.profile / 'Local State'
+        state = json.loads(path.read_text())
+        state['browser_traffic'].setdefault('firefox_extensions', {})['download'] = int(on_request)
+        path.write_text(json.dumps(state))
+        self.browser.start()
+
+    def update_from_extensions_page(self):
+        """The Update button on chrome://extensions, until the check ends."""
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            page.eval('chrome.developerPrivate.autoUpdate()')
+        finally:
+            self.browser.close_target(page)
+
+    def test_update_keeps_storage(self):
+        gecko_id = 'amo-update@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.assertIn('user=1', self.server.headers['/old.xpi'].get('Cookie', ''))
+        self.background_eval(add_on, "browser.storage.local.set({kept: 'from version 1.0'})")
+        self.list_on_amo(gecko_id, '2.0', amo_signed(self.add_on(gecko_id, '2.0'), gecko_id))
+
+        self.restart()
+        self.wait_version(add_on, '2.0')
+        self.assertEqual(self.background_eval(add_on, "browser.storage.local.get('kept')"),
+                         {'kept': 'from version 1.0'})
+        self.assertEqual(self.browser.extension_info(add_on)['state'], 'ENABLED')
+        for path in (self.api_path(gecko_id), self.file_path(gecko_id)):
+            self.assertNotIn('Cookie', self.server.headers[path])
+
+    def test_on_request(self):
+        gecko_id = 'amo-on-request@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.list_on_amo(gecko_id, '2.0', amo_signed(self.add_on(gecko_id, '2.0'), gecko_id))
+
+        self.restart(on_request=True)
+        self.background_eval(add_on, 'true')
+        # The check at the start would have come by now.
+        time.sleep(5)
+        self.assertNotIn(self.api_path(gecko_id), self.server.requests)
+
+        # Update now, on the Firefox add-ons row.
+        page = self.browser.new_tab('chrome://settings/updates')
+        wait_for(lambda: page.eval("!!customElements.get('settings-browser-traffic-page')"),
+                 what='the Browser traffic page')
+        self.assertTrue(page.eval(
+            "import('chrome://resources/js/cr.js').then(cr => "
+            "cr.sendWithPromise('updateBrowserTrafficNow', 'firefox_extensions'))"))
+        self.assertEqual(self.version(add_on), '2.0')
+
+    def test_more_permissions(self):
+        gecko_id = 'amo-permissions@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.list_on_amo(gecko_id, '2.0', amo_signed(
+            self.add_on(gecko_id, '2.0', permissions=('storage', 'tabs')), gecko_id))
+        self.update_from_extensions_page()
+        info = self.browser.extension_info(add_on)
+        self.assertEqual((info['version'], info['state']), ('2.0', 'DISABLED'))
+
+    def test_refused_updates(self):
+        gecko_id = 'amo-refused@oganesson.test'
+        other_id = 'amo-refused-other@oganesson.test'
+        file = self.file_path(gecko_id)
+        add_on = self.install(gecko_id)
+        new = self.add_on(gecko_id, '2.0')
+        signed = amo_signed(new, gecko_id)
+        for case, files in {
+                'unsigned': new,
+                'signed by another root': amo_signed(new, gecko_id, signing_root('other')),
+                'changed after signing': {**signed, 'background.js': 'self.started = 1;'},
+                'signed for another ID': amo_signed(new, other_id),
+                'another add-on': amo_signed(self.add_on(other_id, '2.0'), other_id),
+                'another version than AMO said': amo_signed(self.add_on(gecko_id, '3.0'), gecko_id),
+        }.items():
+            with self.subTest(case):
+                self.list_on_amo(gecko_id, '2.0', files)
+                self.update_from_extensions_page()
+                self.assertIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        for case, version in {'the same version': '1.0', 'a lower version': '0.9',
+                              "a version Chromium can't parse": 'new'}.items():
+            with self.subTest(case):
+                self.list_on_amo(gecko_id, version, signed)
+                self.update_from_extensions_page()
+                self.assertIn(self.api_path(gecko_id), self.server.requests)
+                self.assertNotIn(file, self.server.requests)
+                self.assertEqual(self.version(add_on), '1.0')
+
+        with self.subTest('a file on another host'):
+            self.list_on_amo(gecko_id, '2.0', signed, OTHER_HOST)
+            self.update_from_extensions_page()
+            self.assertIn(self.api_path(gecko_id), self.server.requests)
+            self.assertNotIn(file, self.server.requests)
+            self.assertEqual(self.version(add_on), '1.0')
+
+        with self.subTest('a redirect to another host'):
+            self.list_on_amo(gecko_id, '2.0', signed)
+            self.serve('/elsewhere.xpi', signed)
+            self.server.routes[file] = (
+                302, {'Location': f'https://{OTHER_HOST}/elsewhere.xpi'}, b'')
+            self.update_from_extensions_page()
+            self.assertIn(file, self.server.requests)
+            self.assertNotIn('/elsewhere.xpi', self.server.requests)
+            self.assertEqual(self.version(add_on), '1.0')
+
+        # The same file, as AMO serves it.
+        self.list_on_amo(gecko_id, '2.0', signed)
+        self.update_from_extensions_page()
+        self.assertEqual(self.version(add_on), '2.0')
+
+    def test_not_looked_up(self):
+        gecko_id = 'amo-looked-up@oganesson.test'
+        own_url_id = 'amo-own-update-url@oganesson.test'
+        self.install(gecko_id)
+        own_url = self.install(own_url_id, update_url=f'https://{OTHER_HOST}/updates.json')
+        for each in (gecko_id, own_url_id, self.UNPACKED_GECKO_ID):
+            self.list_on_amo(each, '2.0', amo_signed(self.add_on(each, '2.0'), each))
+        self.update_from_extensions_page()
+        self.assertIn(self.api_path(gecko_id), self.server.requests)
+        for each in (own_url_id, self.UNPACKED_GECKO_ID):
+            self.assertNotIn(self.api_path(each), self.server.requests)
+        self.assertNotIn('/updates.json', self.server.requests)
+        self.assertEqual(self.version(own_url), '1.0')
+
 
 BLANK_HASH_ADD_ON = {
     'manifest.json': json.dumps({
