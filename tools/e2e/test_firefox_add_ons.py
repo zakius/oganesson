@@ -9519,5 +9519,126 @@ class FirefoxThemeIconsTest(BrowserTest):
             background.close()
 
 
+
+class FirefoxWebPopupTest(FirefoxTest):
+    """A web page as a Firefox add-on's popup (zakius/dubna#242): it loads as in
+    a tab, without anything of the add-on's."""
+
+    # A page of localhost is a secure context, which mediaDevices needs.
+    hosts = ('localhost', 'example.com')
+    routes = {path: (200, {'Content-Type': 'text/html'},
+                     f'<!DOCTYPE html><title>{path}</title><p>{"word " * 100}'.encode())
+              for path in ('/popup', '/other')}
+    browser_args = ('--use-fake-device-for-media-stream',)
+    PAGE = 'http://localhost/popup'
+    MANIFEST = {'browser_action': {'default_area': 'navbar'}}
+
+    def load_add_on(self, manifest=None, **options):
+        extension = self.load_extension(manifest={**self.MANIFEST, **(manifest or {})}, background=JS(
+            """function () {
+              browser.test.onMessage.addListener(async details => {
+                const answer = await browser.browserAction.setPopup(details).then(
+                  () => browser.browserAction.getPopup({}), error => error.message);
+                browser.test.sendMessage("answer", answer);
+              });
+            }"""), **options)
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        return extension
+
+    def set_popup(self, extension, popup):
+        extension.send_message({'popup': popup})
+        return extension.await_message('answer')
+
+    def click(self, url=PAGE):
+        """The popup at `url` that a click on the add-on's button opens."""
+        before = {target['id'] for target in self.browser.targets()}
+        self.browser.click_view(head.action_button(self))
+        page = Page(wait_for(lambda: next((t for t in self.browser.targets()
+                                           if t['id'] not in before and t['url'] == url), None),
+                             what=f'the popup at {url}'))
+        page.wait_loaded('the popup', gesture=False)
+        self.browser.wait_view('ExtensionPopup')
+        return page
+
+    def wait_closed(self):
+        wait_for(lambda: not any(view.visible for view in self.browser.views('ExtensionPopup')),
+                 what='the popup to close')
+
+    def test_web_page(self):
+        extension = self.load_add_on()
+        self.assertEqual(self.set_popup(extension, self.PAGE), self.PAGE)
+        page = self.click()
+
+        # Firefox's width, as an add-on's own page has it: the text wraps at
+        # the popup's largest width, not at its longest word.
+        wait_for(lambda: page.eval('innerWidth', gesture=False) > 600, what="Firefox's width")
+        self.assertFalse(page.eval('!!globalThis.chrome?.runtime?.id || !!globalThis.browser?.runtime?.id',
+                                   gesture=False))
+        # Refused, not asked for in the add-on's name.
+        self.assertEqual(page.eval("""navigator.mediaDevices.getUserMedia({audio: true})
+            .then(() => 'allowed', error => error.name)""", gesture=False), 'NotAllowedError')
+
+        # A window opens only from a gesture.
+        tabs = len(self.browser.targets())
+        page.eval("void open('/other')", gesture=False)
+        time.sleep(1)
+        self.assertEqual(len(self.browser.targets()), tabs)
+
+        # The page may go to another site.
+        page.eval("void (location.href = 'http://example.com/other')", gesture=False)
+        wait_for(lambda: any(t['id'] == page.id and t['url'] == 'http://example.com/other'
+                             for t in self.browser.targets()), what='the other site in the popup')
+        page.wait_loaded('the other site', gesture=False)
+
+        # Its crash closes the popup alone.
+        page.call('Page.navigate', url='chrome://crash')
+        self.wait_closed()
+        self.browser.new_fatal_lines()
+        page.close()
+        self.assertEqual(self.set_popup(extension, ''), '')
+        extension.unload()
+
+    def test_window_from_a_click(self):
+        extension = self.load_add_on()
+        self.set_popup(extension, self.PAGE)
+        page = self.click()
+        page.eval("void open('/other')")
+        wait_for(lambda: any(t['url'] == 'http://localhost/other' for t in self.browser.targets()),
+                 what='the new tab')
+        page.close()
+        extension.unload()
+
+    def test_default_popup(self):
+        extension = self.load_add_on({'browser_action': {**self.MANIFEST['browser_action'],
+                                                         'default_popup': self.PAGE}})
+        self.assertEqual(self.browser.install_warnings(extension.id), [])
+        self.click().close()
+        self.browser.key('Escape')
+        self.wait_closed()
+        extension.unload()
+
+    def test_private_window(self):
+        """The popup has the private window's cookies, not the normal ones."""
+        tab = self.open_tab(self.PAGE)
+        tab.eval("document.cookie = 'window=normal'")
+        extension = self.load_add_on(incognito_override='spanning')
+        self.set_popup(extension, self.PAGE)
+        private = head.open_private_window(self)
+        page = self.click()
+        self.assertEqual(page.eval('document.cookie', gesture=False), '')
+        page.close()
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_refused(self):
+        extension = self.load_add_on()
+        for popup in ('about:addons', 'chrome://settings/', 'file:///etc/passwd', 'data:text/html,x',
+                      'javascript:1', 'view-source:http://localhost/popup'):
+            with self.subTest(popup=popup):
+                self.assertEqual(self.set_popup(extension, popup), f'Access denied for URL {popup}')
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
