@@ -20,7 +20,15 @@
 #include <optional>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/weak_ptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -327,12 +335,46 @@ std::optional<int> OganessonTabRules::NewSelectedIndex(
     return after_closing(tab);
   }
 
-  // A tab in a collapsed group.
+  // A tab in a collapsed group, but not one that a Firefox add-on hid.
   std::vector<int> collapsed;
   for (int i = 0; i < model.count(); ++i) {
-    if (outside_block(i) && model.IsTabCollapsed(i)) {
+    if (outside_block(i) &&
+        !extensions::IsFirefoxHiddenTab(*model.GetTabAtIndex(i))) {
       collapsed.push_back(i);
     }
   }
   return after_closing(adjacent(collapsed));
+}
+
+int CountVisibleTabs(const TabStripModel& model) {
+  return std::ranges::count_if(model, [](const tabs::TabInterface* tab) {
+    return !extensions::IsFirefoxHiddenTab(*tab);
+  });
+}
+
+bool LeavesOnlyHiddenTabs(const TabStripModel& model,
+                          base::span<content::WebContents* const> closing) {
+  bool leaves_hidden_tab = false;
+  for (const tabs::TabInterface* tab : model) {
+    if (std::ranges::contains(closing, tab->GetContents())) {
+      continue;
+    }
+    if (!extensions::IsFirefoxHiddenTab(*tab)) {
+      return false;
+    }
+    leaves_hidden_tab = true;
+  }
+  return leaves_hidden_tab;
+}
+
+void CloseWindowWithHiddenTabs(const TabStripModel& model) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> browser) {
+            if (browser) {
+              chrome::CloseWindow(browser.get());
+            }
+          },
+          model.GetActiveTab()->GetBrowserWindowInterface()->GetWeakPtr()));
 }

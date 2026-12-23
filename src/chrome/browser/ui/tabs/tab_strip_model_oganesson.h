@@ -8,11 +8,16 @@
 #include <map>
 #include <optional>
 
+#include "base/containers/span.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/page_transition_types.h"
+
+namespace content {
+class WebContents;
+}
 
 namespace gfx {
 class Range;
@@ -78,5 +83,18 @@ class OganessonTabRules : public TabStripModelObserver {
   // last tab switch. The next related tab opens after it.
   std::map<tabs::TabHandle, tabs::TabHandle> last_related_;
 };
+
+// The tabs that no Firefox add-on hid with tabs.hide() (dubna's
+// firefox_hidden_tab.h). The active tab is always one of them.
+int CountVisibleTabs(const TabStripModel& model);
+
+// Whether hidden tabs, and no others, would be left after `closing` close.
+bool LeavesOnlyHiddenTabs(const TabStripModel& model,
+                          base::span<content::WebContents* const> closing);
+
+// Closes the window of `model` in a task of its own. As in Firefox, a window
+// closes with its last visible tab and takes its hidden tabs along, and so
+// comes back with them.
+void CloseWindowWithHiddenTabs(const TabStripModel& model);
 
 #endif  // CHROME_BROWSER_UI_TABS_TAB_STRIP_MODEL_OGANESSON_H_

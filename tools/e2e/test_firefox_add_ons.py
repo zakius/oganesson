@@ -9078,5 +9078,156 @@ class FirefoxResponseFilterTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxHiddenTabsTest(FirefoxTest):
+    """tabs.hide() and tabs.show() (dubna#44): a hidden tab stays open at its
+    index, and the tab strip, tab search and the keyboard leave it out."""
+
+    tab_view = 'Tab'
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<title>{name} page</title>'.encode())
+              for name in ('one', 'two', 'three')}
+
+    def setUp(self):
+        super().setUp()
+        self.pages = {name: self.open_tab(self.server.url(f'/{name}'))
+                      for name in ('one', 'two', 'three')}
+        self.extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabHide']}, background='')
+        self.extension.startup()
+
+    def tearDown(self):
+        self.run_js('''await browser.tabs.remove(
+            [ids.one, ids.two, ids.three].filter(id => id !== undefined));''')
+        super().tearDown()
+
+    def run_js(self, body):
+        """Runs `body` in the add-on's background, with `ids`, the tabs' IDs
+        by the name of their page."""
+        page = self.browser.extension_background(self.extension.id)
+        try:
+            return page.eval('''(async () => {
+                const ids = Object.fromEntries((await browser.tabs.query({})).map(
+                  tab => [new URL(tab.url).pathname.slice(1), tab.id]));
+                %s })()''' % body, gesture=False)
+        finally:
+            page.close()
+
+    def wait_shown(self, count):
+        def shown():
+            return len([v for v in self.browser.views(self.tab_view) if v.visible])
+        wait_for(lambda: shown() == count, what=f'{count} tabs in the strip')
+
+    def wait_active(self, name):
+        wait_for(lambda: self.pages[name].eval('document.visibilityState') == 'visible',
+                 what=f'the tab {name} in front')
+
+    def test_answers(self):
+        result = self.run_js('''
+            const error = promise => promise.then(() => null, e => e.message);
+            await browser.tabs.update(ids.one, {pinned: true});
+            const pinned = await browser.tabs.hide(ids.one);
+            await browser.tabs.update(ids.one, {pinned: false});
+            const answers = {
+              pinned,
+              active: await browser.tabs.hide(ids.three),
+              none: await browser.tabs.hide([]),
+              unknown: await error(browser.tabs.hide([ids.two, 999999])),
+              afterUnknown: (await browser.tabs.get(ids.two)).hidden,
+              hidden: (await browser.tabs.hide([ids.two, ids.three]))[0] === ids.two,
+              again: await browser.tabs.hide(ids.two),
+              shown: await browser.tabs.show(ids.two) ?? null,
+              afterShow: (await browser.tabs.get(ids.two)).hidden,
+            };
+            // Pinning or selecting a hidden tab shows it.
+            await browser.tabs.hide([ids.one, ids.two]);
+            await browser.tabs.update(ids.one, {pinned: true});
+            await browser.tabs.update(ids.two, {active: true});
+            answers.left = (await browser.tabs.query({hidden: true})).length;
+            return answers;''')
+        self.assertEqual(result, {
+            'pinned': [], 'active': [], 'none': [], 'unknown': 'Invalid tab ID: 999999',
+            'afterUnknown': False, 'hidden': True, 'again': [], 'shown': None,
+            'afterShow': False, 'left': 0})
+
+    def test_strip_search_and_keys(self):
+        self.wait_shown(4)
+        index = 'return (await browser.tabs.get(ids.three)).index;'
+        before = self.run_js(index)
+        self.run_js('await browser.tabs.hide(ids.one);')
+        self.wait_shown(3)
+        self.assertEqual(self.run_js(index), before, 'the index counts the hidden tab')
+
+        # The strip is: the first tab, two, three.
+        self.browser.key('ctrl+2')
+        self.wait_active('two')
+        self.browser.key('ctrl+3')
+        self.wait_active('three')
+        self.browser.key('ctrl+Next')  # the first tab
+        self.browser.key('ctrl+Next')
+        self.wait_active('two')
+        self.run_js('await browser.tabs.hide(ids.three);')
+        self.wait_shown(2)
+        self.browser.key('ctrl+1')
+        wait_for(lambda: self.pages['two'].eval('document.visibilityState') == 'hidden',
+                 what='the first tab in front')
+        self.browser.key('ctrl+9')
+        self.wait_active('two')
+
+        self.browser.key('ctrl+shift+a')
+        search = self.browser.page('chrome://tab-search.top-chrome')
+        text = '''(function text(node) {
+            return [...(node.shadowRoot?.childNodes ?? []), ...node.childNodes]
+              .map(child => child.nodeType === Node.TEXT_NODE ? child.data : text(child)).join(' ');
+          })(document.body)'''
+        listed = wait_for(lambda: next((t for t in [search.eval(text)] if 'two page' in t), None),
+                          what="tab search's list")
+        self.assertNotIn('one page', listed)
+        self.assertNotIn('three page', listed)
+        self.browser.key('Escape')
+
+        self.run_js('await browser.tabs.show([ids.one, ids.three]);')
+        self.wait_shown(4)
+
+    def test_group(self):
+        """A group's tabs, one hidden and then both."""
+        self.run_js('await browser.tabs.group({tabIds: [ids.one, ids.two]});')
+        self.wait_shown(4)
+        self.run_js('await browser.tabs.hide(ids.one);')
+        self.wait_shown(3)
+        self.run_js('await browser.tabs.hide(ids.two);')
+        self.wait_shown(2)
+        self.run_js('await browser.tabs.show([ids.one, ids.two]);')
+        self.wait_shown(4)
+
+    def test_closing_the_active_tab_selects_a_visible_one(self):
+        self.run_js('''await browser.tabs.update(ids.two, {active: true});
+                       await browser.tabs.hide([ids.one, ids.three]);
+                       await browser.tabs.remove(ids.two);''')
+        self.wait_shown(1)
+        self.assertEqual(self.run_js('''
+            return (await browser.tabs.query({})).map(tab => [tab.active, tab.hidden]);'''),
+            [[True, False], [False, True], [False, True]])
+
+    def test_closing_the_last_visible_tab_closes_the_window(self):
+        # A second window with the tabs one and two, and one hidden.
+        self.run_js('''
+            const {id} = await browser.windows.create({tabId: ids.two});
+            await browser.tabs.move(ids.one, {windowId: id, index: -1});
+            await browser.tabs.update(ids.two, {active: true});
+            await browser.tabs.hide(ids.one);''')
+        self.wait_shown(3)
+        self.run_js('await browser.tabs.remove(ids.two);')
+        wait_for(lambda: self.run_js('return (await browser.windows.getAll()).length;') == 1,
+                 what='the window to close')
+        self.assertEqual(self.run_js('return "one" in ids;'), False)
+
+
+class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
+    """The same with vertical tabs."""
+
+    prefs = {'helium': {'browser': {'layout': 2}}}
+    tab_view = 'TabView'
+
+
 if __name__ == '__main__':
     unittest.main()

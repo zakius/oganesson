@@ -755,6 +755,17 @@ def active_tab_id(test, extension):
         page.close()
 
 
+def wait_visible_tabs(test, count):
+    """is(gBrowser.visibleTabs.length, count), over every window: the tabs
+    that the tab strips show, once they have settled."""
+    def visible():
+        return [view for view in test.browser.views('Tab') if view.visible]
+    try:
+        wait_for(lambda: len(visible()) == count, timeout=10, what=f'{count} visible tabs')
+    except AssertionError:
+        test.assertEqual(len(visible()), count, 'visible tabs')
+
+
 def set_enabled(test, extension, enabled):
     """AddonManager's disable() and enable(): management.setEnabled() from
     chrome://extensions."""

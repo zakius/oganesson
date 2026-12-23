@@ -25,7 +25,8 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'search', 'history', 'notifications', 'sessions',
                'find', 'https://example.com/*', '<all_urls>',
                'webRequest', 'webRequestBlocking',
-               'menus.overrideContext']
+               'menus.overrideContext',
+               'tabHide']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -51,7 +52,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'find', 'privacy.network.globalPrivacyControl', 'privacy.network.httpsOnlyMode',
            'privacy.network.tlsVersionRestriction', 'privacy.websites.cookieConfig',
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
-           'privacy.websites.trackingProtectionMode']
+           'privacy.websites.trackingProtectionMode',
+           'tabs.hide', 'tabs.show']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -74,6 +76,7 @@ CALLS = {
     'tabs.discard several': 'chrome.tabs.discard([])',
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
+    'tabs.query hidden': 'chrome.tabs.query({hidden: false})',
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
     "proxy.settings Firefox's value": """chrome.proxy.settings.set(
@@ -85,6 +88,9 @@ RESULTS = {
     'Tab.successorTabId': "'successorTabId' in (await chrome.tabs.query({}))[0]",
     'Tab.isArticle': "'isArticle' in (await chrome.tabs.query({}))[0]",
     'Tab.isInReaderMode': "'isInReaderMode' in (await chrome.tabs.query({}))[0]",
+
+
+    'Tab.hidden': "'hidden' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
     'Port.error': "'error' in chrome.runtime.connect()",
