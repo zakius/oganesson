@@ -2309,6 +2309,89 @@ class FirefoxThemeUpdateTest(BrowserTest):
         self.browser.close_target(page)
 
 
+class FirefoxStaticThemeTest(BrowserTest):
+    """A Firefox static theme, with Firefox's keys and CSS colours: the
+    browser shows its colours, frame image and dark pages, also after a
+    restart, theme.update() and reset() of an add-on give way to it again, and
+    the settings' button for the default theme ends it."""
+    prefs = {**DEVELOPER_MODE, 'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-static-theme-'))
+        theme, updater = cls.folder / 'theme', cls.folder / 'updater'
+        theme.mkdir()
+        updater.mkdir()
+        (theme / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 2,
+            'name': 'Firefox static theme test',
+            'version': '1',
+            'browser_specific_settings': {'gecko': {'id': 'static-theme@oganesson.test'}},
+            'theme': {
+                'images': {'theme_frame': 'frame.png'},
+                'colors': {'frame': '#204060', 'tab_background_text': 'white',
+                           'toolbar': 'rgba(160, 40, 40, 1)'},
+                'properties': {'color_scheme': 'dark'},
+            },
+        }))
+        (theme / 'frame.png').write_bytes(png())
+        for name, text in THEME_UPDATE_ADD_ON.items():
+            (updater / name).write_text(text)
+        cls.updater = extension_id(updater)
+        cls.browser_args = (f'--load-extension={theme},{updater}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.folder)
+
+    def check_theme(self):
+        """The browser shows the theme. Returns the page that read it."""
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#204060', what="the theme's frame")
+        wait_for(lambda: page.eval("matchMedia('(prefers-color-scheme: dark)').matches"),
+                 what='a dark page')
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        x, y = toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2
+        wait_for(lambda: near(self.browser.pixel(x, y), (160, 40, 40)), what='the toolbar')
+        # The frame right of the tabs and the new tab button.
+        tab = max((v.bounds for v in self.browser.views('Tab') if v.visible),
+                  key=lambda b: b['x'])
+        x, y = tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2
+        wait_for(lambda: near(self.browser.pixel(x, y), (255, 0, 0)), what='the frame image')
+        return page
+
+    def test_static_theme(self):
+        self.check_theme()
+        self.browser.quit()
+        self.browser.start()
+        page = self.check_theme()
+
+        background = self.browser.extension_background(self.updater)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            current = background.eval('browser.theme.getCurrent()')
+            background.eval("browser.theme.update({colors: {frame: '#106010'}})")
+            wait_for(lambda: head.frame_color(page) == '#106010', what="the add-on's frame")
+            background.eval('browser.theme.reset()')
+            wait_for(lambda: head.frame_color(page) == '#204060', what="the theme's frame again")
+            self.assertEqual(background.eval('browser.theme.getCurrent()'), current)
+        finally:
+            background.close()
+        self.assertEqual(current['colors'], {'frame': '#204060', 'tab_background_text': 'white',
+                                             'toolbar': 'rgba(160, 40, 40, 1)'})
+        self.assertRegex(current['images']['theme_frame'],
+                         '^chrome-extension://[a-p]{32}/frame.png$')
+        self.assertEqual(current['properties'], {'color_scheme': 'dark'})
+
+        settings = self.browser.new_tab('chrome://settings/appearance')
+        settings.wait_loaded('chrome://settings/appearance')
+        settings.eval("chrome.send('useDefaultTheme')")
+        self.browser.close_target(settings)
+        wait_for(lambda: head.frame_color(page) != '#204060', what="the browser's own theme")
+
+
 BADGE_TEXT_COLOR_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 2,
@@ -5663,6 +5746,12 @@ class FirefoxXpiInstallTest(BrowserTest):
         # chrome://extensions doesn't list themes: the installed theme's folder.
         wait_for(lambda: (self.browser.profile / 'Default/Extensions' / add_on).is_dir(),
                  timeout=30, what='the installed theme')
+        # Its colour is in Chromium's form, which Firefox takes too.
+        page = head.colors_page(self.browser)
+        wait_for(lambda: head.frame_color(page) == '#285aa0', what="the theme's frame")
+        self.browser.quit()
+        self.browser.start()
+        self.assertEqual(head.frame_color(head.colors_page(self.browser)), '#285aa0')
 
     def test_no_gesture(self):
         self.browser.download(self.server.url('/'), '/no-gesture.xpi', gesture=False)
