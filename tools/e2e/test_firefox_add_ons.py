@@ -8923,7 +8923,8 @@ class FirefoxOpenPagesTest(FirefoxTest):
     }
     # Each script adds its name to the page's <html>, which every world sees.
     MARK = 'document.documentElement.dataset.ran = (document.documentElement.dataset.ran || "") + "%s ";'
-    RAN = 'document.documentElement.dataset.ran || ""'
+    # A page that reloads has no <html> for a moment.
+    RAN = 'document.documentElement?.dataset.ran || ""'
     COLOR = 'getComputedStyle(document.querySelector("p")).color'
 
     def add_on(self, color='rgb(1, 2, 3)', **manifest):
