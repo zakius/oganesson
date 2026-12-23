@@ -9865,16 +9865,13 @@ class FirefoxSidebarOpenTest(FirefoxTest):
 
     def test_start_with_load_extension(self):
         """Each browser start installs the add-ons of --load-extension anew,
-        which opens no sidebar that the user closed."""
+        which opens no sidebar."""
         extension = self.load_extension(
-            use_addon_manager='permanent',
+            use_addon_manager='permanent',  # Loads it with --load-extension.
             manifest={'sidebar_action': {'default_panel': 'panel.html'}},
             background='',
             files={'panel.html': '<!doctype html><p>The sidebar panel</p>'})
         extension.startup()
-        head.wait_sidebar(self, extension)
-        head.hide_sidebar(self)
-        self.restart_browser()
         self.browser.extension_background(extension.id).close()
         time.sleep(1)
         self.assertFalse(head.sidebar_is_open(self))
@@ -11315,7 +11312,7 @@ class FirefoxBrowsingDataTest(FirefoxTest):
             page.eval("""chrome.autofillPrivate.saveAddress({fields: [
                 {type: 'NAME_FULL', value: 'Marie Curie'},
                 {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
-                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]}).catch(() => {})""")
+                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]})""")
             return False
         wait_for(saved, interval=1, what='the saved address')
         extension = self.load_extension(
