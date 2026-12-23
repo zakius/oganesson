@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head, head_browserAction
+from firefox import head, head_browserAction, head_containers
 from firefox.head_proxy import ProxyServer
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
@@ -2712,6 +2712,102 @@ class FirefoxPeerConnectionTest(BrowserTest):
         self.assertEqual(result, {'error': None, 'set': False, 'clear': False,
                                   'get': {'value': True, 'levelOfControl': 'not_controllable'}})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxPrivacySettingsTest(FirefoxTest):
+    """Firefox's other privacy settings (dubna#204): an add-on's cookieConfig
+    changes this browser's cookie settings until its clear() or removal, and
+    the settings that Firefox or this browser doesn't let an add-on change
+    are read-only, with the value that describes this browser."""
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>')}
+    BACKGROUND = JS("""function background() {
+      const changes = [];
+      browser.privacy.websites.cookieConfig.onChange.addListener(
+        details => changes.push(details));
+      browser.test.onMessage.addListener(async (method, name, value) => {
+        if (method == "changes") {
+          browser.test.sendMessage(method, changes.splice(0));
+          return;
+        }
+        const setting = name.split(".").reduce((object, key) => object[key], browser.privacy);
+        const result = await setting[method](method == "set" ? {value} : {})
+          .catch(error => error.message);
+        browser.test.sendMessage(method, result);
+      });
+    }""")
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.load_extension(manifest={'permissions': ['privacy']},
+                                             background=self.BACKGROUND)
+        self.extension.startup()
+
+    def call(self, method, *args):
+        self.extension.send_message(method, *args)
+        return self.extension.await_message(method)
+
+    def cookie(self):
+        """What a page keeps of a cookie that it sets."""
+        page = self.browser.new_tab(self.server.url('/page'))
+        try:
+            wait_for(lambda: title(page) == 'Page', what='the page')
+            return page.eval("document.cookie = 'kept=1', document.cookie")
+        finally:
+            self.browser.close_target(page)
+
+    def third_party_mode(self):
+        return self.browser.profile_prefs()['profile']['cookie_controls_mode']['value']
+
+    def test_cookie_config(self):
+        def config(behavior, level):
+            return {'value': {'behavior': behavior, 'nonPersistentCookies': False},
+                    'levelOfControl': level}
+
+        name = 'websites.cookieConfig'
+        user = config('reject_third_party', 'controllable_by_this_extension')
+        self.assertEqual(self.call('get', name), user)
+        self.assertEqual(self.cookie(), 'kept=1')
+        # Chromium's modes: 0 allows third-party cookies, 1 blocks them. The
+        # last two block only some of them in Firefox.
+        for behavior, mode, cookie in (('allow_all', 0, 'kept=1'), ('reject_all', 1, ''),
+                                       ('allow_visited', 1, 'kept=1'),
+                                       ('reject_trackers', 1, 'kept=1')):
+            self.assertIs(self.call('set', name, {'behavior': behavior}), True)
+            now = config(behavior, 'controlled_by_this_extension')
+            # One event a change, though it is up to three prefs.
+            self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
+            self.assertEqual(self.call('get', name), now)
+            self.assertEqual(self.third_party_mode(), mode)
+            self.assertEqual(self.cookie(), cookie)
+        self.assertIs(self.call('clear', name), True)
+        self.assertEqual(self.call('get', name), user)
+
+        self.assertIs(self.call('set', name, {'behavior': 'reject_all'}), True)
+        self.extension.unload()
+        self.assertEqual(self.cookie(), 'kept=1')
+
+    def test_read_only(self):
+        for name, value in (('network.globalPrivacyControl', False),
+                            # Chromium warns before HTTP in private windows.
+                            ('network.httpsOnlyMode', 'private_browsing'),
+                            ('websites.firstPartyIsolate', False),
+                            ('websites.resistFingerprinting', False),
+                            ('websites.trackingProtectionMode', 'never')):
+            expected = {'value': value, 'levelOfControl': 'not_controllable'}
+            self.assertEqual(self.call('get', name), expected)
+            other = {'never': 'always', 'private_browsing': 'never', False: True}[value]
+            self.assertIs(self.call('set', name, other), False)
+            self.assertIs(self.call('clear', name), False)
+            self.assertEqual(self.call('get', name), expected)
+        for method in ('get', 'set', 'clear'):
+            self.assertEqual(self.call(method, 'network.tlsVersionRestriction', {}),
+                             'tlsVersionRestriction can be set by privileged extensions only.')
+        # The user's changes in Settings.
+        head_containers.set_pref(self, 'helium.global_privacy_control', True)
+        self.assertIs(self.call('get', 'network.globalPrivacyControl')['value'], True)
+        head_containers.set_pref(self, 'https_only_mode_enabled', True)
+        self.assertEqual(self.call('get', 'network.httpsOnlyMode')['value'], 'always')
+        self.extension.unload()
 
 
 WEBRTC_PROXY_ONLY_ADD_ON = {
