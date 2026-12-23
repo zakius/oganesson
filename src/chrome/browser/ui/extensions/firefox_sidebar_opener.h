@@ -25,7 +25,8 @@ class Extension;
 // Firefox does, unless its sidebar_action.open_at_install is false. An update,
 // a reload or a disabled add-on takes its open sidebar away; it opens again
 // with the add-on, unless another panel took its place or the user had closed
-// it. Owned by the window's ExtensionSidePanelManager.
+// it. When the window closes, it notes which sidebar shows, for the browser's
+// next start. Owned by the window's ExtensionSidePanelManager.
 class FirefoxSidebarOpener : public ExtensionRegistryObserver {
  public:
   explicit FirefoxSidebarOpener(BrowserWindowInterface& window);
@@ -55,6 +56,7 @@ class FirefoxSidebarOpener : public ExtensionRegistryObserver {
   std::optional<ExtensionId> to_open_;
 
   base::CallbackListSubscription shown_subscription_;
+  base::CallbackListSubscription closed_subscription_;
 
   base::ScopedObservation<ExtensionRegistry, ExtensionRegistryObserver>
       registry_observation_{this};

@@ -30,6 +30,8 @@ bool HasFirefoxSidebar(const Extension& extension) {
 FirefoxSidebarOpener::FirefoxSidebarOpener(BrowserWindowInterface& window)
     : window_(window) {
   registry_observation_.Observe(ExtensionRegistry::Get(window.GetProfile()));
+  closed_subscription_ = window.RegisterBrowserDidClose(base::BindRepeating(
+      [](BrowserWindowInterface* closed) { RememberFirefoxSidebar(*closed); }));
 }
 
 FirefoxSidebarOpener::~FirefoxSidebarOpener() = default;

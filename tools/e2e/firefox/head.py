@@ -740,6 +740,29 @@ def hide_sidebar(test):
     wait_for(lambda: not sidebar_is_open(test), what='the sidebar to close')
 
 
+def click_in_sidebar(test, page, selector):
+    """A click on `selector` in `page`, which the side panel shows."""
+    # A side panel gives its page a size once the page has loaded.
+    wait_for(lambda: page.eval('innerWidth > 0', gesture=False), what='the side panel to show')
+    page.click(selector)
+
+
+def log_in(test, user, password):
+    """PromptTestUtils.handleNextPrompt() for a prompt of an HTTP login:
+    fills it, and accepts it."""
+    browser = test.browser
+    box = browser.wait_view('LoginView').bounds
+    fields = [view for view in browser.views('Textfield')
+              if view.visible and box['y'] <= view.center[1] < box['y'] + box['height']]
+    browser.click_view(min(fields, key=lambda view: view.bounds['y']))
+    browser.key('ctrl+a')  # Also gives the window the input focus.
+    browser.xdotool('type', '--delay', '20', user)
+    browser.key('Tab')
+    browser.xdotool('type', '--delay', '20', password)
+    browser.key('Return')
+    wait_for(lambda: not browser.views('LoginView'), what='the login prompt to go')
+
+
 def sidebar_header(test):
     """The header of the newest window's side panel, which has the sidebar's
     icon and title, or None while no side panel shows there."""

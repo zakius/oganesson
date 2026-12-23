@@ -23,6 +23,15 @@ void ShowFirefoxSidebar(BrowserWindowInterface& window,
 // Firefox. A private window only follows another private window.
 void ShowFirefoxSidebarOfLastWindow(BrowserWindowInterface& window);
 
+// `window` has closed, and its side panel is still there: keeps which Firefox
+// add-on's sidebar it shows, if any. The last window that closes counts. A
+// private window leaves no trace.
+void RememberFirefoxSidebar(BrowserWindowInterface& window);
+
+// `window` opened with the browser: the profile's first one shows the sidebar
+// that the last one had, as in Firefox.
+void ShowFirefoxSidebarOfLastSession(BrowserWindowInterface& window);
+
 }  // namespace extensions
 
 #endif  // CHROME_BROWSER_UI_EXTENSIONS_FIREFOX_SIDEBAR_WINDOWS_H_

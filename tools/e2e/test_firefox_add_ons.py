@@ -10315,5 +10315,140 @@ class FirefoxNavigatorTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxSidebarWebsiteTest(FirefoxTest):
+    """A website in a Firefox add-on's sidebar (zakius/dubna#392), and the
+    sidebar that is back after a restart."""
+
+    # A page of localhost is a secure context, which mediaDevices needs.
+    hosts = ('localhost', 'example.com')
+    browser_args = ('--use-fake-device-for-media-stream',)
+
+    @staticmethod
+    def login(headers):
+        if headers.get('Authorization') == 'Basic ' + base64.b64encode(b'user:pass').decode():
+            return 200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><title>Logged in</title>'
+        return 401, {'WWW-Authenticate': 'Basic realm="sidebar"'}, b''
+
+    routes = {**{path: (200, {'Content-Type': 'text/html'},
+                        b'<!DOCTYPE html><a id="same" href="/second">same host</a> '
+                        b'<a id="other" href="http://example.com/tab">other host</a>')
+                 for path in ('/first', '/second', '/tab')},
+              '/login': login}
+
+    def load(self, **options):
+        extension = self.load_extension(
+            manifest={'sidebar_action': {'default_panel': 'panel.html', 'open_at_install': False}},
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'},
+            **options)
+        extension.startup()
+        return extension
+
+    def open_sidebar(self, extension):
+        """The add-on's page in its sidebar, which opens."""
+        head.show_sidebar(self, extension)
+        page = self.browser.page(f'chrome-extension://{extension.id}/panel.html')
+        page.wait_loaded('the sidebar', gesture=False)
+        return page
+
+    def urls(self):
+        return [target['url'] for target in self.browser.targets()]
+
+    def wait_url(self, page, url):
+        """Waits until `page`, which stays the same target, is at `url`."""
+        wait_for(lambda: any(t['id'] == page.id and t['url'] == url
+                             for t in self.browser.targets()), what=f'{url} in the sidebar')
+        page.wait_loaded(url, gesture=False)
+
+    def test_website(self):
+        extension = self.load()
+        panel = f'chrome-extension://{extension.id}/panel.html'
+        page = self.open_sidebar(extension)
+
+        # As Firefox: a location change stays in the sidebar.
+        page.eval("void (location.href = 'http://localhost/first')", gesture=False)
+        self.wait_url(page, 'http://localhost/first')
+
+        # An ordinary page, without anything of the add-on's.
+        self.assertFalse(page.eval('!!globalThis.chrome?.runtime?.id || !!globalThis.browser?.runtime?.id',
+                                   gesture=False))
+        self.assertEqual(page.eval("""navigator.mediaDevices.getUserMedia({audio: true})
+            .then(() => 'allowed', error => error.name)""", gesture=False), 'NotAllowedError')
+
+        # A link to the same host stays, and one to another opens a tab, but
+        # only from a click of the user.
+        head.click_in_sidebar(self, page, '#same')
+        self.wait_url(page, 'http://localhost/second')
+        page.eval("document.querySelector('#other').click()", gesture=False)
+        time.sleep(1)
+        self.assertNotIn('http://example.com/tab', self.urls())
+        head.click_in_sidebar(self, page, '#other')
+        tab = self.browser.page('http://example.com/tab')
+        self.assertIn('http://localhost/second', self.urls())
+        self.browser.close_target(tab)
+
+        # And back to the add-on's own page, with its APIs.
+        page.back(2)
+        self.wait_url(page, panel)
+        self.assertEqual(page.eval('browser.runtime.id', gesture=False), extension.id)
+        page.close()
+        extension.unload()
+
+    def test_login(self):
+        extension = self.load()
+        page = self.open_sidebar(extension)
+        page.eval("void (location.href = 'http://localhost/login')", gesture=False)
+        head.log_in(self, 'user', 'pass')
+        self.wait_url(page, 'http://localhost/login')
+        wait_for(lambda: page.eval('document.title', gesture=False) == 'Logged in',
+                 what='the page behind the login')
+        page.close()
+        extension.unload()
+
+    def test_private_window(self):
+        """A website has the private window's cookies, not the normal ones, and
+        the add-on's own page is back in the normal profile."""
+        tab = self.open_tab('http://localhost/first')
+        tab.eval("document.cookie = 'window=normal'")
+        extension = self.load(incognito_override='spanning')
+        private = head.open_private_window(self)
+        page = self.open_sidebar(extension)
+        page.eval("void (location.href = 'http://localhost/second')", gesture=False)
+        page.close()
+        # The sidebar opens anew, with another target.
+        website = self.browser.page('http://localhost/second')
+        website.wait_loaded('the website', gesture=False)
+        self.assertEqual(website.eval('document.cookie', gesture=False), '')
+        self.assertTrue(head.sidebar_is_open(self))
+        website.close()
+
+        background = self.browser.extension_background(extension.id)
+        background.eval("browser.sidebarAction.setPanel({panel: 'panel.html?again'})")
+        background.close()
+        page = self.browser.page('panel.html?again')
+        page.wait_loaded("the add-on's page", gesture=False)
+        self.assertFalse(page.eval('browser.extension.inIncognitoContext', gesture=False))
+        page.close()
+
+        head.close_window(self, head.window_of(self, private))
+        self.browser.close_target(tab)
+        extension.unload()
+
+    def test_restart(self):
+        extension = self.load(use_addon_manager='permanent')
+        self.assertFalse(head.sidebar_is_open(self))
+        self.open_sidebar(extension).close()
+        self.restart_browser()
+        head.wait_sidebar(self, extension)
+
+        # One that the user closed stays closed.
+        head.hide_sidebar(self)
+        self.restart_browser()
+        self.browser.extension_background(extension.id).close()
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()

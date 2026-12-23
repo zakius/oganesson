@@ -8,11 +8,13 @@
 # - extension_side_panel_coordinator.{h,cc}, ui/extensions/BUILD.gn: a window's panel shows the
 #   page, title and icon that dubna's sidebarAction API holds for the window and its active tab
 #   (zakius/oganesson#103, src/chrome/browser/ui/extensions/firefox_sidebar_updater.h), and its
-#   page unloads when another panel takes its place.
+#   page unloads when another panel takes its place. In a private window, it opens anew when it
+#   goes to a website, which belongs in the private profile (zakius/dubna#392).
 # - extension_side_panel_manager.{h,cc}, ui/extensions/BUILD.gn: the sidebar opens when its add-on
 #   installs, and an open one comes back after an update
 #   (src/chrome/browser/ui/extensions/firefox_sidebar_opener.h).
-# - window_creation.cc: a new window shows the sidebar of the window it was opened from
+# - window_creation.cc: a new window shows the sidebar of the window it was opened from, and the
+#   browser's first window the one that showed when the browser closed
 #   (src/chrome/browser/ui/extensions/firefox_sidebar_windows.h).
 # - side_panel_coordinator.cc: a sidebar that opened by itself doesn't take the keyboard focus.
 --- a/chrome/browser/extensions/extension_context_menu_model.cc
@@ -86,7 +88,19 @@
    }
  
    if (tab_interface_) {
-@@ -333,6 +341,9 @@
+@@ -276,7 +284,10 @@
+     SidePanelEntryScope& scope) {
+   CHECK(!host_, base::NotFatalUntil::M162);
+   if (delegate_) {
+-    host_ = delegate_->CreateHost(side_panel_url_);
++    host_ = delegate_->CreateHost(
++        firefox_sidebar_updater_
++            ? firefox_sidebar_updater_->TakePage(side_panel_url_)
++            : side_panel_url_);
+   }
+ 
+   if (host_) {
+@@ -333,6 +344,9 @@
      OnClosed();
      is_panel_active_ = false;
    }
@@ -208,19 +222,24 @@
  #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
  
  namespace waap {
-@@ -21,6 +23,19 @@
+@@ -21,6 +23,24 @@
    if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_window)) {
      manager->SetWindowCreationInfo(creation_source, now);
    }
 +  // oganesson: a window opened from another one shows the sidebar that one
-+  // shows, as in Firefox: not a launch, a restored window or an add-on's
-+  // windows.create().
++  // shows, and the browser's first window the last session's, as in Firefox:
++  // not an add-on's windows.create().
 +  switch (creation_source) {
 +    case NewWindowCreationSource::kDragToNewWindow:
 +    case NewWindowCreationSource::kMoveTabsToNewWindow:
 +    case NewWindowCreationSource::kNavigation:
 +    case NewWindowCreationSource::kNewEmptyWindow:
 +      extensions::ShowFirefoxSidebarOfLastWindow(*browser_window);
++      break;
++    case NewWindowCreationSource::kLaunch:
++    case NewWindowCreationSource::kSessionRestore:
++    case NewWindowCreationSource::kSessionRestoreFallback:
++      extensions::ShowFirefoxSidebarOfLastSession(*browser_window);
 +      break;
 +    default:
 +      break;

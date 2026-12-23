@@ -37,15 +37,23 @@ class FirefoxSidebarUpdater : public IconImage::Observer {
   // Chromium would keep it for the panel's return.
   void OnReplaced();
 
+  // The page that the panel, about to load `panel_url`, loads: another one when
+  // it opens anew in a private window's other profile.
+  GURL TakePage(const GURL& panel_url);
+
   // IconImage::Observer:
   void OnExtensionIconImageChanged(IconImage* image) override;
 
  private:
   void OnChanged(const ExtensionId& extension_id);
   void OnActiveTabChanged(BrowserWindowInterface* window);
+  void OnOpenInOtherProfile(const ExtensionId& extension_id,
+                            int window_id,
+                            const GURL& url);
 
   void Update();
   void UnloadHiddenPage();
+  void OpenAnew(const GURL& url);
 
   const raw_ref<ExtensionSidePanelCoordinator> coordinator_;
   const raw_ref<BrowserWindowInterface> window_;
@@ -54,12 +62,16 @@ class FirefoxSidebarUpdater : public IconImage::Observer {
   // that a tab switch doesn't undo what the add-on's page navigated to.
   GURL panel_;
 
+  // What TakePage() gives next, empty for the panel's own page.
+  GURL other_profile_page_;
+
   // sidebar_action's default_icon, or the add-on's own icon without one. Its
   // file loads after the panel may have opened.
   std::unique_ptr<IconImage> default_icon_;
 
   base::CallbackListSubscription changed_subscription_;
   base::CallbackListSubscription active_tab_subscription_;
+  base::CallbackListSubscription other_profile_subscription_;
 
   base::WeakPtrFactory<FirefoxSidebarUpdater> weak_factory_{this};
 };
