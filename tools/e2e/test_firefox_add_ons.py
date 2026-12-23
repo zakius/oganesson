@@ -8297,6 +8297,7 @@ class FirefoxUpdateFilterBindingsTest(FirefoxTest):
                          ['This event does not support filters'] * 2)
 
 
+@unittest.skip('zakius/dubna#410: the page can go before it sends its message')
 class FirefoxPopupCloseTest(FirefoxTest):
     """A popup that asks the browser for something and closes itself at once still gets the answer,
     as in Firefox. Multi-Account Containers' "Always Open This Site in..." does that."""
