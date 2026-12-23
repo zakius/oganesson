@@ -4589,7 +4589,8 @@ BOOKMARK_IDS_CALLS = """(async () => {
 
 class FirefoxBookmarkIdsTest(BrowserTest):
     """The bookmarks API takes Firefox's fixed folder IDs: "toolbar_____" is
-    the bookmarks bar, "menu________" and "unfiled_____" Other bookmarks,
+    the bookmarks bar, "menu________" the Bookmarks Menu folder
+    (FirefoxBookmarksMenuTest), "unfiled_____" Other bookmarks,
     "mobile______" Mobile bookmarks and "root________" the root."""
 
     @classmethod
@@ -4612,12 +4613,12 @@ class FirefoxBookmarkIdsTest(BrowserTest):
             result = background.eval(BOOKMARK_IDS_CALLS)
         finally:
             background.close()
-        other = {'folder': 'other', 'children': ['menu________', 'unfiled_____'], 'subTree': True}
         self.assertEqual(result['read'], {
             'toolbar_____': {'folder': 'bookmarks-bar', 'children': ['toolbar_____'],
                              'subTree': True},
-            'menu________': other,
-            'unfiled_____': other,
+            # An ordinary folder, so Chromium gives it no folderType.
+            'menu________': {'children': ['menu________'], 'subTree': True},
+            'unfiled_____': {'folder': 'other', 'children': ['unfiled_____'], 'subTree': True},
         })
         self.assertTrue(result['root'])
         self.assertEqual(result['moved'], 'other')
@@ -4630,6 +4631,163 @@ class FirefoxBookmarkIdsTest(BrowserTest):
         self.assertEqual(result['mobile'], 'parentGuid must be valid')
         self.assertEqual(result['chromiumMobile'], result['mobile'])
         self.assertFalse(self.browser.extension_errors(extension_id(self.folder)))
+
+
+class FirefoxBookmarksMenuTest(FirefoxTest):
+    """Firefox's Bookmarks Menu is a folder in Other bookmarks, made for the
+    first bookmark that an add-on puts into it. The add-on sees it in the root,
+    as in Firefox, also before it is there, and doesn't see it in the folder
+    that holds it. The folders have Firefox's titles for the add-on only."""
+
+    BACKGROUND = JS(r'''function background() {
+      const events = [];
+      const {bookmarks} = browser;
+      bookmarks.onCreated.addListener((id, node) =>
+        events.push(["created", node.title, node.parentId, node.index]));
+      bookmarks.onMoved.addListener((id, info) =>
+        events.push(["moved", info.oldParentId, info.oldIndex, info.parentId, info.index]));
+      bookmarks.onChanged.addListener((id, info) => events.push(["changed", info.title]));
+      bookmarks.onRemoved.addListener((id, info) =>
+        events.push(["removed", info.node.title, info.parentId, info.index]));
+
+      const titles = nodes => nodes.map(node => node.title);
+      const steps = {
+        async look() {
+          const [root] = await bookmarks.getTree();
+          const [menu] = await bookmarks.get("menu________");
+          const [subTree] = await bookmarks.getSubTree("menu________");
+          return {
+            root: root.children.map(f => [f.id, f.title, f.parentId, f.index, titles(f.children)]),
+            rootChildren: (await bookmarks.getChildren("root________")).map(f => f.id),
+            menu: [menu.id, menu.title, menu.type, menu.parentId, menu.index],
+            menuChildren: titles(await bookmarks.getChildren("menu________")),
+            subTree: titles(subTree.children),
+            search: titles(await bookmarks.search({})),
+          };
+        },
+        async change() {
+          const error = call => call.then(() => null, e => e.message);
+          return [
+            await error(bookmarks.update("menu________", {title: "x"})),
+            await error(bookmarks.move("menu________", {parentId: "toolbar_____"})),
+            await error(bookmarks.removeTree("menu________")),
+          ];
+        },
+        async create() {
+          const add = (title, details) =>
+            bookmarks.create({title, url: "https://example.com/" + title, ...details});
+          const a = await add("a", {});
+          await add("m", {parentId: "menu________"});
+          await add("b", {});
+          await add("c", {index: 1});
+          const before = titles(await bookmarks.getChildren("unfiled_____"));
+          const moved = await bookmarks.move(a.id, {index: 3});
+          const after = (await bookmarks.getChildren("unfiled_____")).map(b => [b.title, b.index]);
+          return {before, moved: moved.index, after};
+        },
+        async removeTree() {
+          const [folder] = await bookmarks.search({title: "Folder"});
+          const children = titles(await bookmarks.getChildren(folder.id));
+          await bookmarks.removeTree(folder.id);
+          return children;
+        },
+      };
+      browser.test.onMessage.addListener(async step => {
+        const result = await steps[step]();
+        browser.test.sendMessage(step, {result, events: events.splice(0)});
+      });
+    }''')
+
+    def user(self, source):
+        """Runs `source` on the bookmark manager's page, with `other`, Other
+        bookmarks as the user has it."""
+        page = self.open_tab('chrome://bookmarks')
+        try:
+            return page.eval('''(async () => {
+              const [root] = await chrome.bookmarks.getTree();
+              const other = root.children.find(folder => folder.folderType == "other");
+              ''' + source + '''
+            })()''')
+        finally:
+            self.browser.close_target(page)
+
+    def user_tree(self):
+        return self.user('''
+              const show = node => node.children ? [node.title, node.children.map(show)] : node.title;
+              return show(other);''')
+
+    def run_step(self, name):
+        self.extension.send_message(name)
+        answer = self.extension.await_message(name)
+        return answer['result'], answer['events']
+
+    def check_root(self, menu, other):
+        result, _ = self.run_step('look')
+        self.assertEqual(result['root'], [
+            ['menu________', 'Bookmarks Menu', 'root________', 0, menu],
+            ['toolbar_____', 'Bookmarks Toolbar', 'root________', 1, []],
+            ['unfiled_____', 'Other Bookmarks', 'root________', 2, other],
+        ])
+        self.assertEqual(result['rootChildren'], ['menu________', 'toolbar_____', 'unfiled_____'])
+        self.assertEqual(result['menu'],
+                         ['menu________', 'Bookmarks Menu', 'folder', 'root________', 0])
+        self.assertEqual(result['menuChildren'], menu)
+        self.assertEqual(result['subTree'], menu)
+        self.assertEqual(sorted(result['search']), sorted(menu + other))
+
+    def check_no_change(self):
+        special = "Can't modify the root bookmark folders."
+        self.assertEqual(self.run_step('change'), ([
+            special,
+            "It's not possible to move Places root folders.",
+            'Invalid bookmark: {"guid":"menu________"}',
+        ], []))
+
+    def test_bookmarks_menu(self):
+        self.extension = self.load_extension(
+            background=self.BACKGROUND, manifest={'permissions': ['bookmarks']})
+        self.extension.startup()
+
+        # Looking at the folder doesn't make it.
+        self.check_root(menu=[], other=[])
+        self.check_no_change()
+        self.assertEqual(self.user_tree(), ['Other bookmarks', []])
+
+        result, events = self.run_step('create')
+        self.assertEqual(result, {
+            'before': ['a', 'c', 'b'],
+            'moved': 2,
+            'after': [['c', 0], ['b', 1], ['a', 2]],
+        })
+        self.assertEqual(events, [
+            ['created', 'a', 'unfiled_____', 0],
+            ['created', 'm', 'menu________', 0],
+            ['created', 'b', 'unfiled_____', 1],
+            ['created', 'c', 'unfiled_____', 1],
+            ['moved', 'unfiled_____', 0, 'unfiled_____', 2],
+        ])
+        self.check_root(menu=['m'], other=['c', 'b', 'a'])
+        self.check_no_change()
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', [['Bookmarks Menu', ['m']], 'c', 'b', 'a']])
+
+        # The user renames the folder and moves it into another one. An add-on
+        # that removes that one, which is empty to it, doesn't remove the
+        # Bookmarks Menu.
+        self.user('''
+              const menu = other.children.find(node => node.title == "Bookmarks Menu");
+              const folder = await chrome.bookmarks.create({parentId: other.id, title: "Folder"});
+              await chrome.bookmarks.update(menu.id, {title: "Mine"});
+              await chrome.bookmarks.move(menu.id, {parentId: folder.id});''')
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', ['c', 'b', 'a', ['Folder', [['Mine', ['m']]]]]])
+        self.check_root(menu=['m'], other=['c', 'b', 'a', 'Folder'])
+        result, events = self.run_step('removeTree')
+        self.assertEqual(result, [])
+        self.assertEqual(events, [['removed', 'Folder', 'unfiled_____', 3]])
+        self.assertEqual(self.user_tree(),
+                         ['Other bookmarks', ['c', 'b', 'a', ['Mine', ['m']]]])
+        self.extension.unload()
 
 
 
