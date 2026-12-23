@@ -308,7 +308,7 @@ class BodyFilteringTest(UboTest):
         self.assertGreaterEqual(self.html_filters(), filters)
 
 
-@unittest.skip('zakius/dubna#90: a restored tab loads before uBO listens')
+@unittest.skip('zakius/dubna#407: a restored tab loads before uBO listens')
 class LaunchTest(UboTest):
     """Item 5: at a browser launch, the restored tab's requests wait for uBO."""
 
