@@ -47,7 +47,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
            'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
            'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup',
-           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF',
+           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF', 'tabs.toggleReaderMode',
            'find', 'privacy.network.globalPrivacyControl', 'privacy.network.httpsOnlyMode',
            'privacy.network.tlsVersionRestriction', 'privacy.websites.cookieConfig',
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
@@ -83,6 +83,8 @@ CALLS = {
 RESULTS = {
     'Tab.cookieStoreId': "'cookieStoreId' in (await chrome.tabs.query({}))[0]",
     'Tab.successorTabId': "'successorTabId' in (await chrome.tabs.query({}))[0]",
+    'Tab.isArticle': "'isArticle' in (await chrome.tabs.query({}))[0]",
+    'Tab.isInReaderMode': "'isInReaderMode' in (await chrome.tabs.query({}))[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
     'Port.error': "'error' in chrome.runtime.connect()",
@@ -104,10 +106,16 @@ RESULTS = {
     })""",
 }
 WORKER = 'postMessage(typeof dump);'
-# Tells the page whether this extension's content script has dump().
-CONTENT = "document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);"
+# Tells the page whether this extension's content script has dump(), and the background its tab.
+CONTENT = """
+document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);
+chrome.runtime.sendMessage('tab');
+"""
 # Written out as functions: an extension page's CSP has no eval.
 PROBE = """
+chrome.runtime.onMessage.addListener((message, sender) => {
+  self.senderTab = Object.keys(sender.tab);
+});
 const calls = {%s};
 const results = {%s};
 self.probe = async () => {
@@ -216,6 +224,16 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
             new Worker(script).onmessage = event => resolve(event.data);
         }})'''), 'undefined')
+
+    def test_sender_tab(self):
+        backgrounds = {folder: self.browser.extension_background(extension_id(folder), timeout=30)
+                       for folder in (self.firefox, self.chrome)}
+        self.browser.new_tab(self.server.url('/page.html'))
+        for folder, background in backgrounds.items():
+            keys = wait_for(lambda background=background: background.eval('self.senderTab'),
+                            what=f"{folder.name}'s message")
+            for key in ('cookieStoreId', 'isArticle', 'isInReaderMode'):
+                self.assertEqual(key in keys, folder == self.firefox, (folder.name, key))
 
     def test_crx_with_a_gecko_key(self):
         self.browser.quit()

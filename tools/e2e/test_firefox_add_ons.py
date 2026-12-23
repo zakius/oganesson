@@ -8813,6 +8813,67 @@ class FirefoxPrintTest(FirefoxTest):
         self.browser.close_target(page)
 
 
+class FirefoxReaderModeTest(FirefoxTest):
+    """What Firefox's browser_ext_tabs_readerMode.js doesn't check of reader
+    mode (dubna#78): what the user sees, and that an add-on toggles it from a
+    message's sender.tab, as Gesturefy does."""
+
+    hosts = ('example.com',)
+    routes = {'/article': (200, {'Content-Type': 'text/html'}, (
+        b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
+        b'<article><h1>Title</h1>' + (b'<p>' + b'A sentence of the article, with some words. ' * 12
+                                      + b'</p>') * 4 + b'</article>'))}
+
+    def test_toggle(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs'], 'content_scripts': [
+                {'matches': ['http://example.com/*'], 'js': ['content.js']}]},
+            background=JS("""function () {
+              browser.runtime.onMessage.addListener(async (message, {tab}) => {
+                if (tab.isArticle || tab.isInReaderMode) {
+                  await browser.tabs.toggleReaderMode(tab.id);
+                }
+              });
+              browser.test.onMessage.addListener(async message => {
+                if (message === "toggle") {
+                  await browser.tabs.toggleReaderMode();
+                }
+                const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+                browser.test.sendMessage("tab", tab);
+              });
+            }"""),
+            files={'content.js': """document.addEventListener('gesture',
+                () => browser.runtime.sendMessage('toggle'));"""})
+        extension.startup()
+        page = self.open_tab('http://example.com/article')
+
+        def tab(message='get'):
+            extension.send_message(message)
+            return extension.await_message('tab')
+
+        wait_for(lambda: tab()['isArticle'], what='isArticle')
+        self.assertFalse(tab()['isInReaderMode'])
+        page.eval("document.dispatchEvent(new Event('gesture'))")
+        reader = wait_for(lambda: (now := tab())['isInReaderMode'] and now['status'] == 'complete'
+                          and now, what='reader mode')
+        self.assertEqual(reader['url'], 'about:reader?url=http%3A%2F%2Fexample.com%2Farticle')
+        self.assertFalse(reader['isArticle'])
+        text = wait_for(lambda: page.eval("document.getElementById('content')?.innerText"),
+                        what='the article')
+        self.assertIn('A sentence of the article', text)
+        self.assertNotIn('Navigation', page.eval('document.body.innerText'))
+
+        length = page.eval('history.length')
+        tab('toggle')
+        wait_for(lambda: page.eval('location.href') == 'http://example.com/article',
+                 what='the page again')
+        self.assertEqual(page.eval('history.length'), length)
+        wait_for(lambda: tab()['isArticle'], what='isArticle again')
+        self.assertFalse(tab()['isInReaderMode'])
+        self.browser.close_target(page)
+        extension.unload()
+
+
 class FirefoxFindTest(FirefoxTest):
     """What Firefox's browser_ext_find.js doesn't check of the find API
     (dubna#74): a frame that the add-on may not search, whose own frames it
