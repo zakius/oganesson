@@ -60,9 +60,12 @@ class SidebarActionWindowsTest(FirefoxTest):
 
         before = {target['id'] for target in self.browser.targets()}
         self.browser.key('ctrl+n')
+        # The new window's sidebar is a page too, in no window.
         page = Page(wait_for(lambda: next((target for target in self.browser.targets()
                                            if target['id'] not in before
-                                           and target['type'] == 'page'), None),
+                                           and target['type'] == 'page'
+                                           and not target['url'].startswith('chrome-extension:')),
+                                          None),
                              what='the new window'))
         window = head.window_of(self, page)
         page.close()
