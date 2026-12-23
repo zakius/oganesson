@@ -97,6 +97,7 @@ oganesson/core/cast-opt-in.patch
 oganesson/settings/cast-settings.patch
 oganesson/core/push-opt-in.patch
 ../dubna/patches/prerender-cross-origin-frames.patch
+../dubna/patches/page-preloading.patch
 ../dubna/patches/referrer-trim.patch
 ../dubna/patches/accept-language.patch
 oganesson/core/pgo-pinned-profile.patch
