@@ -10092,5 +10092,83 @@ class FirefoxDohSettingsTest(FirefoxTest):
         second.unload()
 
 
+class FirefoxNavigatorTest(FirefoxTest):
+    """An add-on's own pages and workers see Firefox's navigator (dubna#89).
+    Web pages, also one in a frame of the add-on's page, content scripts and
+    every request's User-Agent header keep Chromium's."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>'),
+        '/frame': (200, {'Content-Type': 'text/html'},
+                   b'<script>parent.postMessage(navigator.userAgent, "*")</script>'),
+        '/from-page': (200, {'Content-Type': 'text/plain'}, b'page'),
+        '/from-worker': (200, {'Content-Type': 'text/plain'}, b'worker'),
+    }
+
+    def test_navigator(self):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['http://example.com/*'],
+                'content_scripts': [{'matches': ['http://example.com/page'],
+                                     'js': ['content.js']}],
+            },
+            background=JS("""async function background() {
+              const describe = ({userAgent, appVersion, vendor, productSub, oscpu, buildID}) =>
+                ({userAgent, appVersion, vendor, productSub, oscpu, buildID});
+              const blank = document.createElement("iframe");
+              document.body.append(blank);
+              const web = document.createElement("iframe");
+              const inFrame = new Promise(resolve => {
+                addEventListener("message", event => resolve(event.data), {once: true});
+              });
+              web.src = "http://example.com/frame";
+              document.body.append(web);
+              const inWorker = await new Promise(resolve => {
+                new Worker("worker.js").onmessage = event => resolve(event.data);
+              });
+              await fetch("http://example.com/from-page");
+              browser.test.sendMessage("navigators", {
+                page: describe(navigator),
+                blank: describe(blank.contentWindow.navigator),
+                data: ["userAgentData" in navigator,
+                       "userAgentData" in blank.contentWindow.navigator],
+                worker: inWorker,
+                frame: await inFrame,
+              });
+            }"""),
+            files={
+                'worker.js': """(async () => {
+                  // Only the request's header counts, not its answer.
+                  await fetch("http://example.com/from-worker").catch(() => {});
+                  postMessage([navigator.userAgent, navigator.appVersion,
+                               "userAgentData" in navigator]);
+                })();""",
+                'content.js': 'browser.test.sendMessage("content", navigator.userAgent);',
+            })
+        extension.startup()
+        found = extension.await_message('navigators')
+        page = found['page']
+        self.assertRegex(page['userAgent'],
+                         r'^Mozilla/5\.0 \([^)]*; rv:(\d+)\.0\) Gecko/20100101 Firefox/\1\.0$')
+        self.assertRegex(page['appVersion'], r'^5\.0 \(\w+\)$')
+        self.assertIn(page['oscpu'], page['userAgent'])
+        self.assertEqual((page['vendor'], page['productSub'], page['buildID']),
+                         ('', '20100101', '20181001000000'))
+        self.assertEqual(found['blank'], page)
+        self.assertEqual(found['data'], [False, False])
+        self.assertEqual(found['worker'], [page['userAgent'], page['appVersion'], False])
+
+        tab = self.open_tab('http://example.com/page')
+        chromium = tab.eval('navigator.userAgent')
+        self.assertIn(' Chrome/', chromium)
+        self.assertEqual(extension.await_message('content'), chromium)
+        self.assertEqual(found['frame'], chromium)
+        for path in ('/page', '/frame', '/from-page', '/from-worker'):
+            self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
+        self.browser.close_target(tab)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()

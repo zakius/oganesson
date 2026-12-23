@@ -115,6 +115,10 @@ RESULTS = {
     'dump in a worker': """await new Promise(resolve => {
         new Worker('worker.js').onmessage = event => resolve(event.data === 'function');
     })""",
+    "Firefox's navigator.userAgent":
+        "/; rv:\\d+\\.0\\) Gecko\\/\\S+ Firefox\\//.test(navigator.userAgent)",
+    'navigator.oscpu': "'oscpu' in navigator",
+    'no navigator.userAgentData': "!('userAgentData' in navigator)",
 }
 WORKER = 'postMessage(typeof dump);'
 # Tells the page whether this extension's content script has dump(), and the background its tab.
