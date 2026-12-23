@@ -4716,6 +4716,36 @@ class FirefoxProxySettingsTest(FirefoxTest):
         self.assertIs(run('clear'), False)
         extension.unload()
 
+    def test_chromium_value(self):
+        """An add-on that takes this browser for Chrome by its extension URLs, as
+        FoxyProxy does, sets Chromium's value. It needs no access to private
+        windows for that, where Firefox's value does."""
+        extension = self.load_extension(
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              const settings = browser.proxy.settings;
+              const values = {
+                chromium: {mode: "fixed_servers", rules: {
+                  singleProxy: {scheme: "http", host: "127.0.0.1", port}}},
+                system: {mode: "system"},
+                firefox: {proxyType: "none"},
+              };
+              browser.test.onMessage.addListener(async name => {
+                const set = settings.set({value: values[name], scope: "regular"});
+                browser.test.sendMessage(
+                  "set", await set.then(() => "set", error => error.message));
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        for name, result, way in (
+                ('chromium', 'set', 'Proxied'), ('system', 'set', 'Direct'),
+                ('firefox', 'proxy.settings requires private browsing permission.', 'Direct')):
+            with self.subTest(name):
+                extension.send_message(name)
+                self.assertEqual(extension.await_message('set'), result)
+                self.assertEqual(self.way('example.com'), way)
+        extension.unload()
+
     def test_proxy_dns(self):
         """proxyDNS says who looks up the host for a SOCKS proxy: the proxy
         gets the host's name or, from the browser, its address. By default a
