@@ -32,10 +32,10 @@ A test class's `hosts` and `routes` stand for Firefox's test servers, and
 The add-on's pages, background and content scripts get Firefox's `browser.test`
 (`assertEq`, `assertTrue`, `assertFalse`, `assertDeepEq`, `assertThrows`,
 `assertRejects`, `sendMessage`, `onMessage`, `notifyPass`, `notifyFail`,
-`succeed`, `fail`, `log`), from TEST_API, which follows Firefox's ext-test.js;
-so do the scripts it registers (`contentScripts.register`,
-`scripting.registerContentScripts`) and those it injects with
-`tabs.executeScript`.
+`succeed`, `fail`, `log`, `withHandlingUserInput`), from TEST_API, which
+follows Firefox's ext-test.js; so do the scripts it registers
+(`contentScripts.register`, `scripting.registerContentScripts`) and those it
+injects with `tabs.executeScript`.
 It reports to the test through console messages, which the browser's log
 keeps (a private window's, which it doesn't, through DevTools: watch()), and
 `extension.send_message()` reaches its background, pages and content scripts
@@ -118,6 +118,12 @@ TEST_API = r'''(() => {
   const assertEq = (eq, msg, expected, actual) =>
     report("test-eq", eq, String(msg), expected, actual, new Error().stack);
 
+  // withHandlingUserInput()'s functions, which DevTools calls with a user
+  // gesture (Extension.run_with_user_input()): a page can't give itself one.
+  const userInputs = new Map();
+  globalThis.__fxtestUserInput = id => {
+    userInputs.get(id)?.();
+  };
   const listeners = new Map();
   globalThis.__fxtestDeliver = args => {
     for (const listener of listeners.values()) {
@@ -210,6 +216,11 @@ TEST_API = r'''(() => {
         assertTrue(errorMatches(error, expectedError),
                    `Function threw, expecting error to match '${expected}', ${message}`);
       }
+    },
+    withHandlingUserInput(callback) {
+      const id = String(Math.random());
+      userInputs.set(id, callback);
+      report("user-input", id);
     },
     onMessage: {
       addListener(callback) {
@@ -380,14 +391,14 @@ def generate_files(manifest, background, files):
     if 'manifest.json' in files:
         manifest = json.loads(files['manifest.json'])
     # The test API, before the add-on's own scripts.
-    worker = manifest.get('background', {}).get('service_worker')
+    worker = (manifest.get('background') or {}).get('service_worker')
     if worker:
         module = manifest['background'].get('type') == 'module'
         manifest['background']['service_worker'] = 'fxtest-worker.js'
         files['fxtest-worker.js'] = (
             f'import "/{TEST_API_FILE}"; import "/{worker}"; __fxtestReady();' if module else
             f'importScripts("/{TEST_API_FILE}", "/{worker}"); __fxtestReady();')
-    if manifest.get('background', {}).get('scripts'):
+    if (manifest.get('background') or {}).get('scripts'):
         manifest['background']['scripts'].insert(0, TEST_API_FILE)
     for script in manifest.get('content_scripts', []):
         if script.get('js'):
@@ -450,7 +461,7 @@ class Extension:
         # Only a loaded add-on is one that the test's end removes.
         self.state = 'running'
         self.test.extensions.append(self)
-        if 'background' in self.manifest:
+        if self.has_background():
             self.test.wait_reports(lambda: self.ready, 'the background to load')
         if spanning and self.permanent:
             self.allow_in_incognito(folder)
@@ -473,8 +484,14 @@ class Extension:
                       f'{{extensionId: {json.dumps(self.id)}, incognitoAccess: true}})')
         finally:
             self.test.browser.close_target(page)
-        if 'background' in self.manifest:
+        if self.has_background():
             self.test.wait_reports(lambda: self.ready, 'the background to load again')
+
+    def has_background(self):
+        """Whether the manifest's background names something to load: an empty
+        one (`{}`, `{"scripts": []}`, null) is allowed."""
+        background = self.manifest.get('background') or {}
+        return any(background.get(key) for key in ('scripts', 'page', 'service_worker'))
 
     def handle(self, kind, args):
         if kind == 'ready':
@@ -489,10 +506,25 @@ class Extension:
         elif kind == 'test-done':
             self.test.check(args[0], args[1], self.token)
             self.done.append(args[1] if len(args) > 1 else None)
+        elif kind == 'user-input':
+            self.run_with_user_input(*args)
         elif kind == 'test-message' and args and args[0] in self.handlers:
             self.handlers[args[0]](*args[1:])
         elif kind == 'test-message':
             self.messages.append(args)
+
+    def run_with_user_input(self, function):
+        """browser.test.withHandlingUserInput(): runs the page's `function`.
+        Firefox runs it at once; here it runs a moment later, when the test
+        reads the page's report, so its caller goes on before it."""
+        prefix = f'chrome-extension://{self.id}/'
+        for target in self.test.browser.targets():
+            if target['url'].startswith(prefix):
+                page = Page(target)
+                try:
+                    page.eval(f'globalThis.__fxtestUserInput?.({json.dumps(function)})')
+                finally:
+                    page.close()
 
     def on_message(self, name, callback):
         """Firefox's onMessage(): `callback` gets each `name` message's
