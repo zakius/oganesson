@@ -2218,23 +2218,32 @@ class FirefoxThemeTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
-    def set_dark(self, background, light_toolbar):
-        """Switches the browser to dark, as the appearance settings' mode menu
-        does, and waits for an onUpdated with another toolbar colour."""
+    def open_settings(self):
         settings = self.browser.new_tab('chrome://settings/appearance')
+        # The new tab starts on about:blank, where chrome://resources doesn't
+        # load.
+        wait_for(lambda: settings.eval('location.href.startsWith("chrome://settings/")'
+                                       ' && document.readyState === "complete"'),
+                 what='the settings page')
+        return settings
+
+    @staticmethod
+    def set_color_scheme(settings, mode):
+        """Sets the mode, kLight or kDark, as the settings page's menu does."""
+        settings.eval('''(async () => {
+            const {browserProxyFactory, ColorSchemeMode} = await import(
+                'chrome://resources/cr_components/customize_color_scheme_mode/' +
+                'customize_color_scheme_mode.mojom-webui.js');
+            browserProxyFactory.getInstance().handler.setColorSchemeMode(
+                ColorSchemeMode.%s);
+        })()''' % mode)
+
+    def set_dark(self, background, light_toolbar):
+        """Switches the browser to dark, and waits for an onUpdated with
+        another toolbar colour."""
+        settings = self.open_settings()
         try:
-            # The new tab starts on about:blank, where chrome://resources
-            # doesn't load.
-            wait_for(lambda: settings.eval('location.href.startsWith("chrome://settings/")'
-                                           ' && document.readyState === "complete"'),
-                     what='the settings page')
-            settings.eval('''(async () => {
-                const {browserProxyFactory, ColorSchemeMode} = await import(
-                    'chrome://resources/cr_components/customize_color_scheme_mode/' +
-                    'customize_color_scheme_mode.mojom-webui.js');
-                browserProxyFactory.getInstance().handler.setColorSchemeMode(
-                    ColorSchemeMode.kDark);
-            })()''')
+            self.set_color_scheme(settings, 'kDark')
             wait_for(lambda: background.eval(
                 f'self.updates.some(u => u.theme.colors.toolbar !== {json.dumps(light_toolbar)})'),
                 what='theme.onUpdated with the dark theme')
@@ -2292,6 +2301,71 @@ class FirefoxThemeTest(BrowserTest):
         for update in dark['updates'][:-1]:
             self.assertEqual(update, {'theme': light['theme']})
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxThemeIncognitoTest(FirefoxThemeTest):
+    """theme.onUpdated with an incognito window focused (dubna#98): an add-on
+    that may see it gets the window's colours, which are dark whatever the
+    browser's are, as its getCurrent() gives them. One that may not see it gets
+    the regular window's."""
+
+    test_theme = None
+
+    def last_update(self, background):
+        return background.eval('self.updates.length ? self.updates.at(-1).theme : null')
+
+    def test_incognito(self):
+        add_on = extension_id(self.unpacked)
+        settings = self.open_settings()
+        try:
+            for allowed in (False, True):
+                with self.subTest(allowed=allowed):
+                    self.check_incognito(add_on, settings, allowed)
+        finally:
+            self.browser.close_target(settings)
+
+    def check_incognito(self, add_on, settings, allowed):
+        self.set_color_scheme(settings, 'kLight')
+        if allowed:
+            page = self.browser.new_tab('chrome://extensions')
+            try:
+                wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+                page.eval('chrome.developerPrivate.updateExtensionConfiguration('
+                          f'{{extensionId: {json.dumps(add_on)}, incognitoAccess: true}})')
+            finally:
+                self.browser.close_target(page)
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('self.started === true'
+                                             ' && browser.extension.isAllowedIncognitoAccess()')
+                     == allowed, what='the background script')
+            window = background.eval(
+                '(async () => (await browser.windows.getLastFocused()).id)()')
+            wait_for(lambda: background.eval('''browser.theme.getCurrent()
+                .then(theme => theme.colors.toolbar)''') == background.eval(
+                    f'browser.theme.getCurrent({window}).then(theme => theme.colors.toolbar)'),
+                     what="the regular window's theme")
+            background.eval('browser.windows.create({incognito: true}).then(() => true)')
+            if allowed:
+                wait_for(lambda: background.eval(
+                    'browser.windows.getLastFocused().then(window => window.incognito)'),
+                    what='the incognito window')
+            background.eval('self.updates.length = 0')
+            self.set_color_scheme(settings, 'kDark')
+            regular = f'browser.theme.getCurrent({window})'
+            wait_for(lambda: brightness(background.eval(regular)['colors']['toolbar']) < 0.4,
+                     what='the dark theme')
+            wait_for(lambda: self.last_update(background), what='theme.onUpdated')
+            current = background.eval('browser.theme.getCurrent()')
+            wait_for(lambda: self.last_update(background) == current,
+                     what="onUpdated with getCurrent()'s theme")
+            if not allowed:
+                self.assertEqual(current, background.eval(regular))
+        finally:
+            background.eval('''browser.windows.getAll().then(windows => Promise.all(
+                windows.filter(w => w.incognito).map(w => browser.windows.remove(w.id))))
+                .then(() => true)''')
+            background.close()
 
 
 THEME_UPDATE_ADD_ON = {
