@@ -3586,6 +3586,119 @@ class FirefoxProxyBypassTest(BrowserTest):
 
 
 
+PROXY_INFO_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox proxyInfo test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-proxy-info@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['proxy', 'webRequest', 'webRequestBlocking', '<all_urls>'],
+    }),
+    # self.port is the test's proxy, and self.closed a port that nothing
+    # listens on.
+    'background.js': """
+        self.asked = [];
+        self.events = [];
+        browser.proxy.onRequest.addListener(details => {
+            self.asked.push(details.url);
+            switch (new URL(details.url).hostname) {
+                case 'direct.test': return {type: 'direct'};
+                case 'closed.test': return {type: 'http', host: '127.0.0.1', port: self.closed};
+                default: return {type: 'http', host: '127.0.0.1', port: self.port};
+            }
+        }, {urls: ['<all_urls>']});
+        for (const name of ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders',
+                            'onHeadersReceived', 'onResponseStarted', 'onCompleted',
+                            'onErrorOccurred']) {
+            browser.webRequest[name].addListener(details => {
+                self.events.push({name, url: details.url, proxyInfo: details.proxyInfo});
+            }, {urls: ['<all_urls>']});
+        }
+        browser.webRequest.onBeforeRequest.addListener(
+            () => ({redirectUrl: 'http://proxied.test/page?redirected'}),
+            {urls: ['http://redirected.test/*']}, ['blocking']);
+        self.started = true;
+    """,
+}
+
+
+class FirefoxProxyInfoTest(BrowserTest):
+    """proxyInfo in webRequest's events before the response: as in Firefox,
+    the proxy is asked of proxy.onRequest, once, before onBeforeRequest."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = Server({
+            '/page': (200, {'Content-Type': 'text/html', 'Access-Control-Allow-Origin': '*'},
+                      b'<!doctype html>proxied'),
+        })
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-proxy-info-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in PROXY_INFO_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_events(self):
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1', 0))
+            closed = unused.getsockname()[1]
+        background = self.browser.extension_background(extension_id(self.unpacked))
+        self.addCleanup(background.close)
+        wait_for(lambda: background.eval('self.started === true'), what='the background script')
+        background.eval(f'self.port = {self.proxy.port}; self.closed = {closed}')
+
+        def events(url, last):
+            """The proxy's port in each event of the request to `url`, up to
+            the event `last`: None for a direct connection, and 'missing' in an
+            event without proxyInfo."""
+            def ours():
+                return [e for e in background.eval('self.events') if e['url'] == url]
+            wait_for(lambda: any(e['name'] == last for e in ours()), what=f'{last} for {url}')
+            return {e['name']: e['proxyInfo'] and e['proxyInfo']['port']
+                    if 'proxyInfo' in e else 'missing' for e in ours()}
+
+        background.eval(f'{PROXY_FETCH}("http://proxied.test/page")')
+        self.assertEqual(events('http://proxied.test/page', 'onCompleted'), {
+            name: self.proxy.port
+            for name in ('onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders',
+                         'onHeadersReceived', 'onResponseStarted', 'onCompleted')})
+        # The network service's question took the answer of the first one.
+        self.assertEqual(background.eval('self.asked').count('http://proxied.test/page'), 1)
+
+        # .test names don't resolve.
+        background.eval(f'{PROXY_FETCH}("http://direct.test/page").catch(() => {{}})')
+        seen = events('http://direct.test/page', 'onErrorOccurred')
+        self.assertEqual((seen['onBeforeRequest'], seen['onErrorOccurred']), (None, None))
+
+        background.eval(f'{PROXY_FETCH}("http://closed.test/page").catch(() => {{}})')
+        seen = events('http://closed.test/page', 'onErrorOccurred')
+        self.assertEqual((seen['onBeforeRequest'], seen['onErrorOccurred']), (closed, closed))
+
+        # A redirect has another URL, whose proxy is asked too.
+        background.eval(f'{PROXY_FETCH}("http://redirected.test/page")')
+        seen = events('http://proxied.test/page?redirected', 'onCompleted')
+        self.assertEqual(seen['onBeforeRequest'], self.proxy.port)
+        self.assertEqual(
+            background.eval('self.asked').count('http://proxied.test/page?redirected'), 1)
+
+        background.eval("""new Promise(done => {
+            const socket = new WebSocket('ws://socket.test/chat');
+            socket.onerror = socket.onclose = () => done();
+        })""")
+        self.assertEqual(events('ws://socket.test/chat', 'onErrorOccurred')['onBeforeRequest'],
+                         self.proxy.port)
+
+
 class FirefoxProxyStartTest(BrowserTest):
     """Firefox's proxy.onRequest from the browser's start: a tab restored at
     the start waits for the background of an add-on that listened before, and

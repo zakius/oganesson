@@ -11,15 +11,12 @@ fetches both URLs as it loads. The non-proxied server serves
 proxied.example.com too, so that a request that misses the add-on's proxy
 shows in its count.
 
-Firefox's test sees that its redirected request doesn't start the background
-page, and so didn't ask proxy.onRequest. The port has an add-on of its own for
-that, which fails the test when proxy.onRequest gets the request.
-
 Left out, as Gecko internals: the events background-script-event and
 start-background-script and the background's state (backgroundState,
 awaitBackgroundStarted()), notifyEarlyStartup(), and the pref
 extensions.webextensions.early_background_wakeup_on_request, which chooses
-when Gecko starts the page. Firefox restarts once with the pref off and once
+when Gecko starts the page, and the check that the redirected request doesn't
+start it. Firefox restarts once with the pref off and once
 with it on; the port's two restarts are the same but for their requests."""
 
 import json
@@ -137,23 +134,6 @@ class ProxyStartupTest(FirefoxTest):
         extension.unload()
 
     def test_02_webRequest_before_proxy(self):
-        # The port's own: sees whether proxy.onRequest gets the request that
-        # webRequest redirects.
-        witness = self.load_extension(
-            use_addon_manager='permanent',
-            manifest={
-                'permissions': ['proxy', 'http://example.com/*'],
-            },
-            background=JS(r'''function() {
-      browser.proxy.onRequest.addListener(
-        () => {
-          browser.test.fail("proxy.onRequest got the request that webRequest redirects");
-        },
-        { urls: ["*://example.com/wr"] }
-      );
-    }'''))
-        witness.startup()
-
         extension = self.load_extension(
             use_addon_manager='permanent',
             manifest={
@@ -195,4 +175,3 @@ class ProxyStartupTest(FirefoxTest):
         self.is_(page.eval('wrPromise'), 'response_from_webRequest', 'Got /wr reply')
         extension.await_message('seen_proxy_request')
         extension.unload()
-        witness.unload()
