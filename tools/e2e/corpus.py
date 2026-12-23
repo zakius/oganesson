@@ -63,7 +63,7 @@ level depends on its own servers, is printed but doesn't count.
 The add-ons install in groups of GROUP to a browser start, so one bad add-on
 doesn't stop the run, and one after another, so each install error is the
 add-on's own. --jobs groups run at once, each in a browser of its own (by
-default as `./oganesson.py test` does: a quarter of the CPUs, at most 8). The run holds the builds lock, the file
+default a quarter of the CPUs, at most 8). The run holds the builds lock, the file
 $BUILDS_LOCK names. It reads the .xpi files from the cache of dubna's
 `tools/amo_corpus.py fetch`, and the browser from OGANESSON_BINARY, by default
 the release build in work/.

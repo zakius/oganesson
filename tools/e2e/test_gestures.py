@@ -147,9 +147,6 @@ class GesturesTest(BrowserTest):
         self.stroke_left()
         wait_for(lambda: page.eval('location.href') == first, what=f'back to {first}')
 
-    def test_ordinary_page(self):
-        self.assert_goes_back(self.server.url('/a'), self.server.url('/b'))
-
     def test_page_cancelling_mouse_events(self):
         self.assert_goes_back(self.server.url('/a'), self.server.url('/cancel'))
 

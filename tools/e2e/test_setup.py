@@ -59,7 +59,7 @@ class SetupPageTest(BrowserTest):
                  what='setup finished')
 
 
-class HeldTest(SetupPageTest):
+class OfflineSetupTest(SetupPageTest):
     """Every address the browser asks for goes nowhere, but the page's: the
     NetLog still lists each request and lookup."""
 
@@ -90,7 +90,10 @@ class HeldTest(SetupPageTest):
             hosts.add(urlsplit(host).hostname if '://' in host else host.rsplit(':', 1)[0])
         return hosts - {None}
 
-    def test_1_nothing_but_the_page_before_setup(self):
+
+class HeldTest(OfflineSetupTest):
+
+    def test_nothing_but_the_page_before_setup(self):
         # The first start: certificate checks come within seconds with
         # fast-update, extension and filter list updates soon after.
         page = self.setup_page()
@@ -105,8 +108,14 @@ class HeldTest(SetupPageTest):
         self.assertLessEqual(hosts, LOCAL)
         self.browser.start()
 
-    def test_2_direct_after_use_defaults(self):
+
+class UseDefaultsTest(OfflineSetupTest):
+
+    def test_direct_after_use_defaults(self):
         # A later start: setup again, with only the new choices.
+        self.setup_page()
+        self.browser.quit()
+        self.browser.start()
         page = self.setup_page('chrome://settings/setup?existing')
         self.click(page, 'useDefaults')
         self.wait_step(page, 'done')

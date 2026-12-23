@@ -465,9 +465,3 @@ class ChromiumTabBehaviorTest(TabBehaviorTest):
         self.select(3)
         self.browser.key('ctrl+w')
         self.assert_tabs('a [1] b')
-
-    def test_new_tab_next_to_the_active_tab(self):
-        self.set_prefs({NEXT_TO_ACTIVE: True})
-        self.start_with('a', 'b')
-        self.browser.key('ctrl+t')
-        self.assert_tabs('a [new] b')

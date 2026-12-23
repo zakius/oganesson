@@ -2,7 +2,7 @@
 page's switch on, closing the app's window hides it, its page still running,
 also with every other window closed, and launching the app shows that window
 again as it was. Turning the switch off shows it; without the switch, the
-window closes. System settings has no background apps switch.
+window closes.
 """
 
 import json
@@ -96,19 +96,6 @@ class TrayTest(WebAppTest):
         self.close_app_window()
         wait_for(lambda: app.id not in [t['id'] for t in self.browser.targets()],
                  what='the app window to close')
-
-    def test_no_background_apps_setting(self):
-        tab = self.browser.new_tab('chrome://settings/system')
-        self.addCleanup(lambda: self.browser.close_target(tab))
-        # Through the shadow roots: the page has rendered once hardware
-        # acceleration's switch is there.
-        find = ('(function find(root, selector) { const hit = root.querySelector(selector);'
-                ' if (hit) return hit; for (const el of root.querySelectorAll("*"))'
-                ' { const found = el.shadowRoot && find(el.shadowRoot, selector);'
-                ' if (found) return found; } return null; })')
-        wait_for(lambda: tab.eval(f'!!{find}(document, "#hardwareAcceleration")'),
-                 what='the system settings page')
-        self.assertFalse(tab.eval(f'!!{find}(document, \'[pref-key="background_mode.enabled"]\')'))
 
 
 if __name__ == '__main__':

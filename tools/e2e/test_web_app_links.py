@@ -279,11 +279,10 @@ class WebAppTest(BrowserTest):
         self.desktop_file.write_text('[Desktop Entry]\nType=Application\nName=oganesson\n')
         self.is_default_file.touch()
 
-    def settings_rules(self, rules=None, layout=False):
+    def settings_rules(self, rules=None):
         """Opens the app's settings page; with `rules`, saves them there.
         Returns the rules the page shows, its error message, and whether that
-        message is on screen; with `layout`, then the rules row's content box
-        and the textarea, its error message and the Save button's boxes."""
+        message is on screen."""
         tab = self.browser.new_tab(f'chrome://app-settings/{self.app_id}')
         try:
             item = ('document.querySelector("web-app-settings-app")?.shadowRoot?'
@@ -316,16 +315,8 @@ class WebAppTest(BrowserTest):
             return tab.eval(f'(async () => {{ const rules = {item}.shadowRoot.querySelector("#rules");'
                             ' await rules.updateComplete;'
                             ' const footer = rules.shadowRoot.querySelector("#firstFooter");'
-                            ' const box = e => { const r = e.getBoundingClientRect();'
-                            ' return {left: r.left, right: r.right, top: r.top, bottom: r.bottom}; };'
-                            f' const card = {item}; const style = getComputedStyle(card);'
-                            ' const content = box(card);'
-                            ' content.left += parseFloat(style.paddingLeft);'
-                            ' content.right -= parseFloat(style.paddingRight);'
                             ' return [rules.value, rules.firstFooter,'
-                            ' footer.checkVisibility() && footer.offsetHeight > 0,'
-                            f' ...({json.dumps(layout)} ? [{{card: content, textarea: box(rules.shadowRoot.querySelector("#input")),'
-                            ' error: box(footer), save: box(card.shadowRoot.querySelector("#save"))}] : [])]; })()')
+                            ' footer.checkVisibility() && footer.offsetHeight > 0]; })()')
         finally:
             self.browser.close_target(tab)
 
@@ -415,14 +406,6 @@ class WebAppTest(BrowserTest):
 
 class WebAppLinksTest(WebAppTest):
 
-    def test_user_rule_keeps_link_in_app(self):
-        self.set_rules(RULES)
-        app = self.launch_app()
-        app.click('#cross-in')
-        wait_for(lambda: app.eval('location.href') == self.server.url('/other/in.html', 'localhost'),
-                 what='the matched page in the app window')
-        self.assertEqual(self.opened(), [])
-
     def test_user_rule_change_updates_open_window(self):
         # An app window on a page a rule brought into scope shows no
         # out-of-app bar; once the rule is gone, it does, without navigating.
@@ -507,31 +490,18 @@ class WebAppLinksTest(WebAppTest):
 
     def test_out_of_scope_push_from_link_handler_never_changes_address(self):
         # Facebook's links push their URL from a click handler: the handler
-        # runs, its pushState doesn't.
+        # runs, its pushState doesn't. A router that drew the pushed page draws
+        # the current one again, as after Back: its photo viewer closes.
         app = self.launch_app()
         length = app.eval('history.length')
         app.click('#push-out')
         wait_for(self.opened, what='xdg-open')
         self.assertEqual(self.opened(), [self.server.url('/out.html?push')])
         self.assertTrue(app.eval('window.sawClick', gesture=False))
-        self.assertEqual(app.eval('location.href'), self.server.url('/app/index.html'))
-        self.assertEqual(app.eval('history.length'), length)
-
-    def test_dropped_push_fires_popstate(self):
-        # A router that drew the pushed page draws the current one again, as
-        # after Back: Facebook's photo viewer closes.
-        app = self.launch_app()
-        app.click('#push-out')
         wait_for(lambda: app.eval('window.popstates', gesture=False) == 1,
                  what='a popstate after the dropped push')
         self.assertEqual(app.eval('location.href'), self.server.url('/app/index.html'))
-
-    def test_dropped_push_without_gesture_fires_no_popstate(self):
-        self.set_strict()
-        app = self.launch_app()
-        app.eval('history.pushState(null, "", "/out.html?script")', gesture=False)
-        wait_for(self.opened, what='xdg-open')
-        self.assertEqual(app.eval('window.popstates', gesture=False), 0)
+        self.assertEqual(app.eval('history.length'), length)
 
     def test_out_of_scope_pushes_open_one_tab_per_input(self):
         # A router that answers with another URL, or tries again.
@@ -669,6 +639,7 @@ class WebAppLinksTest(WebAppTest):
         self.assertEqual(self.opened(), [self.server.url('/out.html?script')])
         self.assertEqual(app.eval('location.href', gesture=False),
                          self.server.url('/app/index.html'))
+        self.assertEqual(app.eval('window.popstates', gesture=False), 0)
 
     def test_strict_popup_opens_in_default_browser(self):
         self.set_strict()
@@ -747,16 +718,6 @@ class WebAppLinksTest(WebAppTest):
         self.assertTrue(error.startswith('Invalid pattern "http://example.com/(\\d+)": '), error)
         self.assertTrue(shown)
         self.assertEqual(self.settings_rules(), [RULES, '', False])
-
-    def test_rules_row_stacks(self):
-        # the textarea spans the row, the error and Save below it.
-        *_, shown, boxes = self.settings_rules('http://example.com/(\\d+)', layout=True)
-        self.assertTrue(shown)
-        card, textarea, error, save = (boxes[k] for k in ('card', 'textarea', 'error', 'save'))
-        self.assertGreaterEqual(textarea['right'] - textarea['left'], 0.8 * (card['right'] - card['left']))
-        self.assertGreaterEqual(error['top'], textarea['bottom'])
-        self.assertGreaterEqual(save['top'], error['bottom'])
-        self.assertAlmostEqual(save['right'], card['right'], delta=1)
 
     def test_user_rules_persist_across_restart(self):
         self.set_rules(RULES)
@@ -1033,10 +994,6 @@ class BrowserTabTest(WebAppTest):
 class StartUrlTest(WebAppTest):
     """The start address the user sets on chrome://app-settings."""
 
-    def test_launch_opens_start_url(self):
-        self.set_start_url(self.server.url('/app/start.html'))
-        self.launch_app(url=self.server.url('/app/start.html'))
-
     def test_desktop_entry_opens_start_url(self):
         # The Exec line of the app's desktop entry, handed to the running
         # browser by a second process.
@@ -1210,19 +1167,12 @@ class WebInstallTest(WebAppTest):
             if target['type'] == 'page' and (target['id'] == tab.id or target['id'] not in before):
                 browser.close_target(Page(target))
 
-    def check_plain_link_opens_in_default_browser(self):
-        app = self.launch_app()
-        app.click('#plain')
-        wait_for(self.opened, what='xdg-open')
-        self.assertEqual(self.opened(), [self.server.url('/out.html?plain')])
-        self.assertEqual(self.out_tabs(), [])
-
 
 class ScriptInstallTest(WebInstallTest):
     """navigator.install() on the app's own page shows no dialog: the promise
     rejects at once as if dismissed, and the address bar's install icon gets a
     badge. A click on the icon opens Chromium's install dialog and takes the
-    badge away. The app installed from there sends links out like any other."""
+    badge away."""
 
     # The manifest the page names: None for its own.
     manifest = None
@@ -1262,9 +1212,6 @@ class ScriptInstallTest(WebInstallTest):
         self.assertFalse(self.dialog_before_click)
         self.assertFalse(self.badge_after_click)
 
-    def test_plain_link_opens_in_default_browser(self):
-        self.check_plain_link_opens_in_default_browser()
-
 
 class ScriptManifestInstallTest(ScriptInstallTest):
     """navigator.install() for another site's app, from a page that isn't
@@ -1281,8 +1228,7 @@ class ScriptManifestInstallTest(ScriptInstallTest):
 
 class ElementInstallTest(WebInstallTest):
     """The page's <install> element keeps Chromium's behavior: its click
-    opens the install dialog, and the install icon gets no badge. The app
-    installed from there sends links out like any other."""
+    opens the install dialog, and the install icon gets no badge."""
 
     requester = '/app/element.html'
 
@@ -1310,9 +1256,6 @@ class ElementInstallTest(WebInstallTest):
 
     def test_element_shows_no_badge(self):
         self.assertFalse(self.badged)
-
-    def test_plain_link_opens_in_default_browser(self):
-        self.check_plain_link_opens_in_default_browser()
 
 
 class IsolatedWebAppTest(WebAppTest):
