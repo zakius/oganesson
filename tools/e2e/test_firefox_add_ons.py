@@ -7145,6 +7145,87 @@ class FirefoxTopSitesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxPageCspTest(FirefoxTest):
+    """The Content Security Policy of an add-on's pages (dubna#390): Firefox
+    runs WebAssembly in every Manifest V2 add-on, and takes its default policy
+    for one that Chromium refuses."""
+
+    BACKGROUND = JS("""async function background() {
+      const script = document.createElement("script");
+      script.src = "http://localhost/remote.js";
+      const blocked = new Promise(resolve => {
+        document.addEventListener("securitypolicyviolation",
+                                  event => resolve(event.effectiveDirective), {once: true});
+      });
+      document.body.append(script);
+      let wasm;
+      try {
+        // An empty module: the magic number and the version.
+        await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+        wasm = "runs";
+      } catch (error) {
+        wasm = error.name;
+      }
+      browser.test.sendMessage("policy", {wasm, blocked: await blocked});
+    }""")
+
+    def policy(self, manifest):
+        extension = self.load_extension(manifest=manifest, background=self.BACKGROUND)
+        extension.startup()
+        policy = extension.await_message('policy')
+        extension.unload()
+        return policy
+
+    def test_wasm_in_manifest_v2(self):
+        runs = {'wasm': 'runs', 'blocked': 'script-src-elem'}
+        for csp in (None, "script-src 'self'; object-src 'self'", "default-src 'self'"):
+            with self.subTest(csp=csp):
+                manifest = {'content_security_policy': csp} if csp else {}
+                self.assertEqual(self.policy(manifest), runs)
+
+    def test_refused_policy_in_manifest_v3(self):
+        # Native MPEG-Dash + HLS Playback leaves out the semicolon.
+        for csp in ("script-src 'self' object-src 'self'",
+                    "script-src 'self' https://example.com"):
+            with self.subTest(csp=csp):
+                self.assertEqual(
+                    self.policy({'manifest_version': 3,
+                                 'content_security_policy': {'extension_pages': csp}}),
+                    {'wasm': 'CompileError', 'blocked': 'script-src-elem'})
+
+
+class FirefoxPassedOverTest(FirefoxTest):
+    """What Firefox passes over and Chromium refuses (dubna#390): the
+    manifest's externally_connectable, and an event filter that is undefined
+    or null."""
+
+    hosts = ('example.com',)
+    routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_add_on_loads_and_listens(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webNavigation'],
+                      # Night Eye's: a Gecko ID without its braces.
+                      'externally_connectable': {'ids': ['c1b48edf-f3c7-4d56-aed1-b5dce75df3c6']}},
+            background=JS("""function background() {
+              const send = name => details => {
+                if (details.url == "http://example.com/page") {
+                  browser.test.sendMessage(name);
+                }
+              };
+              browser.webNavigation.onCommitted.addListener(send("undefined"), undefined);
+              browser.webNavigation.onCompleted.addListener(send("null"), null);
+              browser.test.sendMessage("ready");
+            }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab('http://example.com/page')
+        extension.await_message('undefined')
+        extension.await_message('null')
+        self.browser.close_target(page)
+        extension.unload()
+
+
 class FirefoxNotificationsTest(FirefoxTest):
     """What Firefox's test_ext_notifications.html doesn't check of a
     notification that Chromium refuses (dubna#77): options that don't fit the
