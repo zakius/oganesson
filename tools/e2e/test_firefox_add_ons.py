@@ -7557,5 +7557,143 @@ class FirefoxTabSuccessorsTest(FirefoxTest):
         extension.unload()
 
 
+
+class FirefoxSessionValuesTest(FirefoxTest):
+    """What Firefox's sessions tests don't check of the values that an add-on
+    keeps with tabs and windows, and of forgetClosedTab() (dubna#39): they are
+    the same after a restart that restores the session."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><title>example.com</title>')}
+    # Continue where you left off.
+    prefs = {'session': {'restore_on_startup': 1}}
+
+    # Longer than an entry of Chromium's session file.
+    LONG = 200_000
+    MANIFEST = {'permissions': ['sessions', 'tabs'],
+                'browser_specific_settings': {'gecko': {'id': 'session-values@oganesson.test'}}}
+    BACKGROUND = """function background() {
+        // Waits for the tab, which a restored session brings back a little later.
+        const find = async query => {
+            for (;;) {
+                const [tab] = await browser.tabs.query({url: `http://example.com/?${query}`});
+                if (tab) {
+                    return tab;
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        };
+        const read = async tab => ({
+            tab: await browser.sessions.getTabValue(tab.id, "tab"),
+            window: await browser.sessions.getWindowValue(tab.windowId, "window"),
+        });
+        const restore = async session => {
+            const {tab, window} = await browser.sessions.restore(session.sessionId);
+            return read(tab || window.tabs[0]);
+        };
+        const closed = async () =>
+            (await browser.sessions.getRecentlyClosed()).map(s => s.tab || s.window);
+        const actions = {
+            async set(length) {
+                const tab = await find("kept");
+                await browser.sessions.setTabValue(tab.id, "tab",
+                    {long: "\u0105".repeat(length), date: new Date(0), none: undefined});
+                await browser.sessions.setTabValue(tab.id, "short", "a".repeat(length));
+                await browser.sessions.setTabValue(tab.id, "short", "b");
+                await browser.sessions.setTabValue(tab.id, "gone", 1);
+                await browser.sessions.removeTabValue(tab.id, "gone");
+                await browser.sessions.setWindowValue(tab.windowId, "window", [1, null, "x"]);
+            },
+            async get() {
+                const tab = await find("kept");
+                const {tab: value, window} = await read(tab);
+                return {
+                    long: value?.long == "\u0105".repeat(value?.long?.length),
+                    length: value?.long?.length, date: value?.date, keys: Object.keys(value || {}),
+                    short: await browser.sessions.getTabValue(tab.id, "short"),
+                    gone: typeof await browser.sessions.getTabValue(tab.id, "gone"),
+                    window,
+                };
+            },
+            async closeTab(query, value) {
+                const tab = await find(query);
+                await browser.sessions.setTabValue(tab.id, "tab", value);
+                await browser.tabs.remove(tab.id);
+            },
+            async closed() {
+                return (await closed()).map(s => s.url).filter(url => url);
+            },
+            async forget(query) {
+                const tab = (await closed()).find(s => s.url?.endsWith(`?${query}`));
+                await browser.sessions.forgetClosedTab(tab.windowId, tab.sessionId);
+            },
+            async reopen(query) {
+                const tab = (await closed()).find(s => s.url?.endsWith(`?${query}`));
+                return (await restore(tab)).tab;
+            },
+            async window() {
+                const {id, tabs} = await browser.windows.create(
+                    {url: ["http://example.com/?window1", "http://example.com/?window2"]});
+                let loaded;
+                do {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    loaded = await browser.tabs.query({windowId: id, status: "complete"});
+                } while (loaded.filter(t => t.url.startsWith("http:")).length < 2);
+                await browser.sessions.setTabValue(tabs[0].id, "tab", "in a window");
+                await browser.sessions.setWindowValue(id, "window", "closed");
+                await browser.windows.remove(id);
+                while ((await browser.windows.getAll()).some(w => w.id == id)) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                }
+                return restore((await closed())[0]);
+            },
+        };
+        browser.test.onMessage.addListener(async (action, ...args) => {
+            try {
+                browser.test.sendMessage("done", {result: await actions[action](...args)});
+            } catch (error) {
+                browser.test.sendMessage("done", {error: String(error)});
+            }
+        });
+        browser.test.sendMessage("ready");
+    }"""
+
+    def run_action(self, extension, *args):
+        extension.send_message(*args)
+        answer = extension.await_message('done')
+        self.assertNotIn('error', answer, args)
+        return answer.get('result')
+
+    def test_values_and_forgotten_tabs_after_restart(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=JS(self.BACKGROUND),
+                                        use_addon_manager='permanent')
+        extension.startup()
+        extension.await_message('ready')
+        self.open_tab('http://example.com/?kept')
+        expected = {'long': True, 'length': self.LONG, 'date': '1970-01-01T00:00:00.000Z',
+                    'keys': ['date', 'long'], 'short': 'b', 'gone': 'undefined',
+                    'window': [1, None, 'x']}
+        self.run_action(extension, 'set', self.LONG)
+        self.assertEqual(self.run_action(extension, 'get'), expected)
+        self.assertEqual(self.run_action(extension, 'window'),
+                         {'tab': 'in a window', 'window': 'closed'})
+
+        for query in ('forgotten', 'reopened'):
+            self.open_tab(f'http://example.com/?{query}')
+            self.run_action(extension, 'closeTab', query, query)
+        self.run_action(extension, 'forget', 'forgotten')
+        self.assertNotIn('http://example.com/?forgotten', self.run_action(extension, 'closed'))
+
+        self.restart_browser()
+        extension.await_message('ready')
+        self.assertEqual(self.run_action(extension, 'get'), expected)
+        closed = self.run_action(extension, 'closed')
+        self.assertIn('http://example.com/?reopened', closed)
+        self.assertNotIn('http://example.com/?forgotten', closed)
+        self.assertEqual(self.run_action(extension, 'reopen', 'reopened'), 'reopened')
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
