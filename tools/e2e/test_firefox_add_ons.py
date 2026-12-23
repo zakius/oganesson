@@ -5592,6 +5592,85 @@ class FirefoxFirstPartyDomainTest(BrowserTest):
         self.assertFalse(self.browser.extension_errors(add_on))
 
 
+PARTITIONED_COOKIE = """{url: 'http://third.example.net/', name: 'kept', value: '1',
+    expirationDate: Date.now() / 1000 + 3600,
+    partitionKey: {topLevelSite: 'http://first.example.com'}}"""
+
+
+class FirefoxPartitionedCookieTest(FirefoxTest):
+    """A Firefox add-on's cookies.set() makes a partitioned cookie without
+    Secure (dubna#370), which the browser keeps across a restart and gives to
+    the site's frame under that top-level site alone. A page and a Chrome
+    extension still can't make one."""
+
+    hosts = ('first.example.com', 'other.example.org', 'third.example.net')
+    routes = {
+        '/top': (200, {'Content-Type': 'text/html'}, b"""<!doctype html>
+            <script>onmessage = e => { document.title = `frame: [${e.data}]`; };</script>
+            <iframe src="//third.example.net/frame"></iframe>"""),
+        '/frame': (200, {'Content-Type': 'text/html',
+                         'Set-Cookie': 'header=1; path=/; Partitioned'}, b"""<!doctype html>
+            <script>
+                document.cookie = 'script=1; path=/; Partitioned';
+                parent.postMessage(document.cookie, '*');
+            </script>"""),
+    }
+    # A cookie without SameSite reaches another site's frames, as in Firefox;
+    # Chromium takes it for SameSite=Lax otherwise.
+    prefs = {'profile': {'cookie_controls_mode': 0,
+                         'default_content_setting_values': {'legacy_cookie_access': 1}}}  # Allow.
+
+    def frame_cookies(self, top_host):
+        """The cookies that the frame's request had, and those its page reads."""
+        page = self.open_tab(f'http://{top_host}/top')
+        try:
+            read = wait_for(lambda: title(page).startswith('frame: ') and title(page),
+                            what="the frame's cookies")
+        finally:
+            self.browser.close_target(page)
+        return self.server.headers['/frame'].get('Cookie'), read
+
+    def test_without_secure(self):
+        permissions = ['cookies', 'http://third.example.net/*']
+        firefox = self.load_extension(
+            manifest={'permissions': permissions},
+            background=JS(f"""async function background() {{
+                const details = {PARTITIONED_COOKIE};
+                const {{url, name, partitionKey}} = details;
+                const found = await browser.cookies.get({{url, name, partitionKey}});
+                const cookie = found || await browser.cookies.set(details);
+                browser.test.sendMessage('cookie', [
+                    !!found, cookie.value, cookie.secure, JSON.stringify(cookie.partitionKey)]);
+            }}"""),
+            use_addon_manager='permanent')
+        cookie = ['1', False,
+                  '{"topLevelSite":"http://example.com","hasCrossSiteAncestor":true}']
+        firefox.startup()
+        self.assertEqual(firefox.await_message('cookie'), [False, *cookie])
+        self.assertEqual(self.frame_cookies('first.example.com'), ('kept=1', 'frame: [kept=1]'))
+
+        self.restart_browser()
+        self.assertEqual(firefox.await_message('cookie'), [True, *cookie])
+        self.assertEqual(self.frame_cookies('first.example.com'), ('kept=1', 'frame: [kept=1]'))
+        self.assertEqual(self.frame_cookies('other.example.org'), (None, 'frame: []'))
+        page = self.open_tab('http://third.example.net/frame')
+        self.assertEqual(page.eval('document.cookie'), '')
+        self.browser.close_target(page)
+
+        chrome = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['cookies'],
+                              'host_permissions': ['http://third.example.net/*'],
+                              'background': {'service_worker': 'worker.js'}},
+            'worker.js': f"""chrome.cookies.set({{...{PARTITIONED_COOKIE}, name: 'chrome'}}).then(
+                () => chrome.test.sendMessage('set', 'made'),
+                e => chrome.test.sendMessage('set', e.message));""",
+        })
+        chrome.startup()
+        self.assertEqual(chrome.await_message('set'),
+                         'Failed to parse or set cookie named "chrome".')
+
+
 AMO_HOST = 'addons.mozilla.org'
 OTHER_HOST = 'other.oganesson.test'
 
