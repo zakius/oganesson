@@ -61,8 +61,8 @@ TMPDIR=../../work/tmp that starts `harness.Browser()`; add-on errors are the
 From its import on, a script that imports this module and what it starts
 run with the CPUs and memory of the build containers (build_slice.py).
 
-Needs Python 3, Xvfb, xdotool and xwd (screen pixels), labwc for Wayland, and
-openssl for signed .xpi files.
+Needs Python 3, Xvfb, xdotool and xwd (screen pixels), labwc for Wayland,
+openssl for signed .xpi files, and pdftotext (poppler) for printed pages.
 Stdlib only.
 """
 
@@ -1163,6 +1163,27 @@ class Browser:
                 what='the browser window')
         self.xdotool('windowfocus', '--sync', window)
         self.xdotool('key', *keys)
+
+    def answer_save_dialog(self, key='Return', replace=False):
+        """Presses `key` in the save dialog (GTK's), which saves the file
+        under the name it proposes, or Escape cancels. With `replace`, the
+        file exists: also says yes to GTK's question whether to replace it,
+        a window without a name."""
+        def windows(*which):
+            return set(subprocess.run(
+                ['xdotool', 'search', '--onlyvisible', '--maxdepth', '1', *which],
+                env=self.env(), capture_output=True, text=True, check=False).stdout.split())
+
+        dialog, = wait_for(lambda: windows('--name', '^Save File$'), what='the save dialog')
+        # Chromium ignores an answer to a dialog that has only just opened
+        # (kMinDisplayDuration).
+        time.sleep(1)
+        before = wait_for(lambda: windows('--class', '.'), what='the windows')
+        self.xdotool('windowfocus', '--sync', dialog, 'key', key)
+        if replace:
+            question, = wait_for(lambda: windows('--class', '.') - before,
+                                 what='the question whether to replace the file')
+            self.xdotool('windowfocus', '--sync', question, 'key', 'Return')
 
     # Health.
 

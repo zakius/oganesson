@@ -43,7 +43,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'commands.openShortcutSettings', 'tabs.moveInSuccession',
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
            'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
-           'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup']
+           'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup',
+           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {

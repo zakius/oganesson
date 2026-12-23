@@ -7759,5 +7759,78 @@ class FirefoxCaptureTabTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxPrintTest(FirefoxTest):
+    """What Firefox's tests don't check of its print functions (dubna#73):
+    that saveAsPDF follows its page settings, and that print() opens the
+    print dialog."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><title>Title</title><p>First</p>'
+                    b'<p style="break-before: page">Second</p>')}
+
+    def words(self, name, settings):
+        """The words of the PDF file that saveAsPDF(settings) makes, with
+        their places on the page in points: for each page its size and
+        {word: (left, top)}."""
+        extension = self.load_extension(background=JS(
+            """async settings => {
+              browser.test.sendMessage("status", await browser.tabs.saveAsPDF(settings));
+            }""", json.dumps({'toFileName': name, **settings})))
+        extension.startup()
+        self.browser.answer_save_dialog()
+        self.assertEqual(extension.await_message('status'), 'saved')
+        extension.unload()
+        html = subprocess.run(
+            ['pdftotext', '-bbox', self.browser.home / 'Downloads' / f'{name}.pdf', '-'],
+            capture_output=True, text=True, check=True).stdout
+        return [((round(float(width)), round(float(height))),
+                 {word: (float(left), float(top)) for left, top, word in re.findall(
+                     r'<word xMin="([^"]+)" yMin="([^"]+)"[^>]*>([^<]*)<', page)})
+                for width, height, page in re.findall(
+                    r'<page width="([^"]+)" height="([^"]+)">(.*?)</page>', html, re.S)]
+
+    def test_1_default_settings(self):
+        page = self.open_tab('http://example.com/')
+        pages = self.words('default', {})
+        self.browser.close_target(page)
+        self.assertEqual([size for size, _ in pages], [(612, 792)] * 2)
+        first, second = (words for _, words in pages)
+        # In the corners: the title and the URL, "1 of 2" and the date.
+        self.assertLess(first['Title'][1], 36)
+        self.assertLess(first['Title'][0], 36)
+        self.assertLess(first['http://example.com/'][1], 36)
+        self.assertGreater(first['http://example.com/'][0], 306)
+        self.assertGreater(first['of'][1], 792 - 36)
+        self.assertLess(first['of'][0], 36)
+        self.assertGreaterEqual(first['First'][0], 36)
+        self.assertIn('Second', second)
+
+    def test_2_page_settings(self):
+        page = self.open_tab('http://example.com/')
+        pages = self.words('settings', {
+            'paperSizeUnit': 1, 'paperWidth': 127, 'paperHeight': 254, 'orientation': 1,
+            'marginTop': 1, 'marginLeft': 2, 'edgeTop': 0.5, 'edgeLeft': 1,
+            'headerLeft': '<b>&L', 'headerCenter': 'Center', 'headerRight': '',
+            'footerLeft': '', 'footerRight': ''})
+        self.browser.close_target(page)
+        self.assertEqual([size for size, _ in pages], [(720, 360)] * 2)
+        words = pages[0][1]
+        self.assertEqual(set(words), {'&lt;b&gt;2', 'Center', 'First'})
+        left, top = words['&lt;b&gt;2']
+        self.assertAlmostEqual(left, 72, delta=2)
+        self.assertAlmostEqual(top, 36, delta=4)
+        self.assertAlmostEqual(words['First'][0], 144, delta=8)
+        self.assertGreater(words['First'][1], 72)
+
+    def test_3_print(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(background=JS('() => browser.tabs.print()'))
+        extension.startup()
+        self.browser.page('chrome://print').close()
+        extension.unload()
+        self.browser.close_target(page)
+
+
 if __name__ == '__main__':
     unittest.main()
