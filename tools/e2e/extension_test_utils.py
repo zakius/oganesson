@@ -536,6 +536,19 @@ class Extension:
                                  for t in self.test.browser.targets()),
                  timeout=60, what='the event page to stop')
 
+    def crash_background(self):
+        """crashExtensionBackground(): the renderer of the background page
+        crashes, as DevTools sends the page to chrome://crash."""
+        page = self.test.browser.extension_background(self.id)
+        try:
+            page.call('Page.navigate', url='chrome://crash')
+        finally:
+            page.close()
+        wait_for(lambda: not any(t['id'] == page.id for t in self.test.browser.targets()),
+                 what='the crashed background to go')
+        # The renderer logs its crash, which the test expects.
+        self.test.browser.new_fatal_lines()
+
     def wakeup_background(self):
         """wakeupBackground(): the stopped event page starts again, as an
         add-on page's runtime.getBackgroundPage() starts it; here the page is

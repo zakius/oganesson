@@ -7318,5 +7318,93 @@ class FirefoxOpenPagesTest(FirefoxTest):
         self.browser.close_target(page)
 
 
+class FirefoxBackgroundCrashTest(FirefoxTest):
+    """A Firefox add-on stays enabled when its background page crashes, and
+    the page starts again with its storage.session, as in Firefox
+    (dubna#128)."""
+
+    # Says how often the background has started since storage.session was
+    # last empty.
+    COUNT = """
+        browser.storage.session.get({starts: 0}).then(async ({starts}) => {
+          await browser.storage.session.set({starts: starts + 1});
+          browser.test.sendMessage("starts", starts + 1);
+        });"""
+
+    def add_on(self, persistent, background=''):
+        return self.load_extension(
+            manifest={'permissions': ['storage'], 'background': {'persistent': persistent}},
+            background=self.COUNT + background)
+
+    def state(self, extension):
+        return self.browser.extension_info(extension.id)['state']
+
+    def reload(self, extension):
+        page = self.open_tab('chrome://extensions')
+        page.eval(f'chrome.developerPrivate.reload({json.dumps(extension.id)}, {{failQuietly: true}})')
+        self.browser.close_target(page)
+
+    def test_event_page(self):
+        extension = self.add_on(False, """
+            browser.tabs.onCreated.addListener(() => browser.test.sendMessage("tab"));""")
+        tabs = []
+        extension.on_message('tab', lambda: tabs.append(True))
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+
+        extension.crash_background()
+        time.sleep(2)
+        prefix = f'chrome-extension://{extension.id}/'
+        self.assertFalse([t for t in self.browser.targets() if t['url'].startswith(prefix)],
+                         'the event page waits for its next event')
+
+        # The event that starts it reaches it.
+        page = self.open_tab('about:blank')
+        self.assertEqual(extension.await_message('starts'), 2)
+        self.wait_reports(lambda: tabs, "the new tab's event")
+        self.assertEqual(self.state(extension), 'ENABLED')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_event_page_without_listeners(self):
+        """No event would start it, so it starts at once."""
+        extension = self.add_on(False)
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+        extension.crash_background()
+        self.assertEqual(extension.await_message('starts'), 2)
+        extension.unload()
+
+    def test_persistent_page_that_keeps_crashing(self):
+        """It starts again at once, up to Firefox's five crashes in 30
+        seconds. Then the add-on stops until the user loads it again, which
+        empties storage.session."""
+        extension = self.add_on(True)
+        extension.startup()
+        self.assertEqual(extension.await_message('starts'), 1)
+        for starts in range(2, 7):
+            extension.crash_background()
+            self.assertEqual(extension.await_message('starts'), starts)
+        extension.crash_background()
+        self.assertEqual(self.state(extension), 'TERMINATED')
+        self.reload(extension)
+        self.assertEqual(extension.await_message('starts'), 1)
+        extension.unload()
+
+    def test_chrome_extension(self):
+        """A Chrome extension stops at its first crash."""
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'scripts': ['background.js']}},
+            'background.js': 'chrome.test.sendMessage("started");'})
+        extension.startup()
+        extension.await_message('started')
+        extension.crash_background()
+        self.assertEqual(self.state(extension), 'TERMINATED')
+        self.reload(extension)
+        extension.await_message('started')
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()

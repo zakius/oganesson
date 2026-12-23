@@ -2,16 +2,11 @@
 toolkit/components/extensions/test/xpcshell/test_ext_storage_session_on_crash.js.
 
 The add-on's code is Firefox's, as it is. Firefox's crashExtensionBackground()
-crashes the add-on's process: here, the renderer of its background page,
-which DevTools sends to chrome://crash. Firefox then starts the background
-again on its next event (wakeupBackground()). This browser doesn't start it
-again by itself: the user does, with Reload on the extensions page, which the
-port does."""
+crashes the add-on's process: here, the renderer of its background page."""
 
 import json
 
 from extension_test_utils import JS, FirefoxTest
-from harness import Page, wait_for
 
 BACKGROUND = JS('''async function background() {
   let before = await browser.storage.session.get();
@@ -26,27 +21,6 @@ BACKGROUND = JS('''async function background() {
 
 
 class StorageSessionOnCrashTest(FirefoxTest):
-
-    def crash_extension_background(self, extension):
-        prefix = f'chrome-extension://{extension.id}/'
-        target = next(t for t in self.browser.targets()
-                      if t['url'].startswith(prefix) and t['type'] == 'background_page')
-        page = Page(target)
-        try:
-            page.call('Page.navigate', url='chrome://crash')
-        finally:
-            page.close()
-        wait_for(lambda: not any(t['id'] == target['id'] and t['url'].startswith(prefix)
-                                 for t in self.browser.targets()),
-                 what='the background to crash')
-
-    def wakeup_background(self, extension):
-        page = self.open_tab('chrome://extensions')
-        try:
-            page.eval(f'chrome.developerPrivate.reload({json.dumps(extension.id)}, '
-                      '{failQuietly: true})')
-        finally:
-            self.browser.close_target(page)
 
     def storage_session_after_crash(self, persistent):
         extension = self.load_extension(
@@ -63,8 +37,8 @@ class StorageSessionOnCrashTest(FirefoxTest):
         self.assertEqual(data['after'].get('count'), 1, 'After storage counter is correct.')
 
         # Crashing the extension process.
-        self.crash_extension_background(extension)
-        self.wakeup_background(extension)
+        extension.crash_background()
+        extension.wakeup_background()
 
         data = extension.await_message('data')
         self.assertEqual(data['before'].get('count'), 1, 'Before storage counter is correct.')
