@@ -28,6 +28,7 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_browserAction
+from firefox.head_proxy import ProxyServer
 from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
@@ -2010,7 +2011,7 @@ class FirefoxContextMenuShowEventTest(FirefoxTest):
 
         extension.send_message('clear')
         self.assertEqual(extension.await_message('clear'), {
-            'result': None,
+            'result': True,
             'setting': {'value': 'mousedown', 'levelOfControl': 'controllable_by_this_extension'}})
         self.menu_on_press()
 
@@ -3879,6 +3880,108 @@ class FirefoxProxyTest(BrowserTest):
         self.assertEqual(seen_after, len(seen))
         self.assertEqual(self.proxy.requests.count('/page'), pages)
         self.assertFalse(self.browser.extension_errors(add_on))
+
+
+class FirefoxProxySettingsTest(FirefoxTest):
+    """Firefox's proxy.settings (dubna#140): an add-on's manual proxy takes the
+    pages, but not the hosts of its passthrough, a domain with its subdomains.
+    onChange fires once, with Firefox's value. A PAC script at a blob: URL,
+    which PAC add-ons (ZeroOmega) make and revoke, decides too, and a set() or
+    clear() right after it wins. clear() gives the settings back."""
+    hosts = ('example.com', 'example.org', 'www.example.org')
+    routes = {'/page': (200, {'Content-Type': 'text/html'},
+                        b'<!doctype html><title>Direct</title>')}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proxy = ProxyServer(answer=(200, {'Content-Type': 'text/html'},
+                                        b'<!doctype html><title>Proxied</title>'))
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+
+    def way(self, host):
+        """How the browser loads a page of `host`: "Direct" or "Proxied"."""
+        page = self.browser.new_tab(f'http://{host}/page')
+        try:
+            return wait_for(lambda: title(page) in ('Direct', 'Proxied') and title(page),
+                            what=f'the page of {host}')
+        finally:
+            self.browser.close_target(page)
+
+    def test_proxy_settings(self):
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              const settings = browser.proxy.settings;
+              const changes = [];
+              settings.onChange.addListener(details => changes.push(details));
+              const pac = () => {
+                const script = `function FindProxyForURL(url, host) {
+                  return host == "example.com" ? "PROXY 127.0.0.1:${port}" : "DIRECT";
+                }`;
+                return URL.createObjectURL(
+                  new Blob([script], {type: "application/x-ns-proxy-autoconfig"}));
+              };
+              const steps = {
+                get: () => settings.get({}),
+                manual: () => settings.set({value: {
+                  proxyType: "manual", http: `127.0.0.1:${port}`, passthrough: "example.org"}}),
+                changes: () => changes.splice(0),
+                pac: () => {
+                  const autoConfigUrl = pac();
+                  const set = settings.set({value: {proxyType: "autoConfig", autoConfigUrl}});
+                  URL.revokeObjectURL(autoConfigUrl);
+                  return set;
+                },
+                pacThenNone: async () => {
+                  settings.set({value: {proxyType: "autoConfig", autoConfigUrl: pac()}});
+                  await settings.set({value: {proxyType: "none"}});
+                  return (await settings.get({})).value.proxyType;
+                },
+                clear: () => settings.clear({}),
+              };
+              browser.test.onMessage.addListener(
+                async step => browser.test.sendMessage(step, await steps[step]()));
+            }""", str(self.proxy.port)))
+        extension.startup()
+
+        def run(step):
+            extension.send_message(step)
+            return extension.await_message(step)
+        before = run('get')
+        self.assertEqual(before['levelOfControl'], 'controllable_by_this_extension')
+        self.assertEqual(before['value']['proxyType'], 'system')
+        self.assertEqual(self.way('example.com'), 'Direct')
+
+        self.assertIs(run('manual'), True)
+        self.assertEqual(self.way('example.com'), 'Proxied')
+        self.assertEqual(self.way('example.org'), 'Direct')
+        self.assertEqual(self.way('www.example.org'), 'Direct')
+        manual = run('get')
+        self.assertEqual(manual, {
+            'levelOfControl': 'controlled_by_this_extension',
+            'value': {'proxyType': 'manual', 'http': f'127.0.0.1:{self.proxy.port}', 'ssl': '',
+                      'socks': '', 'socksVersion': 5, 'proxyDNS': True, 'httpProxyAll': False,
+                      'passthrough': 'example.org', 'autoConfigUrl': '', 'autoLogin': False}})
+        self.assertEqual(run('changes'), [manual])
+
+        self.assertIs(run('pac'), True)
+        self.assertEqual(self.way('example.com'), 'Proxied')
+        self.assertEqual(self.way('example.org'), 'Direct')
+        self.assertTrue(run('get')['value']['autoConfigUrl'].startswith('blob:'))
+
+        self.assertEqual(run('pacThenNone'), 'none')
+        self.assertEqual(self.way('example.com'), 'Direct')
+
+        self.assertIs(run('clear'), True)
+        self.assertEqual(run('get'), before)
+        self.assertIs(run('clear'), False)
+        extension.unload()
 
 
 PROXY_DETAILS_ADD_ON = {

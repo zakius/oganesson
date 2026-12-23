@@ -68,6 +68,8 @@ CALLS = {
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
+    "proxy.settings Firefox's value": """chrome.proxy.settings.set(
+        {value: {proxyType: 'none'}}, () => chrome.runtime.lastError)""",
 }
 # Result properties, globals and error texts that only a Firefox add-on gets.
 RESULTS = {
