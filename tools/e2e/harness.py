@@ -125,7 +125,9 @@ def die_with_harness():
     a pipe, but takes 1 as no dump (core(5)). Crashpad's dump stays in the
     profile."""
     LIBC.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
-    resource.setrlimit(resource.RLIMIT_CORE, (1, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    if hard != 0:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, hard))
 
 
 def processes(text):

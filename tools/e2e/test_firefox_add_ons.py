@@ -4957,11 +4957,10 @@ class FirefoxProxyDetailsTest(BrowserTest):
         finally:
             background.close()
 
-        # Before each request, Helium's dns.resolve() for the bundled uBlock
-        # Origin looks up a proxy for its URL, outside any container.
-        seen = [d for d in seen if (d['type'], d['cookieStoreId']) != ('speculative', 'firefox-default')]
         for url, (kind, method, third_party) in urls.items():
-            details = next(d for d in seen if d['url'] == url)
+            # Before each request, uBlock Origin's DNS lookup asks for its
+            # proxy, which has no more than the URL and the container.
+            details = next(d for d in seen if d['url'] == url and d['type'] != 'speculative')
             with self.subTest(url=url):
                 self.assertEqual(details['type'], kind)
                 self.assertEqual(details['method'], method)
@@ -4970,7 +4969,8 @@ class FirefoxProxyDetailsTest(BrowserTest):
                 self.assertEqual(details['frameId'], 0)
                 self.assertEqual(details['cookieStoreId'], 'firefox-container-2')
         # Every request to these hosts names the container, a connection opened
-        # ahead of a request among them.
+        # ahead of a request and uBlock Origin's lookups among them: a host of
+        # a container's proxy must not go to the local DNS.
         ours = [d for d in seen if re.match(r'\w+://(page|image|socket|secure)\.test/', d['url'])]
         self.assertEqual({d['cookieStoreId'] for d in ours}, {'firefox-container-2'})
         self.assertIn('http://image.test/image', images)
@@ -9863,6 +9863,23 @@ class FirefoxSidebarOpenTest(FirefoxTest):
         self.assertFalse(head.sidebar_is_open(self))
         updated.unload()
 
+    def test_start_with_load_extension(self):
+        """Each browser start installs the add-ons of --load-extension anew,
+        which opens no sidebar that the user closed."""
+        extension = self.load_extension(
+            use_addon_manager='permanent',
+            manifest={'sidebar_action': {'default_panel': 'panel.html'}},
+            background='',
+            files={'panel.html': '<!doctype html><p>The sidebar panel</p>'})
+        extension.startup()
+        head.wait_sidebar(self, extension)
+        head.hide_sidebar(self)
+        self.restart_browser()
+        self.browser.extension_background(extension.id).close()
+        time.sleep(1)
+        self.assertFalse(head.sidebar_is_open(self))
+        extension.unload()
+
     def test_shortcut_toggles_the_sidebar(self):
         """_execute_sidebar_action opens and closes the sidebar, also when the
         sidebar has the focus, and sends no commands.onCommand."""
@@ -11298,7 +11315,7 @@ class FirefoxBrowsingDataTest(FirefoxTest):
             page.eval("""chrome.autofillPrivate.saveAddress({fields: [
                 {type: 'NAME_FULL', value: 'Marie Curie'},
                 {type: 'ADDRESS_HOME_CITY', value: 'Warszawa'},
-                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]})""")
+                {type: 'ADDRESS_HOME_COUNTRY', value: 'PL'}]}).catch(() => {})""")
             return False
         wait_for(saved, interval=1, what='the saved address')
         extension = self.load_extension(
