@@ -7832,5 +7832,99 @@ class FirefoxPrintTest(FirefoxTest):
         self.browser.close_target(page)
 
 
+class FirefoxFindTest(FirefoxTest):
+    """What Firefox's browser_ext_find.js doesn't check of the find API
+    (dubna#74): a frame that the add-on may not search, whose own frames it
+    may, where matches are on a scrolled page, and highlighting them."""
+
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!DOCTYPE html><style>* {margin: 0; font: 20px/20px monospace}</style>'
+                  b'<p>needle one</p><div style="height: 3000px"></div><p>a Needle two</p>'),
+        '/framed': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>needle framed</p>'),
+    }
+    HIGHLIGHTED = "[...(CSS.highlights.get('firefox-add-on-find') || [])].map(String)"
+
+    def finder(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['find']},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async (method, ...args) => {
+                try {
+                  browser.test.sendMessage("result", await browser.find[method](...args));
+                } catch (e) {
+                  browser.test.sendMessage("result", e.message);
+                }
+              });
+            }"""))
+        extension.startup()
+
+        def call(*args):
+            extension.send_message(*args)
+            return extension.await_message('result')
+        return extension, call
+
+    def test_positions_and_highlights(self):
+        page = self.open_tab('http://example.com/page')
+        extension, find = self.finder()
+        self.assertEqual(find('highlightResults'), 'no search results to highlight')
+
+        page.eval('scrollTo(0, 1000)')
+        result = find('find', 'needle', {'includeRectData': True})
+        self.assertEqual(result['count'], 2)
+        self.assertNotIn('rangeData', result)
+        first, second = result['rectData']
+        self.assertEqual([first['text'], second['text']], ['needle', 'Needle'])
+        self.assertEqual(first['rectsAndTexts']['textList'], ['needle'])
+        # From the top of the page, not of what the window shows.
+        self.assertAlmostEqual(first['rectsAndTexts']['rectList'][0]['top'], 0, delta=3)
+        self.assertAlmostEqual(second['rectsAndTexts']['rectList'][0]['top'], 3020, delta=3)
+
+        find('highlightResults')
+        self.assertEqual(page.eval(self.HIGHLIGHTED), ['needle', 'Needle'])
+        self.assertEqual(page.eval('scrollY'), 1000)
+        find('highlightResults', {'rangeIndex': 1, 'noScroll': True})
+        self.assertEqual(page.eval(self.HIGHLIGHTED), ['Needle'])
+        self.assertEqual(page.eval('scrollY'), 1000)
+        find('highlightResults', {'rangeIndex': 1})
+        self.assertGreater(page.eval('scrollY'), 1500)
+        find('removeHighlighting')
+        self.assertEqual(page.eval(self.HIGHLIGHTED), [])
+        self.assertEqual(page.eval('document.adoptedStyleSheets.length'), 0)
+
+        # A page that loads later has nothing to highlight.
+        page.call('Page.reload')
+        page.wait_loaded('http://example.com/page')
+        wait_for(lambda: find('highlightResults') == 'no search results to highlight',
+                 what='the matches to go with the page')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_frame_of_another_add_on(self):
+        framed = self.load_extension(
+            manifest={'web_accessible_resources': ['frame.html']},
+            background=JS('() => browser.test.sendMessage("url", browser.runtime.getURL("frame.html"))'),
+            files={'frame.html': '<!DOCTYPE html><p>needle refused</p>'
+                                 '<iframe src="http://example.com/framed"></iframe>'})
+        framed.startup()
+        url = framed.await_message('url')
+        page = self.open_tab('http://example.com/page')
+        page.eval(f"""new Promise(resolve => {{
+          const frame = document.createElement('iframe');
+          frame.onload = resolve;
+          frame.src = {json.dumps(url)};
+          document.body.append(frame);
+        }})""")
+        extension, find = self.finder()
+        result = find('find', 'needle', {'includeRangeData': True})
+        self.assertEqual([match['framePos'] for match in result['rangeData']], [0, 0, 1])
+        self.assertEqual(find('find', 'refused')['count'], 0)
+        self.assertEqual(find('find', 'framed')['count'], 1)
+        extension.unload()
+        framed.unload()
+        self.browser.close_target(page)
+
+
 if __name__ == '__main__':
     unittest.main()

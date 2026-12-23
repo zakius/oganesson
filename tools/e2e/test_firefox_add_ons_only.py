@@ -23,7 +23,7 @@ from test_webstore_updates import UPDATE_HOST, UPDATE_PATH, extension_id as key_
 PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy', 'storage',
                'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
                'search', 'history', 'notifications', 'sessions',
-               'https://example.com/*', '<all_urls>']
+               'find', 'https://example.com/*', '<all_urls>']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -44,7 +44,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
            'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
            'sessions.setTabValue', 'sessions.setWindowValue', 'tabs.captureTab', 'tabs.warmup',
-           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF']
+           'tabs.print', 'tabs.printPreview', 'tabs.saveAsPDF',
+           'find']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
