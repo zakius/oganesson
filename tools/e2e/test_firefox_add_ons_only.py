@@ -23,7 +23,8 @@ from test_webstore_updates import UPDATE_HOST, UPDATE_PATH, extension_id as key_
 PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy', 'storage',
                'scripting', 'browserSettings', 'contextualIdentities', 'nativeMessaging',
                'search', 'history', 'notifications', 'sessions',
-               'find', 'https://example.com/*', '<all_urls>']
+               'find', 'https://example.com/*', '<all_urls>',
+               'webRequest', 'webRequestBlocking']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
             'permissions': PERMISSIONS, 'commands': {},
@@ -33,7 +34,7 @@ GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
 MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
            'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
-           'history.onTitleChanged', 'notifications.onShown',
+           'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
            'proxy.onRequest', 'proxy.onError', 'contextMenus.onShown', 'contextMenus.onHidden',
            'contextMenus.refresh', 'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',

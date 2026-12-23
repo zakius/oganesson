@@ -3,6 +3,7 @@ APIs that Chromium lacks, as an add-on from AMO calls them. One test per API,
 each on the same small Manifest V2 add-on, as most of AMO's are. An add-on in
 the profile's firefox_add_ons.named_firefox list is told it runs in Firefox."""
 
+import gzip
 import hashlib
 import http.server
 import json
@@ -7924,6 +7925,106 @@ class FirefoxFindTest(FirefoxTest):
         extension.unload()
         framed.unload()
         self.browser.close_target(page)
+
+
+class FirefoxResponseFilterTest(FirefoxTest):
+    """webRequest.filterResponseData() (dubna#66), beyond Firefox's own tests
+    (firefox/test_ext_webRequest_filterResponseData.py and others): a page
+    and its script rewritten, an add-on that goes in the middle of a response,
+    and a body larger than every buffer on its way."""
+
+    hosts = ('example.com',)
+    LARGE = bytes(range(251)) * 80000  # 20 MB
+    manifest = {'permissions': ['webRequest', 'webRequestBlocking', 'http://example.com/*']}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.second_part = threading.Event()
+
+        def two_parts(_headers):
+            def body():
+                yield b'first '
+                cls.second_part.wait(30)
+                yield b'second'
+            return 200, {'Content-Type': 'text/plain'}, body()
+
+        cls.routes = {
+            '/': (200, {'Content-Type': 'text/html'}, b'<title>Page</title>'),
+            '/article': (200, {'Content-Type': 'text/html', 'Content-Encoding': 'gzip'},
+                         gzip.compress(b'<body><p>An old page</p><script src="/article.js">'
+                                       b'</script></body>')),
+            '/article.js': (200, {'Content-Type': 'text/javascript'},
+                            b'document.body.append("An old script")'),
+            '/two-parts': two_parts,
+            '/large': (200, {'Content-Type': 'application/octet-stream'}, cls.LARGE),
+        }
+        super().setUpClass()
+
+    def test_rewrites_page_and_script(self):
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              const decoder = new TextDecoder();
+              let text = "";
+              filter.ondata = ({data}) => {
+                text += decoder.decode(data, {stream: true});
+              };
+              filter.onstop = () => {
+                filter.write(new TextEncoder().encode(text.replace("old", "entirely new")));
+                filter.close();
+              };
+            }, {urls: ["http://example.com/article*"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        page = self.open_tab('http://example.com/article')
+        self.assertEqual(page.eval('document.body.innerText'),
+                         'An entirely new page\n\nAn entirely new script')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_add_on_goes_in_the_middle(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              filter.ondata = ({data}) => {
+                filter.write(new TextEncoder().encode("filtered "));
+                filter.write(data);
+                browser.test.sendMessage("data");
+              };
+            }, {urls: ["http://example.com/two-parts"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        page.eval("fetch('/two-parts').then(r => r.text()).then(t => { window.result = t; }); 0")
+        extension.await_message('data')
+        extension.unload()
+        self.second_part.set()
+        wait_for(lambda: page.eval('window.result'), what='the response to end')
+        self.assertEqual(page.eval('window.result'), 'filtered first second')
+        self.browser.close_target(page)
+
+    def test_large_body(self):
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              // Stops reading for a while, so that the buffers fill.
+              filter.onstart = () => {
+                filter.suspend();
+                setTimeout(() => filter.resume(), 1000);
+              };
+              filter.ondata = ({data}) => filter.write(data);
+              filter.onstop = () => filter.close();
+            }, {urls: ["http://example.com/large"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        first_wrong = page.eval("""fetch('/large').then(r => r.arrayBuffer()).then(buffer => {
+            const wrong = new Uint8Array(buffer).findIndex((byte, i) => byte != i % 251);
+            return [buffer.byteLength, wrong];
+        })""")
+        self.assertEqual(first_wrong, [len(self.LARGE), -1])
+        self.browser.close_target(page)
+        extension.unload()
 
 
 if __name__ == '__main__':
