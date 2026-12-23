@@ -42,7 +42,7 @@ namespace containers {
 
 namespace {
 
-// Firefox's icon names, drawn with Chromium's nearest icons.
+// Firefox's icon names, drawn with Chromium's nearest icons, and our robot.
 const gfx::VectorIcon& VectorIconOf(std::string_view icon) {
   static constexpr auto kIcons =
       base::MakeFixedFlatMap<std::string_view, const gfx::VectorIcon*>({
@@ -55,6 +55,7 @@ const gfx::VectorIcon& VectorIconOf(std::string_view icon) {
           {"pet", &vector_icons::kPetsIcon},
           {"chill", &vector_icons::kVideogameAssetIcon},
           {"fence", &vector_icons::kLockIcon},
+          {"robot", &kContainerRobotIcon},
       });
   auto it = kIcons.find(icon);
   return it == kIcons.end() ? kCircleFilledIcon : *it->second;
@@ -76,6 +77,7 @@ constexpr Choice kColors[] = {
     {"red", IDS_OGANESSON_CONTAINERS_COLOR_RED},
     {"pink", IDS_OGANESSON_CONTAINERS_COLOR_PINK},
     {"purple", IDS_OGANESSON_CONTAINERS_COLOR_PURPLE},
+    {"violet", IDS_OGANESSON_CONTAINERS_COLOR_VIOLET},
 };
 constexpr Choice kIconNames[] = {
     {"fingerprint", IDS_OGANESSON_CONTAINERS_ICON_FINGERPRINT},
@@ -88,6 +90,7 @@ constexpr Choice kIconNames[] = {
     {"pet", IDS_OGANESSON_CONTAINERS_ICON_PET},
     {"chill", IDS_OGANESSON_CONTAINERS_ICON_CHILL},
     {"fence", IDS_OGANESSON_CONTAINERS_ICON_FENCE},
+    {"robot", IDS_OGANESSON_CONTAINERS_ICON_ROBOT},
 };
 
 }  // namespace
@@ -127,7 +130,8 @@ void AddSettingsStrings(content::WebUIDataSource* source) {
   }
   source->AddString("containerColors", base::JoinString(colors, ","));
   for (const char* color : {"blue", "turquoise", "green", "yellow", "orange",
-                            "red", "pink", "purple", "toolbar"}) {
+                            "red", "pink", "purple", "violet",
+                            "toolbar"}) {
     source->AddString(
         base::StrCat({"containerColor_", color}),
         color_utils::SkColorToRgbaString(Container{.color = color}.color_value()));
