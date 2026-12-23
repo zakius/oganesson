@@ -8923,7 +8923,8 @@ class FirefoxOpenPagesTest(FirefoxTest):
     }
     # Each script adds its name to the page's <html>, which every world sees.
     MARK = 'document.documentElement.dataset.ran = (document.documentElement.dataset.ran || "") + "%s ";'
-    RAN = 'document.documentElement.dataset.ran || ""'
+    # A page that reloads has no <html> for a moment.
+    RAN = 'document.documentElement?.dataset.ran || ""'
     COLOR = 'getComputedStyle(document.querySelector("p")).color'
 
     def add_on(self, color='rgb(1, 2, 3)', **manifest):
@@ -11018,7 +11019,9 @@ class FirefoxDownloadsStoreTest(FirefoxTest):
         url = self.server.url('/stalled')
         cancelled = self.call(extension, 'download', {
             'url': url, 'cookieStoreId': 'firefox-container-1'})
-        wait_for(lambda: self.sent['/stalled'], what='the first request')
+        # chrome://downloads leaves out a download that has no file yet.
+        wait_for(lambda: self.call(extension, 'search', {'id': cancelled})[0]['filename'],
+                 what="the first download's file")
         self.call(extension, 'cancel', cancelled)
         page = self.open_tab('chrome://downloads/')
         retry = f"""[...document.querySelector('downloads-manager').shadowRoot
