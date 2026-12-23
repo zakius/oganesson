@@ -15,8 +15,11 @@ too: AddonTestUtils' start and stop of Gecko's add-on manager.
 In delay_updates_settings_after_restart, Gecko's add-on manager checks for the
 update (promiseFindAddonUpdates()) and installs it, which the update waits
 for (STATE_POSTPONED, a Gecko internal, left out); here the user checks for
-updates on chrome://extensions. The add-on loaded with
-use_addon_manager='permanent' is unpacked, which Chromium never updates.
+updates on chrome://extensions. The task fails: use_addon_manager='permanent'
+loads the add-on unpacked, which Chromium never updates, and its update server
+is http, which Firefox takes only with the test's checkUpdateSecurity pref.
+test_firefox_add_ons.py's FirefoxAmoUpdateTest does the same with a signed .xpi
+over https (test_own_server_waits_for_listener).
 The add-ons' code is Firefox's, as it is."""
 
 import io
