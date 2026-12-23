@@ -4753,6 +4753,41 @@ class FirefoxProxySettingsTest(FirefoxTest):
                 self.browser.close_target(page)
         extension.unload()
 
+    def test_proxy_dns_of_pac_script(self):
+        """With an add-on's PAC script, Firefox has a SOCKS 5 proxy look up the
+        host whatever proxyDNS says, and a SOCKS 4 one unless it is false."""
+        extension = self.load_extension(
+            incognito_override='spanning',
+            manifest={'permissions': ['proxy']},
+            background=JS("""function background(port) {
+              browser.test.onMessage.addListener(async (type, value) => {
+                const script =
+                  `function FindProxyForURL() { return "${type} 127.0.0.1:${port}"; }`;
+                await browser.proxy.settings.set({value: {
+                  proxyType: "autoConfig",
+                  autoConfigUrl: "data:application/x-ns-proxy-autoconfig," +
+                    encodeURIComponent(script),
+                  ...value}});
+                browser.test.sendMessage("set");
+              });
+            }""", str(self.proxy.port)))
+        extension.startup()
+        # "SOCKS" is SOCKS 4 in a PAC script.
+        for name, value, request in (
+                ('SOCKS', {}, ('socks4', 'far.test:80')),
+                ('SOCKS', {'proxyDNS': False}, ('socks4', '127.0.0.1:80')),
+                ('SOCKS5', {'proxyDNS': False}, ('socks', 'far.test:80'))):
+            with self.subTest(name, **value):
+                extension.send_message(name, value)
+                extension.await_message('set')
+                host = 'far.test' if request[1] == 'far.test:80' else 'example.com'
+                del self.proxy.requests[:]
+                page = self.browser.new_tab(f'http://{host}/page')
+                wait_for(lambda: request in [r[:2] for r in self.proxy.requests],
+                         what=f'the request {request} at the proxy')
+                self.browser.close_target(page)
+        extension.unload()
+
 
 class FirefoxProxyAutoLoginTest(FirefoxTest):
     """The autoLogin of Firefox's proxy.settings: a proxy that asks for a login
