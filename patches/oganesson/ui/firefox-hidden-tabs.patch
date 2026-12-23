@@ -33,21 +33,21 @@
  #include "chrome/browser/browser_process.h"
 +#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
  #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/firefox_session_values.h"
  #include "chrome/browser/sessions/session_service_base_observer.h"
- #include "chrome/browser/sessions/session_service_log.h"
-@@ -685,6 +686,12 @@ void SessionServiceBase::BuildCommandsForTab(
-     }
+@@ -692,6 +693,12 @@
+     command_storage_manager()->AppendRebuildCommand(
+         sessions::CreateAddTabExtraDataCommand(session_id, key, value));
    }
- 
++
 +  for (const auto& [key, value] : extensions::FirefoxHiddenTabSessionData(
 +           *tabs::TabInterface::GetFromContents(tab))) {
 +    command_storage_manager()->AppendRebuildCommand(
 +        sessions::CreateAddTabExtraDataCommand(session_id, key, value));
 +  }
-+
+ 
    // Record the association between the sessionStorage namespace and the tab.
    content::SessionStorageNamespaceHandle* session_storage_namespace =
-       content::GetTabSessionStorageNamespace(*tab);
 --- a/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
 +++ b/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
 @@ -20,6 +20,7 @@
@@ -165,10 +165,10 @@
  #include "chrome/browser/glic/glic_tab_restore_helper.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -215,6 +216,7 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
-   }
-   extra_data.merge(helium_pins::HeliumPinsTabController::GetSessionExtraData(
-       tab->GetContents()));
+@@ -219,6 +220,7 @@
+   // Firefox add-ons (dubna): what they keep with the tab.
+   extra_data.merge(
+       firefox_session_values::GetTabExtraData(*tab->GetContents()));
 +  extra_data.merge(extensions::FirefoxHiddenTabSessionData(*tab));
  
    return extra_data;
@@ -202,8 +202,8 @@
 +#include "chrome/browser/extensions/api/tabs/firefox_hidden_tab.h"
  #include "chrome/browser/sessions/session_service_base.h"
  #include "chrome/browser/sessions/session_service_lookup.h"
- #include "chrome/browser/ui/browser_window.h"
-@@ -331,9 +332,13 @@ WebContents* AddRestoredTab(
+ #include "chrome/browser/sessions/firefox_session_values.h"
+@@ -334,9 +335,13 @@
        last_active_time_ticks, last_active_time, session_storage_namespace,
        user_agent_override, extra_data, initially_hidden, from_session_restore);
  
