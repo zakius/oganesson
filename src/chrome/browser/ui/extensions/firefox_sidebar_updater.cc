@@ -25,6 +25,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/common/extensions/api/side_panel.h"
 #include "chrome/common/extensions/api/side_panel/side_panel_info.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "extensions/browser/extension_icon_placeholder.h"
 #include "extensions/common/constants.h"
@@ -38,6 +39,16 @@
 #include "ui/gfx/image/image_skia.h"
 
 namespace extensions {
+
+namespace {
+
+// ExtensionTabUtil::GetWindowId() needs the window's extension window
+// controller, which a window that opens makes after its side panels.
+int GetWindowId(const BrowserWindowInterface& window) {
+  return window.GetSessionID().id();
+}
+
+}  // namespace
 
 FirefoxSidebarUpdater::FirefoxSidebarUpdater(
     ExtensionSidePanelCoordinator& coordinator,
@@ -108,7 +119,7 @@ void FirefoxSidebarUpdater::OnOpenInOtherProfile(
     int window_id,
     const GURL& url) {
   if (extension_id != coordinator_->extension()->id() ||
-      window_id != ExtensionTabUtil::GetWindowId(&*window_)) {
+      window_id != GetWindowId(*window_)) {
     return;
   }
   // The call comes from a navigation of the page that goes away.
@@ -145,7 +156,7 @@ void FirefoxSidebarUpdater::Update() {
   tabs::TabInterface* const tab = window_->GetActiveTabInterface();
   const FirefoxSidebars::Values values =
       FirefoxSidebars::Get(coordinator_->profile())
-          ->GetValues(extension, ExtensionTabUtil::GetWindowId(&*window_),
+          ->GetValues(extension, GetWindowId(*window_),
                       tab ? ExtensionTabUtil::GetTabId(tab->GetContents())
                           : FirefoxSidebars::kGlobal);
 
