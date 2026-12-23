@@ -16,6 +16,7 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/firefox_add_on.h"
 #include "extensions/common/manifest.h"
+#include "extensions/common/mojom/manifest.mojom-shared.h"
 
 namespace extensions {
 
@@ -47,9 +48,10 @@ void FirefoxSidebarOpener::OnExtensionWillBeInstalled(
     const Extension* extension,
     bool is_update,
     const std::string& old_name) {
-  // A browser start also reports the add-ons of --load-extension as new, but
-  // before it opens a window.
-  if (!is_update && HasFirefoxSidebar(*extension) &&
+  // Each browser start reports the add-ons of --load-extension as new.
+  if (!is_update &&
+      extension->location() != mojom::ManifestLocation::kCommandLine &&
+      HasFirefoxSidebar(*extension) &&
       OpensAtInstall(*extension)) {
     OpenWhenReady(extension->id());
   }
