@@ -1777,6 +1777,27 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDottedHostCookieTest(FirefoxTest):
+    """cookies.set() with a URL whose host starts with a dot (dubna#211), as
+    Yandex's add-ons call it: a cookie of the whole domain."""
+
+    def test_domain_cookie(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['cookies', '<all_urls>']},
+            background=JS("""async function background() {
+              const {name, value, domain, hostOnly} = await browser.cookies.set(
+                {url: "http://.example.com/", name: "ys", value: "1"});
+              const found = await browser.cookies.get({url: "http://a.example.com/", name: "ys"});
+              browser.test.sendMessage("cookie", {name, value, domain, hostOnly,
+                                                  found: found && found.value});
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('cookie'),
+                         {'name': 'ys', 'value': '1', 'domain': '.example.com',
+                          'hostOnly': False, 'found': '1'})
+        extension.unload()
+
+
 class FirefoxSearchTest(FirefoxTest):
     """search.get() and search.search() (dubna#72): the engines, the default
     among them, and a search with a named one. The add-on cancels the searches,
