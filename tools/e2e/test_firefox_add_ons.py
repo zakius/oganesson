@@ -2382,6 +2382,13 @@ THEME_UPDATE_ADD_ON = {
 RED_SQUARE = 'data:image/png;base64,' + base64.b64encode(png()).decode()
 
 
+def frame_pixel(browser):
+    """The screen's colour of the frame right of the tabs and the new tab
+    button, where a theme's frame image shows."""
+    tab = max((v.bounds for v in browser.views('Tab') if v.visible), key=lambda b: b['x'])
+    return browser.pixel(tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2)
+
+
 class FirefoxThemeUpdateTest(BrowserTest):
     """theme.update() and theme.reset() of a Firefox add-on: the windows show
     the add-on's colours, dark or light and frame image, in all windows or
@@ -2466,17 +2473,16 @@ class FirefoxThemeUpdateTest(BrowserTest):
         self.browser.close_target(first)
 
     def test_frame_image(self):
-        self.call(f"browser.theme.update({{images: {{theme_frame: '{RED_SQUARE}'}},"
-                  " colors: {frame: '#204060', tab_background_text: '#fff'}})")
-        try:
-            # The frame right of the tabs and the new tab button.
-            tab = max((v.bounds for v in self.browser.views('Tab') if v.visible),
-                      key=lambda b: b['x'])
-            x, y = tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2
-            wait_for(lambda: near(self.browser.pixel(x, y), (255, 0, 0)),
-                     what='the frame image')
-        finally:
-            self.call('browser.theme.reset()')
+        green = svg((0, 160, 0), size=64)
+        green_square = 'data:image/svg+xml;base64,' + base64.b64encode(green.encode()).decode()
+        for image, color in (RED_SQUARE, (255, 0, 0)), (green_square, (0, 160, 0)):
+            self.call(f"browser.theme.update({{images: {{theme_frame: '{image}'}},"
+                      " colors: {frame: '#204060', tab_background_text: '#fff'}})")
+            try:
+                wait_for(lambda: near(frame_pixel(self.browser), color),
+                         what=f'the frame image in rgb{color}')
+            finally:
+                self.call('browser.theme.reset()')
 
     def test_user_theme_after_disable_and_crash(self):
         page = head.colors_page(self.browser)
@@ -2549,11 +2555,7 @@ class FirefoxStaticThemeTest(BrowserTest):
         toolbar = self.browser.wait_view('ToolbarView').bounds
         x, y = toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2
         wait_for(lambda: near(self.browser.pixel(x, y), (160, 40, 40)), what='the toolbar')
-        # The frame right of the tabs and the new tab button.
-        tab = max((v.bounds for v in self.browser.views('Tab') if v.visible),
-                  key=lambda b: b['x'])
-        x, y = tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2
-        wait_for(lambda: near(self.browser.pixel(x, y), (255, 0, 0)), what='the frame image')
+        wait_for(lambda: near(frame_pixel(self.browser), (255, 0, 0)), what='the frame image')
         return page
 
     def test_static_theme(self):
@@ -5682,20 +5684,24 @@ def localized_xpi():
 
 
 THEME_GECKO_ID = 'xpi-theme@oganesson.test'
+THEME_FRAME_COLOR = (160, 90, 40)
 
 
 def theme_xpi():
-    """A signed theme's .xpi. ZipFileInstaller unzips only a theme's images
-    and JSON files, and its signature in META-INF/ too since the review of
-    zakius/dubna#219."""
+    """A signed theme's .xpi, whose icon and frame image are SVG files.
+    Chromium's ZipFileInstaller unzips only a theme's raster images and JSON
+    files; dubna's also the signature in META-INF/ and SVG files."""
     return zipped(amo_signed({
         'manifest.json': json.dumps({
             'manifest_version': 2,
             'name': 'Firefox .xpi install test theme',
             'version': '1',
             'browser_specific_settings': {'gecko': {'id': THEME_GECKO_ID}},
-            'theme': {'colors': {'frame': [40, 90, 160]}},
+            'icons': {'48': 'icon.svg'},
+            'theme': {'colors': {'frame': [40, 90, 160]}, 'images': {'theme_frame': 'frame.svg'}},
         }),
+        'icon.svg': svg(THEME_FRAME_COLOR),
+        'frame.svg': svg(THEME_FRAME_COLOR, size=64),
     }, THEME_GECKO_ID))
 
 
@@ -6183,9 +6189,13 @@ class FirefoxXpiInstallTest(BrowserTest):
         # Its colour is in Chromium's form, which Firefox takes too.
         page = head.colors_page(self.browser)
         wait_for(lambda: head.frame_color(page) == '#285aa0', what="the theme's frame")
+        wait_for(lambda: near(frame_pixel(self.browser), THEME_FRAME_COLOR),
+                 what='the SVG frame image')
         self.browser.quit()
         self.browser.start()
         self.assertEqual(head.frame_color(head.colors_page(self.browser)), '#285aa0')
+        wait_for(lambda: near(frame_pixel(self.browser), THEME_FRAME_COLOR),
+                 what='the SVG frame image after a restart')
 
     def test_no_gesture(self):
         self.browser.download(self.server.url('/'), '/no-gesture.xpi', gesture=False)
@@ -6391,15 +6401,18 @@ def gecko_extension_id(gecko_id):
     return digest.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
 
 
-def svg(color, view_box='0 0 16 16'):
-    """An SVG icon in one colour, as Firefox add-ons ship them."""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}">'
+def svg(color, view_box='0 0 16 16', size=None):
+    """An SVG icon in one colour, as Firefox add-ons ship them: with only a
+    viewBox, or `size` px wide and high too."""
+    own_size = f' width="{size}" height="{size}"' if size else ''
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}"{own_size}>'
             f'<rect width="100%" height="100%" fill="rgb{color}"/></svg>')
 
 
-def svg_xpi(gecko_id, action, color):
+def svg_xpi(gecko_id, action, color, background={'page': 'background/background.html'}):
     """A .xpi whose icons and `action`'s icon are one SVG in `color`, as
-    Pouch's are, signed by the test root."""
+    Pouch's are, signed by the test root. `background` is the manifest's, or
+    None."""
     manifest = {
         'manifest_version': 2,
         'name': f'Firefox SVG icons test add-on {gecko_id}',
@@ -6407,8 +6420,9 @@ def svg_xpi(gecko_id, action, color):
         'browser_specific_settings': {'gecko': {'id': gecko_id}},
         'icons': {size: 'icons/icon.svg' for size in ('16', '32', '48', '96', '128')},
         action: {'default_icon': {'48': 'icons/icon.svg'}, 'default_title': action},
-        'background': {'page': 'background/background.html'},
     }
+    if background:
+        manifest['background'] = background
     files = {
         'manifest.json': json.dumps(manifest),
         'icons/icon.svg': svg(color),
@@ -6428,6 +6442,8 @@ def near(color, other):
 SVG_BROWSER_ACTION_COLOR = (0, 160, 0)
 SVG_PAGE_ACTION_COLOR = (160, 0, 160)
 SVG_SET_COLOR = (0, 0, 255)
+SVG_NO_BACKGROUND_COLOR = (200, 100, 0)
+SVG_EVENT_PAGE_COLOR = (0, 130, 130)
 
 
 class FirefoxXpiSvgIconsTest(BrowserTest):
@@ -6435,7 +6451,10 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
     download, and its toolbar button shows the SVG: the browser action's, a
     page action's, and one that setIcon() sets by its path, drawn at the
     icon's size with its aspect ratio. Cleared, that one gives way to the
-    manifest's again."""
+    manifest's again. The install prompt and chrome://extensions show the SVG
+    of `icons`. The toolbar button shows it too for an add-on without a
+    background page and for one with an event page, which it doesn't wake,
+    and again after a restart, from the image kept in the profile."""
 
     @classmethod
     def setUpClass(cls):
@@ -6447,6 +6466,12 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
                 'svg-browser-action@oganesson.test', 'browser_action', SVG_BROWSER_ACTION_COLOR)),
             '/page-action.xpi': (200, {'Content-Type': xpi}, svg_xpi(
                 'svg-page-action@oganesson.test', 'page_action', SVG_PAGE_ACTION_COLOR)),
+            '/no-background.xpi': (200, {'Content-Type': xpi}, svg_xpi(
+                'svg-no-background@oganesson.test', 'browser_action', SVG_NO_BACKGROUND_COLOR,
+                background=None)),
+            '/event-page.xpi': (200, {'Content-Type': xpi}, svg_xpi(
+                'svg-event-page@oganesson.test', 'browser_action', SVG_EVENT_PAGE_COLOR,
+                background={'scripts': ['background/background.js'], 'persistent': False})),
         })
         super().setUpClass()
 
@@ -6513,6 +6538,64 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
         finally:
             background.close()
         self.icon_color(gecko_id, 'page_action', SVG_PAGE_ACTION_COLOR)
+
+    def test_no_background(self):
+        self.check_icons('/no-background.xpi', 'svg-no-background@oganesson.test',
+                         SVG_NO_BACKGROUND_COLOR)
+
+    def test_event_page(self):
+        self.check_icons('/event-page.xpi', 'svg-event-page@oganesson.test', SVG_EVENT_PAGE_COLOR)
+
+    def check_icons(self, path, gecko_id, color):
+        """Installs the .xpi at `path` and finds `color` in the install
+        prompt, on chrome://extensions and in the toolbar button, there also
+        after a restart."""
+        add_on = gecko_extension_id(gecko_id)
+        self.browser.download(self.server.url('/'), path)
+        self.browser.wait_view('MdTextButton', match=lambda v: v['Text'] == 'Add extension')
+        # Nothing else shows the icon before the add-on is installed.
+        wait_for(lambda: any(near(self.browser.pixel(*image.center), color)
+                             for image in self.browser.views('ImageView') if image.visible),
+                 what="the prompt's icon")
+        self.browser.accept_install_prompt()
+        self.assertTrue(near(self.page_icon_color(add_on), color))
+        self.icon_color(gecko_id, 'browser_action', color)
+
+        images = self.browser.profile / 'Default/Firefox SVG Images' / add_on
+
+        def drawn():
+            return {file.name: file.stat().st_mtime_ns for file in images.glob('*.png')}
+        before = wait_for(drawn, what='the kept images')
+        self.browser.quit()
+        self.browser.start()
+        self.icon_color(gecko_id, 'browser_action', color)
+        # Read, not drawn again.
+        after = drawn()
+        self.assertEqual({name: after.get(name) for name in before}, before)
+        self.assertFalse([target for target in self.browser.targets()
+                          if target['url'].startswith(f'chrome-extension://{add_on}/')])
+
+    def page_icon_color(self, add_on):
+        """The colour of the middle of the add-on's icon on
+        chrome://extensions, once the add-on is there."""
+        page = self.browser.new_tab('chrome://extensions')
+        try:
+            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+            url = wait_for(lambda: page.eval(
+                'chrome.developerPrivate.getExtensionsInfo({includeDisabled: true})'
+                f".then(all => all.find(info => info.id === '{add_on}')?.iconUrl)"),
+                           timeout=30, what='the installed add-on')
+            return page.eval(f"""(async () => {{
+                const image = new Image();
+                image.src = {json.dumps(url)};
+                await image.decode();
+                const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+                context.drawImage(image, 0, 0);
+                return [...context.getImageData(image.width / 2, image.height / 2, 1, 1).data]
+                    .slice(0, 3);
+            }})()""")
+        finally:
+            self.browser.close_target(page)
 
 
 FIRST_PARTY_DOMAIN_ADD_ON = {
