@@ -6,7 +6,6 @@ the page's script as after a click in the sidebar, and the user clicks Allow in
 the prompt. The rest of the add-on's code is Firefox's.
 """
 
-from firefox import head
 from extension_test_utils import JS, FirefoxTest
 
 

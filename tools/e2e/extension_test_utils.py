@@ -151,11 +151,6 @@ TEST_API = r'''(() => {
     succeed(msg) {
       assertTrue(true, msg);
     },
-    // Without a gesture of its own: the message that asks for it brings one
-    // (FirefoxTest.send_message_with_user_input()).
-    withHandlingUserInput(callback) {
-      callback();
-    },
     assertTrue(value, msg) {
       assertTrue(value, msg);
     },
@@ -218,6 +213,12 @@ TEST_API = r'''(() => {
       }
     },
     withHandlingUserInput(callback) {
+      // The message that asks for it may have brought a gesture
+      // (FirefoxTest.send_message_with_user_input()).
+      if (navigator.userActivation?.isActive) {
+        callback();
+        return;
+      }
       const id = String(Math.random());
       userInputs.set(id, callback);
       report("user-input", id);
