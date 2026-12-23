@@ -3459,6 +3459,138 @@ class FirefoxContentScriptsTest(BrowserTest):
         self.assertFalse(self.browser.extension_errors(add_on))
 
 
+USER_SCRIPTS_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox userScripts test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-user-scripts@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['storage', 'http://127.0.0.1/*'],
+        'user_scripts': {'api_script': 'api.js'},
+    }),
+    'background.js': 'self.started = true;',
+    # As Tampermonkey's: page.js hands its function over through a setter on
+    # its global, and gets an object of functions back.
+    'api.js': """
+        browser.userScripts.onBeforeScript.addListener(script => {
+            const {global, metadata} = script;
+            const evaluate = global.eval;
+            Object.defineProperty(global, 'pagejs', {
+                configurable: true,
+                set: script.export(run => {
+                    delete global.pagejs;
+                    run(script.export(Object.assign(Object.create(null), {
+                        unsafeWindow: global,
+                        name: metadata.name,
+                        source: `${run}`,
+                        getURL: path => browser.runtime.getURL(path),
+                        later(callback, node) {
+                            browser.storage.local.get({stored: 1}).then(
+                                value => callback(script.export(value), node));
+                        },
+                    })));
+                    evaluate('document.documentElement.dataset.evaluated = "yes"');
+                }),
+            });
+            script.defineGlobals({add: (a, b) => a + b});
+        });
+    """,
+    'page.js': """
+        pagejs = api => {
+            const result = {
+                unsafeWindow: api.unsafeWindow === window,
+                name: api.name,
+                source: api.source.startsWith('api =>'),
+                url: api.getURL('x'),
+                sum: add(1, 2),
+                handedOver: typeof pagejs,
+                // Neither the add-on's APIs nor the page's globals, also not
+                // through a function that the api_script gave.
+                browser: typeof browser,
+                escaped: [add, api.getURL, api.later].map(
+                    f => f.constructor('return typeof browser')()),
+                page: typeof pageGlobal,
+            };
+            api.later((value, node) => {
+                document.documentElement.dataset.result = JSON.stringify({
+                    ...result, stored: value.stored, node: node === document.documentElement});
+            }, document.documentElement);
+        };
+    """,
+}
+
+
+class FirefoxUserScriptsTest(BrowserTest):
+    """Firefox's Manifest V2 userScripts.register() and the user_scripts key's
+    api_script, as Tampermonkey uses them: the user script runs in a world of
+    its own, without the add-on's APIs, and calls what the api_script gave
+    it, until the object that register() resolves to is unregistered."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-user-scripts-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in USER_SCRIPTS_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.server = Server({'/page': (200, {'Content-Type': 'text/html'},
+                                       b'<!doctype html><body><script>pageGlobal = 1</script>page')})
+        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_api_script_and_unregister(self):
+        add_on = extension_id(self.unpacked)
+        background = self.browser.extension_background(add_on)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            self.assertEqual(background.eval("""(async () => {
+                self.script = await browser.userScripts.register({
+                    js: [{file: 'page.js'}], matches: ['http://127.0.0.1/*'],
+                    scriptMetadata: {name: 'Test script'}, runAt: 'document_start',
+                    allFrames: true});
+                return typeof self.script.unregister;
+            })()"""), 'function')
+
+            tab = self.browser.new_tab(self.server.url('/page'))
+            try:
+                result = wait_for(lambda: tab.eval('document.documentElement?.dataset.result'),
+                                  what="the user script's result")
+                self.assertEqual(json.loads(result), {
+                    'unsafeWindow': True, 'name': 'Test script', 'source': True,
+                    'url': f'chrome-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
+                    'browser': 'undefined', 'escaped': ['undefined'] * 3, 'page': 'undefined',
+                    'stored': 1, 'node': True})
+                self.assertEqual(tab.eval('[document.documentElement.dataset.evaluated, '
+                                          'typeof add, typeof pagejs]'),
+                                 ['yes', 'undefined', 'undefined'])
+            finally:
+                self.browser.close_target(tab)
+
+            # Firefox's message for an object unregistered twice.
+            self.assertEqual(background.eval("""(async () => {
+                await self.script.unregister();
+                return await self.script.unregister().then(() => null, error => error.message);
+            })()"""), 'User script already unregistered')
+            tab = self.browser.new_tab(self.server.url('/page'))
+            try:
+                wait_for(lambda: tab.eval("location.pathname == '/page' && "
+                                          "document.readyState == 'complete'"), what='the page')
+                self.assertIsNone(tab.eval('document.documentElement.dataset.evaluated ?? null'))
+            finally:
+                self.browser.close_target(tab)
+        finally:
+            background.close()
+        self.assertFalse(self.browser.extension_errors(add_on))
+
+
 DNR_ADD_ON = {
     'manifest.json': json.dumps({
         'manifest_version': 3,

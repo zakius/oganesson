@@ -32,10 +32,10 @@ A test class's `hosts` and `routes` stand for Firefox's test servers, and
 The add-on's pages, background and content scripts get Firefox's `browser.test`
 (`assertEq`, `assertTrue`, `assertFalse`, `assertDeepEq`, `assertThrows`,
 `assertRejects`, `sendMessage`, `onMessage`, `notifyPass`, `notifyFail`,
-`succeed`, `fail`, `log`, `withHandlingUserInput`), from TEST_API, which
-follows Firefox's ext-test.js; so do the scripts it registers
-(`contentScripts.register`, `scripting.registerContentScripts`) and those it
-injects with `tabs.executeScript`.
+`succeed`, `fail`, `log`), from TEST_API, which follows Firefox's ext-test.js;
+so do the scripts it registers (`contentScripts.register`,
+`scripting.registerContentScripts`), its user scripts' `api_script` and those
+it injects with `tabs.executeScript`.
 It reports to the test through console messages, which the browser's log
 keeps (a private window's, which it doesn't, through DevTools: watch()), and
 `extension.send_message()` reaches its background, pages and content scripts
@@ -425,6 +425,11 @@ class Extension:
         self.files = generate_files(manifest, background, files)
         self.manifest = json.loads(self.files['manifest.json'])
         self.files[TEST_API_FILE] = TEST_API.replace('%TOKEN%', self.token)
+        # Manifest V2's user_scripts key takes one file, so its script has the
+        # test API in it.
+        api_script = (self.manifest.get('user_scripts') or {}).get('api_script')
+        if api_script:
+            self.files[api_script] = self.files[TEST_API_FILE] + self.files[api_script]
         self.id = None
         self.messages = []
         self.handlers = {}
