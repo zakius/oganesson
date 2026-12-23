@@ -281,6 +281,42 @@ def open_tab_context_menu(test, index=-1):
     return first_menu(test)
 
 
+# The row of the open tab with a URL in Tab Search's page, once it is there.
+TAB_SEARCH_ROW = '''() => [...(document.querySelector("tab-search-app")?.shadowRoot
+  ?.querySelector("tab-search-page")?.shadowRoot?.querySelectorAll("tab-search-item") ?? [])]
+  .find(row => row.data.type === 1 && row.data.tab.url === %s)'''
+
+
+def open_tab_search_context_menu(test, url):
+    """A right click on the row of the open tab at `url` in Tab Search, this
+    browser's list of all tabs, which it opens; the context menu that opens.
+    The click is DevTools' input: Tab Search's bubble isn't the tab's view."""
+    test.browser.key('ctrl+shift+a')
+    search = test.browser.page('chrome://tab-search.top-chrome')
+    row = JS(TAB_SEARCH_ROW % json.dumps(url))
+    wait_for(lambda: search.eval('document.visibilityState') == 'visible'
+             and point(search, row) != [0, 0], what=f'the row of {url} in Tab Search')
+    # The bubble grows to fit its list.
+    test.browser.wait_view('WebUIBubbleDialogView')
+    x, y = point(search, row)
+    for kind in ('mousePressed', 'mouseReleased'):
+        search.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='right', clickCount=1)
+    search.close()
+    return first_menu(test)
+
+
+def close_tab_search(test):
+    """Closes Tab Search and the menu open on it."""
+    close_context_menu(test)
+
+    def closed():
+        if not any(view.visible for view in test.browser.views('WebUIBubbleDialogView')):
+            return True
+        test.browser.key('Escape')
+        return False
+    wait_for(closed, interval=0.5, what='Tab Search to close')
+
+
 def open_action_context_menu(test, extension, kind):
     """openActionContextMenu(extension, kind): a right click on the add-on's
     toolbar button (`kind` "browser"), or on its page action's button in the

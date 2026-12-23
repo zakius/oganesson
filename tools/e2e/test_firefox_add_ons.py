@@ -9385,6 +9385,58 @@ class FirefoxSidebarOpenTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxTabSearchMenuTest(FirefoxTest):
+    """The tab strip's menu on a tab's row in Tab Search (zakius/oganesson#148),
+    for a background tab and one of another window: the add-on's `tab` item
+    and the menu's own commands get the row's tab."""
+
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<title>{name} page</title>'.encode())
+              for name in ('one', 'two', 'three')}
+
+    def test_menu(self):
+        urls = {name: self.server.url(f'/{name}') for name in ('one', 'two', 'three')}
+        for url in urls.values():
+            self.open_tab(url)
+        extension = self.load_extension(
+            manifest={'permissions': ['menus', 'tabs']}, background=JS('''function background() {
+              browser.menus.create({id: "item", title: "Row item", contexts: ["tab"]});
+              browser.menus.onShown.addListener(
+                (info, tab) => browser.test.sendMessage("shown", [info.contexts, tab.url]));
+              browser.menus.onHidden.addListener(() => browser.test.sendMessage("hidden"));
+              browser.menus.onClicked.addListener(
+                (info, tab) => browser.test.sendMessage("clicked", [info.menuItemId, tab.url]));
+              browser.test.onMessage.addListener(async url => {
+                const [tab] = (await browser.tabs.query({})).filter(tab => tab.url === url);
+                await browser.windows.create({tabId: tab.id});
+                browser.test.sendMessage("moved");
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(urls['two'])
+        extension.await_message('moved')
+
+        for name in ('one', 'two'):
+            menu = head.open_tab_search_context_menu(self, urls[name])
+            self.assertEqual(extension.await_message('shown'), [['tab'], urls[name]])
+            self.browser.click_view(menu.by_label('Row item')[0])
+            self.assertEqual(extension.await_message('clicked'), ['item', urls[name]])
+            extension.await_message('hidden')
+            head.close_tab_search(self)
+
+        # A command of the menu's own, on a tab that isn't its window's active one.
+        menu = head.open_tab_search_context_menu(self, urls['one'])
+        extension.await_message('shown')
+        self.browser.click_view(menu.by_label('Close')[0])
+        extension.await_message('hidden')
+        wait_for(lambda: all(target['url'] != urls['one'] for target in self.browser.targets()),
+                 what="the row's tab to close")
+        head.close_tab_search(self)
+        extension.unload()
+
+
 THEME_ICONS_XPI = 'theme-icons@oganesson.test'
 THEME_ICONS_DARK = (0, 0, 192)
 THEME_ICONS_LIGHT = (200, 100, 0)
