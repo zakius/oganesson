@@ -761,6 +761,13 @@ class FirefoxTest(BrowserTest):
                          'https_first_mode_incognito_enabled': False, **cls.prefs}
         super().setUpClass()
         cls.log_offset = 0
+        # An add-on that loads before the browser's first tab has loaded sees
+        # that tab's events among its test's.
+        first = Page(wait_for(lambda: next((target for target in cls.browser.targets()
+                                            if target['type'] == 'page'), None),
+                              what="the browser's first tab"))
+        first.wait_loaded("the browser's first tab", gesture=False)
+        first.close()
 
     @classmethod
     def tearDownClass(cls):

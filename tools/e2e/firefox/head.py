@@ -782,16 +782,19 @@ def sidebar_state(test, images):
     """What the side panel's header (sidebar_header()) shows of an add-on's
     sidebar, which must be open: `title`, and `icon`, the name of the image of
     `images` (action_button_state()) in it, or None."""
-    header = test.browser.wait_settled(lambda: sidebar_header(test), what="the sidebar's header")
-
     def inside(cls):
-        """The header's first view of class `cls`."""
-        box = header.bounds
-        found = [view for view in test.browser.views(cls)
-                 if view.visible and view.widget == header.widget
-                 and box['x'] <= view.center[0] < box['x'] + box['width']
-                 and box['y'] <= view.center[1] < box['y'] + box['height']]
-        return min(found, key=lambda view: view.bounds['x'])
+        """The header's first view of class `cls`. The header may still move
+        when another tab becomes active: it is read again until it has one."""
+        def found():
+            header = test.browser.wait_settled(lambda: sidebar_header(test),
+                                               what="the sidebar's header")
+            box = header.bounds
+            return [view for view in test.browser.views(cls)
+                    if view.visible and view.widget == header.widget
+                    and box['x'] <= view.center[0] < box['x'] + box['width']
+                    and box['y'] <= view.center[1] < box['y'] + box['height']]
+        return min(wait_for(found, what=f"the {cls} in the sidebar's header"),
+                   key=lambda view: view.bounds['x'])
 
     colour = test.browser.pixel(*inside('ImageView').center)
     return {'title': inside('Label')['Text'],

@@ -30,7 +30,7 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import (head, head_browserAction, head_containers, head_devtools, head_mochitest,
-                     head_search)
+                     head_pageAction, head_search)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -8297,14 +8297,15 @@ class FirefoxUpdateFilterBindingsTest(FirefoxTest):
                          ['This event does not support filters'] * 2)
 
 
-@unittest.skip('zakius/dubna#410: the page can go before it sends its message')
 class FirefoxPopupCloseTest(FirefoxTest):
     """A popup that asks the browser for something and closes itself at once still gets the answer,
-    as in Firefox. Multi-Account Containers' "Always Open This Site in..." does that."""
+    as in Firefox. Multi-Account Containers' "Always Open This Site in..." does that. The popup is
+    gone at once, and a click opens a new one while the old page is still there."""
 
     def test_answer_after_close(self):
         extension = self.load_extension(files={
             'manifest.json': {'manifest_version': 2, 'name': 'Popup close', 'version': '1',
+                              'browser_specific_settings': {'gecko': {'id': 'popup-close@test'}},
                               'permissions': ['tabs'],
                               'browser_action': {'default_popup': 'popup.html'},
                               'background': {'scripts': ['background.js']}},
@@ -8324,10 +8325,22 @@ class FirefoxPopupCloseTest(FirefoxTest):
                 }"""})
         extension.startup()
         head.pin_to_toolbar(self, extension, True)
+        seen = set()
+
+        def new_popup():
+            return next((target for target in head_pageAction.popup_targets(self, extension)
+                         if target['id'] not in seen), None)
         for _ in range(10):
-            popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+            self.browser.click_view(head.action_button(self))
+            target = wait_for(new_popup, what='a new popup')
+            seen.add(target['id'])
+            popup = Page(target)
+            popup.wait_loaded('the popup', gesture=False)
+            wait_for(lambda: head_pageAction.popup_view(self), what='the popup to show')
             popup.eval('void setTimeout(sendTabAndClose, 100)')
             extension.await_message('asked')
+            wait_for(lambda: head_pageAction.popup_view(self) is None, what='the popup to hide')
+        head_pageAction.wait_popup_hidden(self, extension)
 
 
 class FirefoxPopupWidthTest(FirefoxTest):
