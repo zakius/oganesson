@@ -666,10 +666,10 @@ def main():
     test_target = test_parser.add_mutually_exclusive_group()
     test_target.add_argument('--binary', type=Path, help='browser to test (default: the dev build)')
     test_target.add_argument('--release', action='store_true', help='test the release build, out/Release')
-    test_parser.add_argument('-j', '--jobs', type=int, default=max(1, min(16, os.cpu_count() // 2)),
+    test_parser.add_argument('-j', '--jobs', type=int, default=max(1, min(8, os.cpu_count() // 4)),
                              help='test classes run at a time, each with its own browser; '
-                                  '1 runs them one after another (default: half the CPUs, '
-                                  'at most 16)')
+                                  '1 runs them one after another (default: a quarter of the '
+                                  'CPUs, at most 8)')
     test_parser.add_argument('--repeat', type=int, default=1, metavar='N',
                              help='run every test N times and list those that failed in any run')
     test_parser.add_argument('--keep', action='store_true',

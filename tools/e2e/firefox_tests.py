@@ -8,8 +8,7 @@ in oganesson.
 It runs the port (`port` in dubna's webextensions/firefox-tests.json, a file
 in firefox/ made with extension_test_utils.py) of each test file whose state
 is `ported`, each port in a process and a browser of its own, --jobs of
-them at a time (by default as `./oganesson.py test` does: half the CPUs, at
-most 16). A port passes when all its tests pass.
+them at a time (by default half the CPUs, at most 16). A port passes when all its tests pass.
 
 A test that fails in the committed score waits for something not built yet,
 most of them until a timeout, so a full run leaves it out until its API may
