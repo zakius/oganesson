@@ -28,7 +28,8 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head, head_browserAction, head_containers, head_devtools, head_search
+from firefox import (head, head_browserAction, head_containers, head_devtools, head_mochitest,
+                     head_search)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -11045,6 +11046,86 @@ class FirefoxMissingBackgroundTest(FirefoxTest):
         del extension.files['fxtest-worker.js']
         with self.assertRaisesRegex(RuntimeError, 'Could not load background script'):
             extension.startup()
+
+
+class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
+    """webRequest.getSecurityInfo() (dubna#404): what Firefox's own tests
+    (firefox/test_ext_webrequest_getSecurityInfo.py and _hsts.py) don't check,
+    the values themselves."""
+
+    valid_certificate = True
+    ERROR = {}
+
+    def openssl(self, *args):
+        return subprocess.run(['openssl', 'x509', '-in', self.certificate_file, *args],
+                              check=True, capture_output=True).stdout
+
+    def test_values(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', '*://example.com/*']},
+            background=JS('''function background() {
+              let last;
+              browser.webRequest.onHeadersReceived.addListener(async ({requestId}) => {
+                const all = await browser.webRequest.getSecurityInfo(
+                    requestId, {certificateChain: true, rawDER: true});
+                browser.test.sendMessage("info", all ?? null);
+                last = requestId;
+              }, {urls: ["*://example.com/*"], types: ["main_frame"]}, ["blocking"]);
+              browser.test.onMessage.addListener(async () => {
+                const late = await browser.webRequest.getSecurityInfo(last);
+                browser.test.sendMessage("late", late ?? null);
+              });
+            }'''))
+        extension.startup()
+        path = f'{head_mochitest.DIR}/file_sample.html'
+        page = self.open_tab(f'https://example.com{path}')
+        info = extension.await_message('info')
+        der = self.openssl('-outform', 'der')
+
+        def colons(digits):
+            return ':'.join(digits[i:i + 2] for i in range(0, len(digits), 2)).upper()
+
+        [certificate_info] = info.pop('certificates')
+        validity = certificate_info.pop('validity')
+        self.assertEqual(validity['end'] - validity['start'], 24 * 60 * 60 * 1000)
+        self.assertEqual(certificate_info, {
+            'subject': 'CN=example.com',
+            'issuer': 'CN=example.com',
+            'fingerprint': {'sha1': colons(hashlib.sha1(der).hexdigest()),
+                            'sha256': colons(hashlib.sha256(der).hexdigest())},
+            'serialNumber': colons(self.openssl('-serial', '-noout').decode().strip()
+                                   .removeprefix('serial=')),
+            'isBuiltInRoot': False,
+            'subjectPublicKeyInfoDigest': {
+                'sha256': head_mochitest.public_key_hash(self.certificate_file)},
+            'rawDER': list(der),
+        })
+        self.assertEqual(info.pop('protocolVersion'), 'TLSv1.3')
+        self.assertRegex(info.pop('cipherSuite'), '^TLS_(AES|CHACHA20)_')
+        self.assertIn(info.pop('secretKeyLength'), (128, 256))
+        self.assertIn(info.pop('keaGroupName'), ('x25519', 'mlkem768x25519'))
+        self.assertEqual(info.pop('signatureSchemeName'), 'RSA-PSS-SHA256')
+        # No hpkp and no usedPrivateDns: Chromium doesn't tell.
+        self.assertEqual(info, {
+            'state': 'secure', 'isExtendedValidation': False,
+            'certificateTransparencyStatus': 'not_applicable', 'hsts': False,
+            'usedEch': False, 'usedDelegatedCredentials': False, 'usedOcsp': False, **self.ERROR})
+
+        # A request that no listener holds any more has none.
+        extension.send_message('late')
+        self.assertIsNone(extension.await_message('late'))
+
+        self.load_url(page, f'http://example.com{path}')
+        self.assertEqual(extension.await_message('info'), {'state': 'insecure'})
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
+    """The same after a certificate error that was let pass."""
+
+    valid_certificate = False
+    ERROR = {'overridableErrorCategory': 'trust_error', 'isUntrusted': True}
 
 
 if __name__ == '__main__':

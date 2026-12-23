@@ -10,6 +10,9 @@ http://mochi.test:8888/, and the add-ons of many tests look for these frames
 in the active tab: MochitestTest opens a tab like it for each test (`tab`).
 """
 
+import base64
+import hashlib
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -156,11 +159,24 @@ Load a same-origin iframe (http://mochi.test:8888, https://mochi.test/, http://m
 }
 
 
+def public_key_hash(certificate_file):
+    """What --ignore-certificate-errors-spki-list takes for a certificate."""
+    key = subprocess.run(['openssl', 'x509', '-in', certificate_file, '-pubkey', '-noout'],
+                         check=True, capture_output=True).stdout
+    der = subprocess.run(['openssl', 'pkey', '-pubin', '-outform', 'der'],
+                         input=key, check=True, capture_output=True).stdout
+    return base64.b64encode(hashlib.sha256(der).digest()).decode()
+
+
 class MochitestTest(FirefoxTest):
     https_hosts = ('example.com', 'example.net', 'example.org', 'test1.example.com')
     # The first rule that matches a host counts, and one without a port
     # matches every port: `hosts` names port 80, and host_rules port 443.
     hosts = ('mochi.test', *(f'{host}:80' for host in https_hosts))
+    # Whether the browser takes the HTTPS server's certificate for a valid one,
+    # as mochitest's is, which HSTS needs. Otherwise it only goes on after the
+    # certificate's error.
+    valid_certificate = False
     # What the test's own page has in its body.
     body = ''
 
@@ -181,10 +197,14 @@ class MochitestTest(FirefoxTest):
             **cls.routes,
         }
         folder = Path(tempfile.mkdtemp(prefix='oganesson-mochitest-'))
-        cls.https = Server(cls.routes, tls=certificate(folder, 'example.com'))
+        cls.certificate_file, key_file = certificate(folder, 'example.com')
+        cls.https = Server(cls.routes, tls=(cls.certificate_file, key_file))
         cls.host_rules = tuple(f'MAP {host}:443 127.0.0.1:{cls.https.port}'
                                for host in cls.https_hosts)
-        cls.browser_args = (*cls.browser_args, '--ignore-certificate-errors')
+        ignore = '--ignore-certificate-errors'
+        if cls.valid_certificate:
+            ignore += f'-spki-list={public_key_hash(cls.certificate_file)}'
+        cls.browser_args = (*cls.browser_args, ignore)
         super().setUpClass()
 
     @classmethod

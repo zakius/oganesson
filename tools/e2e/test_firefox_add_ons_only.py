@@ -39,6 +39,7 @@ GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
            'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
            'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
+           'webRequest.getSecurityInfo',
            'proxy.onRequest', 'proxy.onError', 'contextMenus.onShown', 'contextMenus.onHidden',
            'contextMenus.refresh', 'contextMenus.overrideContext',
            'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
