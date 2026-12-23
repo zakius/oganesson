@@ -2,9 +2,9 @@
 browser/components/extensions/test/browser/browser_ext_devtools_inspectedWindow_eval_bindings.js.
 
 The page is Firefox's file_inspectedwindow_eval.html, as it is. inspect() of a
-JavaScript object opens Firefox's split console with the object in it; in
-Chromium it does nothing, so the last check fails. Left out: how many nodes
-the object's preview has there, Firefox's console's own DOM."""
+JavaScript object opens the split console, Chromium's drawer here, with the
+object in it. Left out: how many nodes the object's preview has there,
+Firefox's console's own DOM."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_devtools
@@ -131,7 +131,7 @@ class DevToolsInspectedWindowEvalBindingsTest(FirefoxTest):
 
         # Test inspectedWindow.eval inspect() binding called for a JS object.
         evaluate("inspect({testkey: 'testvalue'})")
-        wait_for(lambda: toolbox.eval('UI.InspectorView.InspectorView.instance().drawerVisible()'),
+        wait_for(toolbox.drawer_visible,
                  what='the split console to open with the object')
 
         toolbox.close()

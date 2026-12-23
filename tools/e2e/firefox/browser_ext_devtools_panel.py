@@ -1,12 +1,6 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_devtools_panel.js.
 
-Chromium's frontend differs in two ways that fail here. It keeps one theme
-handler per add-on, the last one that a page of the add-on set, so of the
-devtools page and the panel only one hears of a new theme
-(test_devtools_panel_theme). And it drops a panel whose title the add-on has
-used, so the second panel of test_devtools_page_invalid_panel_urls never shows.
-
 Left out: Firefox's switch in about:config for an add-on's devtools page
 (devtools.webextensions.<id>.enabled), which Chromium has no form of; the third
 cycle of test_devtools_page_panels_create runs in a toolbox opened anew instead.

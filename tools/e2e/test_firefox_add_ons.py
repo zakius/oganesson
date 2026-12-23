@@ -11012,6 +11012,100 @@ class FirefoxDevToolsTest(FirefoxTest):
             }),
             [2, 'rejects', 'default', 'undefined'], '/panel.html')
 
+    # A devtools page whose two panels have one title, and which inspects an
+    # object of the page and then an element of it.
+    PANELS_FILES = {
+        'page.html': head_devtools.create_page('page.js'),
+        'page.js': JS("""async function() {
+          const {inspectedWindow, panels} = chrome.devtools;
+          panels.onThemeChanged?.addListener(
+            name => chrome.test.sendMessage("page theme", name));
+          for (const name of ["first", "second"]) {
+            await new Promise(resolve =>
+              panels.create("Same title", "", `panel.html?${name}`, resolve));
+          }
+          chrome.test.sendMessage("created");
+          const inspect = expression => new Promise(resolve =>
+            inspectedWindow.eval(`inspect(${expression}); 1`, resolve));
+          await inspect("({inspected: 1})");
+          await inspect("document.body");
+          chrome.test.sendMessage("inspected");
+        }"""),
+        'panel.html': head_devtools.create_page('panel.js'),
+        'panel.js': JS("""function() {
+          const {panels} = chrome.devtools;
+          panels.onThemeChanged?.addListener(name => chrome.test.sendMessage(
+            `panel theme ${location.search}`, [name, panels.themeName]));
+          chrome.test.sendMessage("panel", location.search);
+        }"""),
+    }
+
+    def test_started_with_devtools_open(self):
+        """dubna#402: a Firefox add-on that starts while DevTools is open is in
+        it, each of its panels shows and hears of a new theme as its devtools
+        page does, and inspect() shows an object in the console and an element
+        in Elements. A Chrome extension that starts then isn't in DevTools."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        toolbox.switch_theme('light')
+        toolbox.select('network')
+        self.assertFalse(toolbox.drawer_visible())
+        chrome_extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                              'version': '1', 'devtools_page': 'page.html'}})
+        chrome_extension.startup()
+        add_on = self.load_extension(manifest={'devtools_page': 'page.html'},
+                                     files=self.PANELS_FILES)
+        add_on.startup()
+
+        add_on.await_message('created')
+        self.assertEqual(toolbox.extension_panels(chrome_extension), [])
+        panels = toolbox.extension_panels(add_on)
+        self.assertEqual([toolbox.panel_title(panel) for panel in panels], ['Same title'] * 2)
+
+        add_on.await_message('inspected')
+        toolbox.wait_selected('elements')
+        wait_for(lambda: toolbox.selected_node() == 'BODY', what='the inspected element')
+        wait_for(toolbox.drawer_visible, what='the console to open')
+        self.assertEqual(toolbox.console_objects(), ['Object'])
+
+        shown = []
+        for panel in panels:
+            toolbox.select(panel)
+            shown.append(add_on.await_message('panel'))
+        self.assertEqual(sorted(shown), ['?first', '?second'])
+        toolbox.switch_theme('dark')
+        self.assertEqual(add_on.await_message('page theme'), 'dark')
+        for name in shown:
+            self.assertEqual(add_on.await_message(f'panel theme {name}'), ['dark', 'dark'])
+
+        toolbox.switch_theme('light')
+        toolbox.close()
+        add_on.unload()
+        chrome_extension.unload()
+        self.browser.close_target(tab)
+
+    def test_chrome_extension_panels(self):
+        """Chromium's way stays for a Chrome extension: the second panel with a
+        title is dropped, and inspect() of an object shows nothing."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                              'version': '1', 'devtools_page': 'page.html'}})
+        extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab, 'network')
+        extension.await_message('inspected')
+        toolbox.wait_selected('elements')
+        self.assertEqual(len(toolbox.extension_panels(extension)), 1)
+        self.assertEqual(toolbox.console_objects(), [])
+        self.assertFalse(toolbox.drawer_visible())
+
+        toolbox.close()
+        extension.unload()
+        self.browser.close_target(tab)
+
 
 class FirefoxMissingBackgroundTest(FirefoxTest):
     """A background file that isn't in the package (zakius/dubna#401): the

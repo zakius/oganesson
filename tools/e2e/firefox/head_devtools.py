@@ -108,6 +108,18 @@ class Toolbox:
         Elements."""
         return self.eval('UI.Context.Context.instance().flavor(SDK.DOMModel.DOMNode)?.nodeName()')
 
+    def drawer_visible(self):
+        """Whether the split console, Chromium's drawer, is open."""
+        return self.eval('UI.InspectorView.InspectorView.instance().drawerVisible()')
+
+    def console_objects(self):
+        """The descriptions of the objects that the console's messages show."""
+        return self.eval('SDK.ConsoleModel.ConsoleModel'
+                         '.allMessagesUnordered(SDK.TargetManager.TargetManager.instance())'
+                         '.flatMap(message => message.parameters ?? [])'
+                         ".filter(({type}) => type === 'object')"
+                         '.map(({description}) => description)')
+
     def inspected_url(self):
         return self.eval('SDK.TargetManager.TargetManager.instance().primaryPageTarget()'
                          '?.inspectedURL()')
