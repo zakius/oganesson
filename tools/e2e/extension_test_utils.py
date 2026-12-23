@@ -552,31 +552,41 @@ class Extension:
     def send_message(self, *args):
         """test.onMessage in the add-on's background, pages and content
         scripts."""
-        prefix = f'chrome-extension://{self.id}/'
         expression = f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})'
         for target in self.test.browser.targets():
-            ours = target['url'].startswith(prefix)
-            # A "webview" is an options page in the chrome://extensions dialog, and
-            # an "iframe" a devtools page, or a panel of one.
-            if ours and target['type'] in ('background_page', 'service_worker', 'page', 'other',
-                                           'webview', 'iframe'):
-                page = Page(target)
-                try:
-                    page.eval(expression, gesture=False)
-                finally:
-                    page.close()
-            elif not ours and target['type'] in ('page', 'iframe'):
-                page = Page(target)
-                try:
-                    for context in self.content_script_contexts(page):
-                        try:
-                            page.call('Runtime.evaluate', expression=expression, contextId=context)
-                        except RuntimeError as error:
-                            # The page navigated meanwhile.
-                            if 'Cannot find context' not in str(error):
-                                raise
-                finally:
-                    page.close()
+            try:
+                self.deliver(target, expression)
+            except ConnectionError:
+                # The page closed since the list was made, or the message closed it:
+                # a popup, or an add-on that uninstalls itself.
+                pass
+
+    def deliver(self, target, expression):
+        """Evaluates `expression` in the add-on's page `target`, or in the
+        add-on's content scripts of another page."""
+        prefix = f'chrome-extension://{self.id}/'
+        ours = target['url'].startswith(prefix)
+        # A "webview" is an options page in the chrome://extensions dialog, and
+        # an "iframe" a devtools page, or a panel of one.
+        if ours and target['type'] in ('background_page', 'service_worker', 'page', 'other',
+                                       'webview', 'iframe'):
+            page = Page(target)
+            try:
+                page.eval(expression, gesture=False)
+            finally:
+                page.close()
+        elif not ours and target['type'] in ('page', 'iframe'):
+            page = Page(target)
+            try:
+                for context in self.content_script_contexts(page):
+                    try:
+                        page.call('Runtime.evaluate', expression=expression, contextId=context)
+                    except RuntimeError as error:
+                        # The page navigated meanwhile.
+                        if 'Cannot find context' not in str(error):
+                            raise
+            finally:
+                page.close()
 
     def content_script_contexts(self, page):
         """The add-on's content scripts' worlds in `page`'s frames: Runtime.enable
