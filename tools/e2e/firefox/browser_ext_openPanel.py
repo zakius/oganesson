@@ -21,10 +21,14 @@ from harness import Page, wait_for
 
 
 def close_page_action(test, extension):
-    """closePageAction(): the add-on's popup closes."""
-    for target in head_pageAction.popup_targets(test, extension):
+    """closePageAction(): the add-on's popup closes. Its tab.html stays open."""
+    def panels():
+        return [target for target in head_pageAction.popup_targets(test, extension)
+                if target['url'].endswith('/panel.html')]
+    for target in panels():
         test.browser.close_target(Page(target))
-    head_pageAction.wait_popup_hidden(test, extension)
+    wait_for(lambda: head_pageAction.popup_view(test) is None and not panels(),
+             what="the add-on's popup to close")
 
 
 class OpenPanelTest(FirefoxTest):
