@@ -9,7 +9,7 @@ tasks' add-ons still register their scripts. The add-ons' code is Firefox's,
 as it is.
 
 Firefox's containers 1 to 4 are Personal, Work, Banking and Shopping, as this
-browser's first four, whose cookieStoreIds are firefox-container-personal and
+browser's first four, whose cookieStoreIds are firefox-container-1 and
 so on: the add-ons name those. Firefox's container 5, which no script names,
 is a fifth container here, added for the test. A page in a container or a
 private window opens as the user opens one: from a link's "Open link in
@@ -397,7 +397,7 @@ class ContentScriptsRegisterTest(FirefoxTest):
       matches: ["http://localhost/*/file_sample.html"],
       js: [{ code: `(${textScriptCodeIdle})()` }],
       runAt: "document_idle",
-      cookieStoreId: "firefox-container-personal",
+      cookieStoreId: "firefox-container-1",
     },
     // Extension URLs.
     {
@@ -424,7 +424,7 @@ class ContentScriptsRegisterTest(FirefoxTest):
       matches: ["http://localhost/*/file_sample.html"],
       js: [{ file: "content_script_idle.js" }],
       runAt: "document_idle",
-      cookieStoreId: "firefox-container-personal",
+      cookieStoreId: "firefox-container-1",
     },
   ];
 
@@ -610,10 +610,10 @@ class ContentScriptsRegisterTest(FirefoxTest):
     { id: null, color: "rgb(123, 45, 67)" },
     { id: "firefox-private", color: "rgb(255,255,0)" },
     { id: "firefox-default", color: "red" },
-    { id: "firefox-container-personal", color: "green" },
-    { id: "firefox-container-work", color: "blue" },
+    { id: "firefox-container-1", color: "green" },
+    { id: "firefox-container-2", color: "blue" },
     {
-      id: ["firefox-container-banking", "firefox-container-shopping"],
+      id: ["firefox-container-3", "firefox-container-4"],
       color: "rgb(100,100,0)",
     },
   ];

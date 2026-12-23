@@ -1,10 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_windows_create_cookieStoreId.js.
 
-The add-ons' code is Firefox's, as it is, but for the container's ID and
-the new tab page: Firefox's first container, firefox-container-1, is
-Personal here, firefox-container-personal, and the page a new window opens
-without a URL, Firefox's about:home, is this browser's new tab page,
+The add-ons' code is Firefox's, as it is, but for the new tab page.
+Firefox's first container, firefox-container-1, is Personal here too. The
+page a new window opens without a URL, Firefox's about:home, is this browser's new tab page,
 which webNavigation reports as chrome://new-tab-page/.
 
 Firefox's permanent private browsing (the pref
@@ -26,9 +25,9 @@ VALID_TEST_CASES = [
     {
         'description': 'no explicit URL',
         'createParams': {
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreIds': ['firefox-container-personal'],
+        'expectedCookieStoreIds': ['firefox-container-1'],
         'expectedExecuteScriptResult': [
             # Default URL is the new tab page, and extensions cannot run
             # scripts in it.
@@ -39,27 +38,27 @@ VALID_TEST_CASES = [
         'description': 'one URL',
         'createParams': {
             'url': 'about:blank',
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreIds': ['firefox-container-personal'],
+        'expectedCookieStoreIds': ['firefox-container-1'],
         'expectedExecuteScriptResult': ['about:blank - null'],
     },
     {
         'description': 'one URL in an array',
         'createParams': {
             'url': ['about:blank'],
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreIds': ['firefox-container-personal'],
+        'expectedCookieStoreIds': ['firefox-container-1'],
         'expectedExecuteScriptResult': ['about:blank - null'],
     },
     {
         'description': 'two URLs in an array',
         'createParams': {
             'url': ['about:blank', 'about:blank'],
-            'cookieStoreId': 'firefox-container-personal',
+            'cookieStoreId': 'firefox-container-1',
         },
-        'expectedCookieStoreIds': ['firefox-container-personal', 'firefox-container-personal'],
+        'expectedCookieStoreIds': ['firefox-container-1', 'firefox-container-1'],
         'expectedExecuteScriptResult': ['about:blank - null', 'about:blank - null'],
     },
 ]
@@ -169,7 +168,7 @@ class WindowsCreateCookieStoreIdTest(FirefoxTest):
     def test_01_no_cookies_permission(self):
         self.run_extension(JS(r'''async function background() {
       await browser.test.assertRejects(
-        browser.windows.create({ cookieStoreId: "firefox-container-personal" }),
+        browser.windows.create({ cookieStoreId: "firefox-container-1" }),
         /No permission for cookieStoreId/,
         "cookieStoreId requires cookies permission"
       );
@@ -200,7 +199,7 @@ class WindowsCreateCookieStoreIdTest(FirefoxTest):
 
       await browser.test.assertRejects(
         browser.windows.create({
-          cookieStoreId: "firefox-container-personal",
+          cookieStoreId: "firefox-container-1",
           incognito: true,
         }),
         /Illegal to set non-private cookieStoreId in a private window/,
@@ -220,7 +219,7 @@ class WindowsCreateCookieStoreIdTest(FirefoxTest):
 
     def test_05_cookieStoreId_and_tabId(self):
         self.run_extension(JS(r'''async function background() {
-      for (let cookieStoreId of ["firefox-default", "firefox-container-personal"]) {
+      for (let cookieStoreId of ["firefox-default", "firefox-container-1"]) {
         let { id: normalTabId } = await browser.tabs.create({ cookieStoreId });
 
         await browser.test.assertRejects(
@@ -289,7 +288,7 @@ class WindowsCreateCookieStoreIdPermaPrivateTest(FirefoxTest):
             },
             background=JS(r'''async function background() {
       await browser.test.assertRejects(
-        browser.windows.create({ cookieStoreId: "firefox-container-personal" }),
+        browser.windows.create({ cookieStoreId: "firefox-container-1" }),
         /Contextual identities are unavailable in permanent private browsing mode/,
         "cookieStoreId cannot be a container tab ID in perma-private browsing mode"
       );

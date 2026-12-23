@@ -5,7 +5,7 @@ https://example.org/, https://example.com/ and https://example.net/ are one
 local HTTPS server here, with --ignore-certificate-errors for its own
 certificate, which serves Firefox's file_indexedDB.html. The add-on's code
 is Firefox's, but for the container: Firefox's container 1 is Personal, as
-this browser's first, whose cookieStoreId is firefox-container-personal.
+this browser's first, whose cookieStoreId is firefox-container-1.
 
 Firefox's test lists the origins that have data with Gecko's quota manager
 (Services.qms.getUsage() in a chrome script), a Gecko internal. Here the
@@ -84,7 +84,7 @@ BACKGROUND = JS(r'''async function background() {
     tabs.push(tab.id);
 
     // Create tab with cookieStoreId "firefox-container-1"
-    tab = await browser.tabs.create({ url: `https://example.net${PAGE}`, cookieStoreId: 'firefox-container-personal' });
+    tab = await browser.tabs.create({ url: `https://example.net${PAGE}`, cookieStoreId: 'firefox-container-1' });
     tabs.push(tab.id);
   }''')
 
@@ -175,7 +175,7 @@ class BrowsingDataIndexedDBTest(FirefoxTest):
                    'example.org not deleted')
 
         # Delete by cookieStoreId
-        extension.send_message({'cookieStoreId': 'firefox-container-personal'})
+        extension.send_message({'cookieStoreId': 'firefox-container-1'})
         extension.await_message('indexedDBRemoved')
 
         origins = self.get_origins()

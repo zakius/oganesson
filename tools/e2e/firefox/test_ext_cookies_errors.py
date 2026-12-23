@@ -3,7 +3,7 @@ toolkit/components/extensions/test/xpcshell/test_ext_cookies_errors.js.
 
 The add-ons' code is Firefox's, but for the container: Firefox's container 1
 is Personal, as this browser's first, whose cookieStoreId is
-firefox-container-personal. Firefox's firefox-container-99 is a container that
+firefox-container-1. Firefox's firefox-container-99 is a container that
 doesn't exist here either."""
 
 from extension_test_utils import JS, FirefoxTest
@@ -22,7 +22,7 @@ SETUP = JS(r'''async function background() {
     url,
     name,
     value: "from_setup:container",
-    storeId: "firefox-container-personal",
+    storeId: "firefox-container-1",
   });
   browser.test.sendMessage("setup_done");
 }''')
@@ -137,7 +137,7 @@ FINAL_CHECK = JS(r'''async function background() {
   // Added in setup.
   await checkCookie("firefox-default", "from_setup:normal");
   await checkCookie("firefox-private", "from_setup:private");
-  await checkCookie("firefox-container-personal", "from_setup:container");
+  await checkCookie("firefox-container-1", "from_setup:container");
   browser.test.sendMessage("final_check_done");
 }''')
 

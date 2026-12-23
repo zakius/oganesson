@@ -1,9 +1,8 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_proxy_userContextId.js.
 
-The add-on's code is Firefox's, as it is, but for the container's ID:
-Firefox's container 2, firefox-container-2, is Work here,
-firefox-container-work. Firefox's content page in that container is a tab that
+The add-on's code is Firefox's, as it is. Firefox's container 2,
+firefox-container-2, is Work here too. Firefox's content page in that container is a tab that
 the user opens from a link's "Open link in container" menu, on a page of the
 port's own."""
 
@@ -34,7 +33,7 @@ class ProxyUserContextIdTest(FirefoxTest):
           }
           browser.test.assertEq(
             details.cookieStoreId,
-            "firefox-container-work",
+            "firefox-container-2",
             "cookieStoreId is set"
           );
           browser.test.notifyPass("proxy.onRequest");

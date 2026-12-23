@@ -3,7 +3,7 @@ browser/components/extensions/test/browser/browser_ext_browsingData_cookieStoreI
 
 The add-ons' code is Firefox's, but for the container: Firefox's container 1
 is Personal, as this browser's first, whose cookieStoreId is
-firefox-container-personal. firefox-container-100000 is a container that
+firefox-container-1. firefox-container-100000 is a container that
 doesn't exist here either.
 
 Each task turns on Firefox's pref privacy.userContext.enabled, and turns it
@@ -36,7 +36,7 @@ REMOVE_UNSUPPORTED = JS(r'''async function background() {
 
       // Smoke test that doesn't delete anything.
       await browser.browsingData.remove(
-        { cookieStoreId: "firefox-container-personal" },
+        { cookieStoreId: "firefox-container-1" },
         {}
       );
 

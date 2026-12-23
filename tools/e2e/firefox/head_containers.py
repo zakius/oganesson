@@ -1,7 +1,7 @@
 """Firefox's ContextualIdentityService, as the ports of its containers tests
 use it. This browser's containers are the user's list in Settings (the pref
-containers.list), and a container's userContextId is its id there, so its
-cookieStoreId is firefox-container-<id>. Firefox's site associations ("always
+containers.list), and a container's userContextId is a number made from its id
+there (dubna's FirefoxContainerStoreId()). Firefox's site associations ("always
 open this site in this container") are Traffic Control's rules for one site
 (containers.traffic_control). A test changes them on
 chrome://settings/containers, as the user does there."""

@@ -6,7 +6,7 @@ are one local HTTPS server here, with --ignore-certificate-errors for its own
 certificate. The add-ons' code is Firefox's, but for two things this browser
 has in another form:
 - Firefox's container 1 is Personal, as this browser's first, whose
-  cookieStoreId is firefox-container-personal.
+  cookieStoreId is firefox-container-1.
 - The add-on reads SpecialPowers.Services.domStorageManager.
   nextGenLocalStorageEnabled, a Gecko internal: whether localStorage is
   Firefox's newer, per-origin implementation (LSNG). Chromium's localStorage
@@ -104,7 +104,7 @@ BACKGROUND = JS(r'''async function background() {
       await sendMessageToTabs(tabs, "resetLocalStorage");
       await sendMessageToTabs(tabs, "checkLocalStorageSet");
       await browser.browsingData.removeLocalStorage({
-        cookieStoreId: "firefox-container-personal",
+        cookieStoreId: "firefox-container-1",
       });
       await browser.tabs.sendMessage(tabs["https://example.com/"].id, "checkLocalStorageSet");
       await browser.tabs.sendMessage(tabs["https://example.net/"].id, "checkLocalStorageSet");
@@ -118,7 +118,7 @@ BACKGROUND = JS(r'''async function background() {
       await sendMessageToTabs(tabs, "checkLocalStorageSet");
       // Hostname doesn't match, so nothing cleared.
       await browser.browsingData.removeLocalStorage({
-        cookieStoreId: "firefox-container-personal",
+        cookieStoreId: "firefox-container-1",
         hostnames: ["example.net"],
       });
       await sendMessageToTabs(tabs, "checkLocalStorageSet");
@@ -133,7 +133,7 @@ BACKGROUND = JS(r'''async function background() {
     } else {
       await browser.test.assertRejects(
         browser.browsingData.removeLocalStorage({
-          cookieStoreId: "firefox-container-personal",
+          cookieStoreId: "firefox-container-1",
         }),
         "Firefox does not support clearing localStorage with 'cookieStoreId'.",
         "removeLocalStorage with cookieStoreId requires LSNG"
@@ -174,7 +174,7 @@ OPEN_TABS_BACKGROUND = JS(r'''async function background() {
         { url: "https://example.net" },
         {
           url: "https://test1.example.com",
-          cookieStoreId: 'firefox-container-personal',
+          cookieStoreId: 'firefox-container-1',
         },
       ];
 

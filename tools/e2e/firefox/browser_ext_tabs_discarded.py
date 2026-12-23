@@ -1,9 +1,8 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_discarded.js.
 
-The add-ons' code is Firefox's, as it is, but for the container's ID:
-Firefox's first container, firefox-container-1, is Personal here,
-firefox-container-personal. http://example.com/ and https://example.com/
+The add-ons' code is Firefox's, as it is. Firefox's first container,
+firefox-container-1, is Personal here too. http://example.com/ and https://example.com/
 are local servers here with the same pages: mochitest's index at /, whose
 title is "mochitest index /", and a page with a link at /links.
 
@@ -164,7 +163,7 @@ class TabsDiscardedTest(FirefoxTest):
             background=JS('''async function() {
       const [{ cookieStoreId }] = await browser.contextualIdentities.query({});
       browser.test.assertEq(
-        "firefox-container-personal",
+        "firefox-container-1",
         cookieStoreId,
         "Got expected cookieStoreId"
       );
@@ -183,9 +182,9 @@ class TabsDiscardedTest(FirefoxTest):
 
         extension.startup()
 
-        tab_container = self.find_tab('http://example.com/#firefox-container-personal')
+        tab_container = self.find_tab('http://example.com/#firefox-container-1')
         self.is_(tab_container['discarded'], True, 'new container tab should be discarded')
-        self.is_(tab_container['cookieStoreId'], 'firefox-container-personal',
+        self.is_(tab_container['cookieStoreId'], 'firefox-container-1',
                  'Expect a userContextId associated to the new discarded container tab')
 
         tab_default = self.find_tab('http://example.com/#no-container')

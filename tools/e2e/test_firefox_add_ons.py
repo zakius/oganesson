@@ -3110,10 +3110,10 @@ class FirefoxContentScriptsTest(BrowserTest):
                     .map(script => script.id);
                 // Without IDs: all of the scripting API's, none of contentScripts'.
                 await browser.scripting.unregisterContentScripts();
-                // Add-ons have no containers yet: Firefox's error for an unknown one.
+                // Firefox's error for a container that doesn't exist.
                 const container = await browser.contentScripts.register({
                     matches: ['http://127.0.0.1/*'], js: [{code: 'self.container = true;'}],
-                    cookieStoreId: 'firefox-container-1'}).then(() => null, error => error.message);
+                    cookieStoreId: 'firefox-container-99'}).then(() => null, error => error.message);
                 return {unregister: typeof self.isolated.unregister, listed, container,
                         left: (await browser.scripting.getRegisteredContentScripts()).length};
             })()''')
@@ -3598,7 +3598,7 @@ CONTEXTUAL_IDENTITIES_CALLS = '''(async () => {
     return {
         all: await browser.contextualIdentities.query({}),
         named: await browser.contextualIdentities.query({name: 'Work'}),
-        work: await browser.contextualIdentities.get('firefox-container-work'),
+        work: await browser.contextualIdentities.get('firefox-container-2'),
         errors: [await error(browser.contextualIdentities.get('firefox-container-none')),
                  await error(browser.contextualIdentities.get('firefox-default'))],
         // The cookies API takes Firefox's IDs of its two stores.
@@ -3652,13 +3652,13 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
     def test_query_get_and_events(self):
         result = self.background_eval(CONTEXTUAL_IDENTITIES_CALLS)
         self.assertEqual([c['cookieStoreId'] for c in result['all']],
-                         ['firefox-container-personal', 'firefox-container-work',
-                          'firefox-container-banking', 'firefox-container-shopping'])
+                         ['firefox-container-1', 'firefox-container-2',
+                          'firefox-container-3', 'firefox-container-4'])
         self.assertEqual(result['all'][0], {
             'name': 'Personal', 'icon': 'fingerprint',
             'iconUrl': 'resource://usercontext-content/fingerprint.svg',
             'color': 'blue', 'colorCode': '#455fe7',
-            'cookieStoreId': 'firefox-container-personal'})
+            'cookieStoreId': 'firefox-container-1'})
         self.assertEqual(result['named'], [result['work']])
         self.assertEqual(result['work']['colorCode'], '#f4682c')
         self.assertEqual(result['errors'], ['Invalid contextual identity: firefox-container-none',
@@ -3672,13 +3672,15 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             "chrome.settingsPrivate.getPref('containers.list').then(p => p.value)")
         changed = [dict(c, name='Job') if c['id'] == 'work' else c
                    for c in original if c['id'] != 'shopping']
+        # Its cookieStoreId's number is a hash of 'test' (dubna's
+        # FirefoxContainerStoreId()).
         changed.append({'id': 'test', 'name': 'Test', 'icon': 'tree', 'color': 'green'})
         self.set_pref('containers.list', changed)
         try:
             events = wait_for(lambda: (lambda e: len(e) >= 3 and e)(
                 self.background_eval('self.events')), what='the three events')
             self.assertEqual(self.background_eval(
-                "browser.contextualIdentities.get('firefox-container-test').then(c => c.colorCode)"),
+                "browser.contextualIdentities.get('firefox-container-605072156').then(c => c.colorCode)"),
                 '#008865')
         finally:
             self.set_pref('containers.list', original)
@@ -3686,12 +3688,12 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         # and none fires twice.
         events = wait_for(lambda: (lambda e: len(e) >= 6 and e)(
             self.background_eval('self.events')), what='the events of putting the list back')
-        self.assertEqual(sorted(events[:3]), [['onCreated', 'firefox-container-test', 'Test'],
-                                              ['onRemoved', 'firefox-container-shopping', 'Shopping'],
-                                              ['onUpdated', 'firefox-container-work', 'Job']])
-        self.assertEqual(sorted(events[3:]), [['onCreated', 'firefox-container-shopping', 'Shopping'],
-                                              ['onRemoved', 'firefox-container-test', 'Test'],
-                                              ['onUpdated', 'firefox-container-work', 'Work']])
+        self.assertEqual(sorted(events[:3]), [['onCreated', 'firefox-container-605072156', 'Test'],
+                                              ['onRemoved', 'firefox-container-4', 'Shopping'],
+                                              ['onUpdated', 'firefox-container-2', 'Job']])
+        self.assertEqual(sorted(events[3:]), [['onCreated', 'firefox-container-4', 'Shopping'],
+                                              ['onRemoved', 'firefox-container-605072156', 'Test'],
+                                              ['onUpdated', 'firefox-container-2', 'Work']])
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
 
     def test_site_associations(self):
@@ -3706,7 +3708,7 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
         try:
             self.background_eval(
                 "browser.contextualIdentities.setSiteAssociation("
-                "{site: 'Shop.Example', cookieStoreId: 'firefox-container-shopping'})")
+                "{site: 'Shop.Example', cookieStoreId: 'firefox-container-4'})")
             self.assertIn({'url_filter': '.shop.example', 'container': 'shopping', 'enabled': True},
                           rules())
             # As the user adds rules in Settings: one for a host alone, an
@@ -3717,12 +3719,12 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             events = wait_for(lambda: (lambda e: len(e) >= 2 and e)(
                 self.background_eval('self.siteEvents')), what='the two association events')
             self.assertEqual(events, [
-                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'},
-                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'}])
+                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'},
+                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'}])
             self.assertEqual(
                 self.background_eval('browser.contextualIdentities.querySiteAssociations({})'),
-                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-work'},
-                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-shopping'}])
+                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'},
+                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'}])
         finally:
             self.set_pref('containers.traffic_control', original)
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
@@ -3739,7 +3741,7 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
             self.set_pref('containers.new_tab', '')
         self.assertEqual(set(before.values()), {'firefox-default'})
         self.assertEqual({store for tab, store in after.items() if tab not in before},
-                         {'firefox-container-work'})
+                         {'firefox-container-2'})
 
 
 
@@ -3833,7 +3835,7 @@ UPDATE_FILTER_ADD_ON = {
         listen('hidden', {properties: ['hidden']});
         listen('urls', {urls: ['http://127.0.0.1/filtered*']});
         listen('default', {cookieStoreId: 'firefox-default'});
-        listen('container', {cookieStoreId: 'firefox-container-work'});
+        listen('container', {cookieStoreId: 'firefox-container-2'});
         listen('noWindow', {windowId: 2147483647});
         listen('current', {windowId: browser.windows.WINDOW_ID_CURRENT});
         // Patterns that don't parse here throw nothing, as in Firefox, and
@@ -4002,7 +4004,7 @@ class FirefoxUpdateFilterTest(BrowserTest):
         self.assertEqual([c for c in calls['current'] if c[0] in ours],
                          [c for c in calls['all'] if c[0] in ours])
         self.assertTrue(ours <= page_tabs)
-        self.assertEqual(blank_stores, ['firefox-container-work'] * 2)
+        self.assertEqual(blank_stores, ['firefox-container-2'] * 2)
         self.assertEqual(tabs('urls'), {filtered})
         self.assertEqual(tabs(f'tab{filtered}'), {filtered})
         self.assertEqual(tabs(f'tab{other}'), {other})
@@ -4603,7 +4605,7 @@ class FirefoxProxyDetailsTest(BrowserTest):
             wait_for(lambda: background.eval('self.started === true'), what='the background script')
             background.eval(f'self.port = {self.proxy.port}')
             tab = background.eval("""browser.tabs.create({
-                url: 'http://page.test/page', cookieStoreId: 'firefox-container-work',
+                url: 'http://page.test/page', cookieStoreId: 'firefox-container-2',
             }).then(tab => tab.id)""")
             wait_for(lambda: set(urls) <= {d['url'] for d in background.eval('self.seen')},
                      what='the page\'s requests to ask the add-on')
@@ -4621,11 +4623,11 @@ class FirefoxProxyDetailsTest(BrowserTest):
                 self.assertEqual(details['thirdParty'], third_party)
                 self.assertEqual(details['tabId'], tab)
                 self.assertEqual(details['frameId'], 0)
-                self.assertEqual(details['cookieStoreId'], 'firefox-container-work')
+                self.assertEqual(details['cookieStoreId'], 'firefox-container-2')
         # Every request to these hosts names the container, a connection opened
         # ahead of a request among them.
         ours = [d for d in seen if re.match(r'\w+://(page|image|socket|secure)\.test/', d['url'])]
-        self.assertEqual({d['cookieStoreId'] for d in ours}, {'firefox-container-work'})
+        self.assertEqual({d['cookieStoreId'] for d in ours}, {'firefox-container-2'})
         self.assertIn('http://image.test/image', images)
         self.assertNotIn('http://page.test/page', images)
 

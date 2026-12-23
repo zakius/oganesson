@@ -1,11 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_cookieStoreId.js.
 
-The add-ons' code is Firefox's, as it is, but for the containers' IDs:
-Firefox's first three containers, firefox-container-1, -2 and -3, are
-Personal, Work and Banking here, firefox-container-personal, -work and
--banking. firefox-container-42, a container Firefox doesn't have, is one
-this browser doesn't have either.
+The add-ons' code is Firefox's, as it is. Firefox's first three containers,
+firefox-container-1, -2 and -3, are Personal, Work and Banking here too.
+firefox-container-42, a container Firefox doesn't have, is one this browser
+doesn't have either.
 
 add_setup()'s pref privacy.userContext.enabled, which turns Firefox's
 containers on, has no equal: this browser's containers are always on. So
@@ -29,15 +28,15 @@ TEST_CASES = [
     },
     {
         'privateTab': False,
-        'cookieStoreId': 'firefox-container-personal',
+        'cookieStoreId': 'firefox-container-1',
         'success': True,
-        'expectedCookieStoreId': 'firefox-container-personal',
+        'expectedCookieStoreId': 'firefox-container-1',
     },
     {
         'privateTab': False,
-        'cookieStoreId': 'firefox-container-work',
+        'cookieStoreId': 'firefox-container-2',
         'success': True,
-        'expectedCookieStoreId': 'firefox-container-work',
+        'expectedCookieStoreId': 'firefox-container-2',
     },
     {
         'privateTab': False,
@@ -71,7 +70,7 @@ TEST_CASES = [
     },
     {
         'privateTab': True,
-        'cookieStoreId': 'firefox-container-personal',
+        'cookieStoreId': 'firefox-container-1',
         'failure': 'privateToDefault',
     },
     {'privateTab': True, 'cookieStoreId': 'wow', 'failure': 'illegal'},
@@ -257,40 +256,40 @@ class TabsCookieStoreIdTest(FirefoxTest):
             },
             background=JS(r'''async function background() {
       let tab1 = await browser.tabs.create({
-        cookieStoreId: "firefox-container-personal",
+        cookieStoreId: "firefox-container-1",
       });
       browser.test.log(`Tab created for cookieStoreId:${tab1.cookieStoreId}`);
 
       let tab2 = await browser.tabs.create({
-        cookieStoreId: "firefox-container-work",
+        cookieStoreId: "firefox-container-2",
       });
       browser.test.log(`Tab created for cookieStoreId:${tab2.cookieStoreId}`);
 
       let tab3 = await browser.tabs.create({
-        cookieStoreId: "firefox-container-banking",
+        cookieStoreId: "firefox-container-3",
       });
       browser.test.log(`Tab created for cookieStoreId:${tab3.cookieStoreId}`);
 
       let tabs = await browser.tabs.query({
-        cookieStoreId: ["firefox-container-personal", "firefox-container-work"],
+        cookieStoreId: ["firefox-container-1", "firefox-container-2"],
       });
 
       browser.test.assertEq(
         2,
         tabs.length,
-        "Expecting tabs for firefox-container-personal and firefox-container-work"
+        "Expecting tabs for firefox-container-1 and firefox-container-2"
       );
 
       browser.test.assertEq(
-        "firefox-container-personal",
+        "firefox-container-1",
         tabs[0].cookieStoreId,
-        "Expecting tab for firefox-container-personal cookieStoreId"
+        "Expecting tab for firefox-container-1 cookieStoreId"
       );
 
       browser.test.assertEq(
-        "firefox-container-work",
+        "firefox-container-2",
         tabs[1].cookieStoreId,
-        "Expecting tab forfirefox-container-work cookieStoreId"
+        "Expecting tab forfirefox-container-2 cookieStoreId"
       );
 
       await browser.tabs.remove([tab1.id, tab2.id, tab3.id]);
