@@ -10,9 +10,11 @@ Firefox's sidebar is the side panel, where an add-on's `sidebar_action` page
 shows: SidebarController.isOpen is a side panel that shows
 (head.sidebar_is_open()).
 
-Firefox loads the add-on with `startupReason: "APP_STARTUP"`, so that its
-sidebar doesn't open as at install: here the browser starts with the add-on
-(use_addon_manager='permanent').
+Firefox loads the add-on with `startupReason: "APP_STARTUP"` into a browser that
+runs, so that its sidebar doesn't open as at install: here the manifest's
+`open_at_install` is false for that. A browser that starts with the add-on would
+also load its first tab, and the add-on's tabs.onUpdated listener takes any tab
+for tab.html.
 """
 
 from firefox import head, head_pageAction
@@ -73,7 +75,6 @@ class OpenPanelTest(FirefoxTest):
   }''')
 
         extension = self.load_extension(
-            use_addon_manager='permanent',
             background=background_script,
             manifest={
                 'browser_action': {
@@ -84,6 +85,7 @@ class OpenPanelTest(FirefoxTest):
                 },
                 'sidebar_action': {
                     'default_panel': 'panel.html',
+                    'open_at_install': False,
                 },
             },
 

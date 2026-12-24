@@ -9503,11 +9503,6 @@ class FirefoxCaptureTabTest(FirefoxTest):
         area: await read(await browser.tabs.captureTab(tab.id, {rect, scale: 2}), corners),
       };
       await browser.tabs.setZoom(tab.id, 2);
-      // The zoom reaches a background tab's page a moment later.
-      let ratio = 0;
-      while (ratio !== 2) {
-        [ratio] = await browser.tabs.executeScript(tab.id, {code: "devicePixelRatio"});
-      }
       result.zoomed = await read(
         await browser.tabs.captureTab(tab.id, {rect, scale: 1}), corners);
       await browser.tabs.executeScript({code: "document.body.style.background = '#ff0'; 0"});
@@ -9531,6 +9526,34 @@ class FirefoxCaptureTabTest(FirefoxTest):
         self.assertEqual(result['changed']['colors'], ['255,255,0,255'])
         self.browser.close_target(active)
         self.browser.close_target(background)
+        extension.unload()
+
+    def test_zoom(self):
+        """tabs.setZoom() resolves once the page has the zoom, also in a tab
+        that was never shown (dubna#409)."""
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', '<all_urls>']},
+            background=JS("""async function background() {
+              const url = "http://example.com/background";
+              const loaded = new Promise(resolve => {
+                browser.tabs.onUpdated.addListener((id, {status}, tab) => {
+                  if (status === "complete" && tab.url === url) {
+                    resolve(id);
+                  }
+                });
+              });
+              await browser.tabs.create({url, active: false});
+              const id = await loaded;
+              const ratios = [];
+              for (const zoom of [2, 1, 2, 1]) {
+                await browser.tabs.setZoom(id, zoom);
+                ratios.push(...await browser.tabs.executeScript(id, {code: "devicePixelRatio"}));
+              }
+              await browser.tabs.remove(id);
+              browser.test.sendMessage("ratios", ratios);
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('ratios'), [2, 1, 2, 1])
         extension.unload()
 
 
@@ -11418,6 +11441,11 @@ class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
     valid_certificate = True
     ERROR = {}
 
+    routes = {
+        '/old': (302, {'Location': '/new'}, b''),
+        '/new': (200, {'Content-Type': 'text/plain'}, b'new'),
+    }
+
     def openssl(self, *args):
         return subprocess.run(['openssl', 'x509', '-in', self.certificate_file, *args],
                               check=True, capture_output=True).stdout
@@ -11481,6 +11509,45 @@ class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
         self.assertEqual(extension.await_message('info'), {'state': 'insecure'})
         self.browser.close_target(page)
         extension.unload()
+
+    def test_holding_add_on_only(self):
+        """A page's own request, which a listener matches only after its
+        redirect, has the values too. As in Firefox, only an add-on whose own
+        blocking listener has the request gets them (dubna#409)."""
+        manifest = {'permissions': ['webRequest', 'webRequestBlocking', '*://example.com/*']}
+        holder = self.load_extension(manifest=manifest, background=JS('''function background() {
+              let release;
+              browser.webRequest.onHeadersReceived.addListener(async ({requestId}) => {
+                const info = await browser.webRequest.getSecurityInfo(requestId);
+                browser.test.sendMessage("held", {requestId, info: info ?? null});
+                await new Promise(resolve => { release = resolve; });
+              }, {urls: ["https://example.com/new"]}, ["blocking"]);
+              browser.test.onMessage.addListener(() => release());
+            }'''))
+        other = self.load_extension(manifest=manifest, background=JS('''function background() {
+              browser.webRequest.onHeadersReceived.addListener(
+                () => {}, {urls: ["https://example.com/new"]});
+              browser.test.onMessage.addListener(async requestId => {
+                const info = await browser.webRequest.getSecurityInfo(requestId);
+                browser.test.sendMessage("info", info ?? null);
+              });
+            }'''))
+        holder.startup()
+        other.startup()
+        page = self.open_tab(f'https://example.com{head_mochitest.DIR}/file_sample.html')
+        page.eval("void fetch('/old').then(response => response.text())"
+                  ".then(text => { document.title = text; })")
+        held = holder.await_message('held')
+        self.assertEqual(held['info']['state'], 'secure')
+        self.assertEqual(held['info']['certificates'][0]['subject'], 'CN=example.com')
+        self.assertEqual({key: held['info'].get(key) for key in self.ERROR}, self.ERROR)
+        other.send_message(held['requestId'])
+        self.assertIsNone(other.await_message('info'))
+        holder.send_message('release')
+        wait_for(lambda: page.eval('document.title') == 'new', what='the response')
+        self.browser.close_target(page)
+        holder.unload()
+        other.unload()
 
 
 class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
