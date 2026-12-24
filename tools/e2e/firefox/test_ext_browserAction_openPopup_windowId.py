@@ -6,9 +6,7 @@ waits for the popup's page and its bubble, and closeBrowserAction() closes the
 page (head_pageAction.await_extension_panel(),
 head_browserAction.close_browser_action()). Firefox's pref
 extensions.openPopupWithoutUserGesture.enabled is on by default and has no
-equal here: openPopup() needs no user gesture. The minimized window's test runs
-on Wayland (labwc): the harness's X11 display has no window manager, so no
-window there is ever minimized.
+equal here: openPopup() needs no user gesture.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -110,26 +108,6 @@ class BrowserActionOpenPopupWindowIdTest(FirefoxTest):
         extension.await_message('done')
         extension.unload()
 
-    def test_03_browserAction_openPopup_invalid_window(self):
-        extension = self.load_extension(
-            manifest=MANIFEST,
-            background=JS('''async function() {
-      await browser.test.assertRejects(
-        browser.browserAction.openPopup({ windowId: Number.MAX_SAFE_INTEGER }),
-        /Invalid window ID/,
-        "Should throw for invalid window ID"
-      );
-      browser.test.notifyPass("invalidWindow");
-    }'''))
-
-        extension.startup()
-        extension.await_finish('invalidWindow')
-        extension.unload()
-
-
-class BrowserActionOpenPopupMinimizedTest(FirefoxTest):
-    wayland = True
-
     def test_02_browserAction_openPopup_window_minimized(self):
         extension = self.load_extension(
             manifest=MANIFEST,
@@ -147,4 +125,20 @@ class BrowserActionOpenPopupMinimizedTest(FirefoxTest):
 
         extension.startup()
         extension.await_message('done')
+        extension.unload()
+
+    def test_03_browserAction_openPopup_invalid_window(self):
+        extension = self.load_extension(
+            manifest=MANIFEST,
+            background=JS('''async function() {
+      await browser.test.assertRejects(
+        browser.browserAction.openPopup({ windowId: Number.MAX_SAFE_INTEGER }),
+        /Invalid window ID/,
+        "Should throw for invalid window ID"
+      );
+      browser.test.notifyPass("invalidWindow");
+    }'''))
+
+        extension.startup()
+        extension.await_finish('invalidWindow')
         extension.unload()
