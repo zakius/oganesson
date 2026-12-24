@@ -8,6 +8,7 @@ window, so the test presses it once for each tab. The test's own reads of
 gBrowser are the add-on's tabs.query()."""
 
 import json
+import subprocess
 
 from extension_test_utils import JS
 from firefox import head, head_tab_pages
@@ -37,6 +38,12 @@ class TabsRemoveTest(head.HttpsTest):
 
     def undo_close_tab(self, extension):
         count = sum(len(urls) for urls in self.tab_urls(extension))
+        # key() may take the window that the other one covers, whose page
+        # drops the key.
+        window = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', ' - oganesson$'],
+                                env=self.browser.env(), capture_output=True, text=True,
+                                check=True).stdout.split()[0]
+        self.browser.xdotool('windowraise', window)
         self.browser.key('ctrl+shift+t')
         wait_for(lambda: sum(len(urls) for urls in self.tab_urls(extension)) == count + 1,
                  what='the closed tab to come back')

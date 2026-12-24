@@ -287,8 +287,16 @@ TEST_API = r'''(() => {
           ours[key] = details[key];
         }
       }
-      const run = () => executeScript.apply(this, args);
-      return executeScript.call(this, ...(withTab ? [args[0]] : []), ours).then(run, run);
+      const inject = tab => {
+        const run = () => executeScript.call(this, ...tab, ...args.slice(withTab ? 1 : 0));
+        return executeScript.call(this, ...tab, ours).then(run, run);
+      };
+      if (withTab && args[0] != null) {
+        return inject([args[0]]);
+      }
+      // The tab that is active now, not once this file has run.
+      return browser.tabs.query({active: true, currentWindow: true}).then(
+        ([tab]) => inject(tab ? [tab.id] : []));
     };
   }
   // And with scripting.executeScript(): first of the add-on's files, or in a

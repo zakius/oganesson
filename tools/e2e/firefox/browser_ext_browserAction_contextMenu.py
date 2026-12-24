@@ -231,7 +231,9 @@ class BrowserActionContextMenuTest(head.ContextMenuTest):
         self.unloaded.append(extension)
 
     def in_toolbar(self):
-        return any(view.visible for view in
+        # An unpinned button stays a visible view, past the window's edge.
+        page = self.browser.wait_view('ContentsWebView').bounds
+        return any(view.visible and view.bounds['x'] < page['x'] + page['width'] for view in
                    self.browser.views('ToolbarActionView', TooltipText='Generated extension'))
 
     # Tests that if Unified Extensions is enabled, that browser actions can

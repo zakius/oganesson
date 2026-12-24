@@ -11994,6 +11994,34 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         self.assertLess(self.wait_of_blocked(page), 3000)
         extension.unload()
 
+    def test_a_slow_start_keeps_the_next_ones_wait(self):
+        """An add-on that adds its listener too late once is still waited for
+        at the browser's next start."""
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=JS("""() => {
+                const starts = Number(localStorage.starts || 0) + 1;
+                localStorage.starts = starts;
+                setTimeout(() => {
+                    chrome.webRequest.onBeforeRequest.addListener(
+                        () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
+                        ["blocking"]);
+                    chrome.test.sendMessage("added");
+                }, [0, 2500, 500][starts - 1]);
+            }"""))
+        self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        # The listener of this slow start, not the first one's.
+        extension.await_message('added')
+        extension.await_message('added')
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/allowed.svg', self.server.requests)
+        self.assertNotIn('/blocked.svg', self.server.requests)
+        extension.unload()
+
     def test_a_chrome_extension_holds_nothing(self):
         extension = self.load_extension(use_addon_manager='permanent', files={
             'manifest.json': {

@@ -50,7 +50,7 @@ class TabGroupsTest(TabsTest):
         ext1.send_message(group1['id'])
         self.compare(group1, ext1.await_message('group'), 'Ext 1 / group 1.')
         ext1.send_message(group2['id'])
-        self.is_(ext1.await_message('error'), f'No group with id: {group2["id"]}.', 'Expected error.')
+        self.is_(ext1.await_message('error'), f'No group with id: {group2["id"]}', 'Expected error.')
         ext1.unload()
 
         # Testing extension with private browsing access.
@@ -99,13 +99,13 @@ class TabGroupsTest(TabsTest):
 
       browser.test.assertThrows(
         () => browser.tabGroups.update(1e9, { color: "magenta" }),
-        /Value must be one of/,
+        /Error processing color: Invalid enumeration value "magenta"/,
         "Magenta is not a real color."
       );
 
       await browser.test.assertRejects(
         browser.tabGroups.update(1e9, { title: "blah" }),
-        "No group with id: 1000000000.",
+        "No group with id: 1000000000",
         "Invalid group id rejects."
       );
 

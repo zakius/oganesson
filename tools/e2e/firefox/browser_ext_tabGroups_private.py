@@ -1,8 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabGroups_private.js.
 
-The add-ons' code is Firefox's, with the full stop at the end of Chromium's
-error."""
+The add-ons' code is Firefox's, as it is."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -30,17 +29,17 @@ class TabGroupsPrivateTest(TabsTest):
         browser.test.assertEq("groupId", msg, "Expected message with groupId");
         await browser.test.assertRejects(
           browser.tabGroups.get(groupId),
-          `No group with id: ${groupId}.`,
+          `No group with id: ${groupId}`,
           "get() with groupId from private window should reject"
         );
         await browser.test.assertRejects(
           browser.tabGroups.update(groupId, {}),
-          `No group with id: ${groupId}.`,
+          `No group with id: ${groupId}`,
           "update() with groupId from private window should reject"
         );
         await browser.test.assertRejects(
           browser.tabGroups.move(groupId, { index: 0 }),
-          `No group with id: ${groupId}.`,
+          `No group with id: ${groupId}`,
           "move() with groupId from private window should reject"
         );
         browser.test.assertDeepEq(

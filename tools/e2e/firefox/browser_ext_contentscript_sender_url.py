@@ -51,6 +51,8 @@ class ContentScriptSenderUrlTest(FirefoxTest):
         check_image()
         page.back()
         wait_for(lambda: tab_location(page) == BROWSER_PAGE, what="the browser's page")
+        # Another process has the browser's page, and DevTools needs a session of it.
+        page = self.browser.page(BROWSER_PAGE)
         page.back(-1)  # Forward.
         check_image()
         self.browser.close_target(page)

@@ -110,17 +110,17 @@ class TabGroupsQueryTest(TabsTest):
                             background=JS('''async function background() {
       browser.test.assertThrows(
         () => browser.tabGroups.query(),
-        /No matching signature/,
+        /Incorrect argument types for tabGroups.query./,
         "tabGroups.query() requires queryInfo parameter"
       );
       browser.test.assertThrows(
         () => browser.tabGroups.query({ color: "gray" }),
-        /Error at property 'color': Value must be one of/,
+        /Error processing color: Invalid enumeration value "gray"/,
         "tabGroups.query() does not accept unrecognized color values"
       );
       browser.test.assertThrows(
         () => browser.tabGroups.query({ windowId: -3 }),
-        /Error at property 'windowId': Value must be at least -2/,
+        /Error processing windowId: Integer -3 is too small/,
         "tabGroups.query() does not accept windowId below -2"
       );
       browser.test.sendMessage("done");
