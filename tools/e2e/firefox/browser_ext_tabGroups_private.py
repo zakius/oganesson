@@ -2,8 +2,7 @@
 browser/components/extensions/test/browser/browser_ext_tabGroups_private.js.
 
 The add-ons' code is Firefox's, with the full stop at the end of Chromium's
-error, and one other order: a tab that goes from its group to a new one ends
-the old group before the new one starts."""
+error."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -87,7 +86,7 @@ class TabGroupsPrivateTest(TabsTest):
       browser.test.onMessage.addListener(async msg => {
         browser.test.assertEq("finish_and_cleanup", msg, "Expected message");
         browser.test.assertDeepEq(
-          ["onCreated", "onRemoved", "onCreated", "onMoved", "onUpdated"],
+          ["onCreated", "onCreated", "onRemoved", "onMoved", "onUpdated"],
           events,
           "Expected tabGroups events"
         );

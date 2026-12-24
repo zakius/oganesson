@@ -1,11 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_move_window_multiple.js.
 
-The add-ons' code is Firefox's. Left out: the tabs.onActivated listeners of
-the two tests that move several tabs out of a window. Firefox moves them all
-before it tells which tab is active in the old window. This browser moves
-them one by one, and the next tab becomes active each time, so its events
-name tabs that move a moment later."""
+The add-ons' code is Firefox's, but for one check: where Firefox's
+onActivated has previousTabId with the value undefined, this browser's has no
+previousTabId, so the port adds it before it compares the two."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -76,6 +74,12 @@ class TabsMoveWindowMultipleTest(TabsTest):
       let tabs = await browser.tabs.query({ windowId: win.id, active: true });
       browser.test.assertEq(win.tabs[0].id, tabs[0].id, "Tab 1 is active");
 
+      browser.tabs.onActivated.addListener(activeInfo => {
+        browser.test.fail(
+          `Unexpected onActivated: ${JSON.stringify(activeInfo)}`
+        );
+      });
+
       await browser.tabs.move([win.tabs[0].id, win.tabs[1].id], {
         windowId: destWin.id,
         index: -1,
@@ -109,6 +113,20 @@ class TabsMoveWindowMultipleTest(TabsTest):
       let tabs = await browser.tabs.query({ windowId: win.id, active: true });
       browser.test.assertEq(win.tabs[0].id, tabs[0].id, "Tab 1 is active");
 
+      let count = 0;
+      browser.tabs.onActivated.addListener(activeInfo => {
+        browser.test.assertEq(1, ++count, "Expected one onActivated event");
+        browser.test.assertDeepEq(
+          // previousTabId is documented to be undefined if the previous tab is
+          // closed. To the extension, the tab is not closed, even though we
+          // internally have closed the source tab after adoption in destWin.
+          // "previousTabId: win.tabs[0].id" would also have been reasonable.
+          { tabId: win.tabs[2].id, previousTabId: undefined, windowId: win.id },
+          { previousTabId: undefined, ...activeInfo },
+          "When two tabs move, the remaining tab is focused"
+        );
+      });
+
       browser.test.log("Moving 2 out of 3 tabs to destination window");
       await browser.tabs.move([win.tabs[0].id, win.tabs[1].id], {
         windowId: destWin.id,
@@ -124,6 +142,7 @@ class TabsMoveWindowMultipleTest(TabsTest):
 
       await browser.windows.remove(destWin.id);
       await browser.windows.remove(win.id);
+      browser.test.assertEq(1, count, "onActivated fired once");
       browser.test.notifyPass("tabs.move.all_except_one_tabs_in_window");
     }'''))
 

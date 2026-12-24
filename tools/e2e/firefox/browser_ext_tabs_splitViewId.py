@@ -4,11 +4,9 @@ browser/components/extensions/test/browser/browser_ext_tabs_splitViewId.js.
 The add-ons' code is Firefox's. Its createSplit() asks Gecko's tabbrowser, here
 it is tabs.createSplit().
 
-Three events come otherwise. A split view moves to another window as one, so
-both tabs leave (the right one first) before they arrive, where Firefox moves
-tab by tab. tabs.move() with other tabs between those of a split view first
-unsplits them, then moves. And a tab that closes may tell that it left its
-split view, which the port doesn't look at."""
+Two events come otherwise. tabs.move() with other tabs between those of a split
+view first unsplits them, then moves. And a tab that closes may tell that it
+left its split view, which the port doesn't look at."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -447,16 +445,16 @@ class TabsSplitViewIdTest(TabsTest):
       browser.test.assertDeepEq(
         [
           {
-            movedTabId: tabId1,
-            detachInfo: { oldWindowId: oldWindow.id, oldPosition: 1 },
-          },
-          {
             movedTabId: tabId0,
             detachInfo: { oldWindowId: oldWindow.id, oldPosition: 0 },
           },
           {
             movedTabId: tabId0,
             attachInfo: { newWindowId: newWindow.id, newPosition: 0 },
+          },
+          {
+            movedTabId: tabId1,
+            detachInfo: { oldWindowId: oldWindow.id, oldPosition: 0 },
           },
           {
             movedTabId: tabId1,
@@ -492,16 +490,16 @@ class TabsSplitViewIdTest(TabsTest):
         browser.test.assertDeepEq(
           [
             {
-              movedTabId: tabId1,
-              detachInfo: { oldWindowId: newWindow.id, oldPosition: 1 },
-            },
-            {
               movedTabId: tabId0,
               detachInfo: { oldWindowId: newWindow.id, oldPosition: 0 },
             },
             {
               movedTabId: tabId0,
               attachInfo: { newWindowId: newWindow2.id, newPosition: 0 },
+            },
+            {
+              movedTabId: tabId1,
+              detachInfo: { oldWindowId: newWindow.id, oldPosition: 0 },
             },
             {
               movedTabId: tabId1,
@@ -532,16 +530,16 @@ class TabsSplitViewIdTest(TabsTest):
         browser.test.assertDeepEq(
           [
             {
-              movedTabId: tabId1,
-              detachInfo: { oldWindowId: newWindow2.id, oldPosition: 1 },
-            },
-            {
               movedTabId: tabId0,
               detachInfo: { oldWindowId: newWindow2.id, oldPosition: 0 },
             },
             {
               movedTabId: tabId0,
               attachInfo: { newWindowId: newWindow.id, newPosition: 0 },
+            },
+            {
+              movedTabId: tabId1,
+              detachInfo: { oldWindowId: newWindow2.id, oldPosition: 0 },
             },
             {
               movedTabId: tabId1,

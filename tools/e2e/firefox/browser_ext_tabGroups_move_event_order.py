@@ -1,9 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabGroups_move_event_order.js.
 
-The add-ons' code is Firefox's, but for one order: a group of two tabs moves to
-another window as one here, so both tabs leave (the right one first) before
-they arrive. Firefox moves tab by tab. tabGroups.onMoved comes last in both."""
+The add-ons' code is Firefox's, as it is."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -172,9 +170,9 @@ class TabGroupsMoveEventOrderTest(TabsTest):
       await onRemovedPromise;
       browser.test.assertDeepEq(
         [
-          `tabs.onDetached:2:${tabIds[1]}`,
           `tabs.onDetached:1:${tabIds[0]}`,
           `tabs.onAttached:0:${tabIds[0]}`,
+          `tabs.onDetached:1:${tabIds[1]}`,
           `tabs.onAttached:1:${tabIds[1]}`,
           "tabGroups.onMoved",
         ],

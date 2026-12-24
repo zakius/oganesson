@@ -12363,13 +12363,135 @@ class FirefoxTabPlacesTest(FirefoxTest):
         add_on.unload()
         listener.unload()
 
+    # A group of two tabs, the left one active, goes to another window (dubna#437).
+    MOVE_TWO_TABS = """
+      const {id: from, tabs: [stays]} = await browser.windows.create({});
+      const {id: to} = await browser.windows.create({});
+      const {id: left} = await browser.tabs.create({windowId: from});
+      const {id: right} = await browser.tabs.create({windowId: from, active: false});
+      const groupId = await browser.tabs.group(
+          {tabIds: [left, right], createProperties: {windowId: from}});
+      await eventsSoFar();
+      await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+      const moved = await eventsSoFar();
+    """
+
+    def test_group_of_two_tabs_moves_tab_by_tab(self):
+        self.run_steps(self.MOVE_TWO_TABS + """
+          browser.test.assertDeepEq([
+            ["tabs.onDetached", right],
+            ["tabs.onAttached", right, 0],
+            ["tabs.onDetached", left],
+            ["tabs.onAttached", left, 0],
+            ["tabGroups.onMoved", groupId],
+            ["tabs.onActivated", stays.id, from],
+          ], moved, "the active tab moves last, then the old window has another active tab");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_chrome_extension_sees_chromiums_order_of_an_add_ons_calls(self):
+        listener = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS + """
+              chrome.test.onMessage.addListener(async () =>
+                  chrome.test.sendMessage("events", await eventsSoFar()));
+              chrome.test.sendMessage("listening");
+            }"""),
+        })
+        listener.startup()
+        listener.await_message('listening')
+        add_on = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + self.MOVE_TWO_TABS + """
+              browser.test.onMessage.addListener(async msg => {
+                if (msg === "regroup") {
+                  const group = {tabIds: right, createProperties: {windowId: to}};
+                  const first = await browser.tabs.group(group);
+                  const second = await browser.tabs.group(group);
+                  browser.test.sendMessage("regrouped", [first, second]);
+                } else {
+                  await browser.windows.remove(from);
+                  await browser.windows.remove(to);
+                  browser.test.sendMessage("closed");
+                }
+              });
+              browser.test.sendMessage("moved", {left, right, stays: stays.id, from});
+            }"""))
+        add_on.startup()
+        ids = add_on.await_message('moved')
+        listener.send_message('events')
+        events = [event for event in listener.await_message('events')
+                  if event[0].startswith('tabs.')]
+        # Without the events of the two windows and their tabs.
+        first = next(i for i, event in enumerate(events) if event[0] == 'tabs.onDetached')
+        self.assertEqual(events[first:], [
+            ['tabs.onDetached', ids['right']],
+            ['tabs.onDetached', ids['left']],
+            ['tabs.onActivated', ids['stays'], ids['from']],
+            ['tabs.onAttached', ids['left'], 0],
+            ['tabs.onAttached', ids['right'], 1]])
+
+        add_on.send_message('regroup')
+        old, new = add_on.await_message('regrouped')
+        listener.send_message('events')
+        self.assertEqual([event for event in listener.await_message('events')
+                          if event[0] in ('tabGroups.onCreated', 'tabGroups.onRemoved')],
+                         [['tabGroups.onCreated', old],
+                          ['tabGroups.onRemoved', old],
+                          ['tabGroups.onCreated', new]])
+        add_on.send_message('close')
+        add_on.await_message('closed')
+        add_on.unload()
+        listener.unload()
+
 
 class FirefoxBackgroundWaitTest(FirefoxTest):
     """A message or port to a persistent background page waits until the page
-    has loaded, as in Firefox: Chromium drops it."""
+    has loaded, as in Firefox: Chromium drops it. As in Firefox the wait ends
+    at the page's DOMContentLoaded, also for an event page (dubna#437)."""
+
+    slow_image = threading.Event()
+
+    def image(headers):
+        def body():
+            FirefoxBackgroundWaitTest.slow_image.wait(120)
+            yield b''
+        return 200, {'Cache-Control': 'no-cache', 'Content-Type': 'image/png'}, body()
 
     hosts = ('example.com',)
-    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>example</title>')}
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>example</title>'),
+              '/slow.png': image}
+
+    def test_image_that_never_loads(self):
+        self.addCleanup(self.slow_image.set)
+        for persistent in (True, False):
+            with self.subTest(persistent=persistent):
+                extension = self.load_extension(
+                    manifest={'background': {'scripts': ['background.js'],
+                                             'persistent': persistent}},
+                    files={
+                        'background.js': JS(r"""function() {
+    const image = new Image();
+    image.src = "http://example.com/slow.png";
+    browser.runtime.onMessage.addListener(
+        async message => `${message} ${document.readyState}`);
+    browser.test.sendMessage("listening");
+  }"""),
+                        'page.html': '<!doctype html><script src="page.js"></script>',
+                        'page.js': JS(r"""async function() {
+    browser.test.sendMessage("answer", await browser.runtime.sendMessage("message").catch(String));
+  }"""),
+                    })
+                extension.startup()
+                extension.await_message('listening')
+                page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+                # Not "complete": the background page still waits for its image.
+                self.assertEqual(extension.await_message('answer'), 'message interactive')
+                self.browser.close_target(page)
+                extension.unload()
 
     def test_slow_background(self):
         # The content script runs in the open tab as soon as the add-on loads.
