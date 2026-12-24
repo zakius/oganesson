@@ -12617,6 +12617,42 @@ class FirefoxBackgroundWaitTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxAboutBlankScriptTest(FirefoxTest):
+    """A content script in a new tab's about:blank finds a finished document, whatever its run_at
+    is, and imports a web-accessible module of its add-on. A web page's sandboxed frame still
+    can't load the module unless the entry matches the page. All as in Firefox 162."""
+
+    def test_document_and_import(self):
+        scripts = [{'matches': ['http://*/*', 'https://*/*'], 'match_about_blank': True,
+                    'js': [f'{run_at}.js'], 'run_at': run_at}
+                   for run_at in ('document_start', 'document_end', 'document_idle')]
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'content_scripts': scripts,
+                      'host_permissions': ['<all_urls>'],
+                      'web_accessible_resources': [
+                          {'resources': ['module.js'], 'matches': ['<all_urls>']},
+                          {'resources': ['one-site.js'], 'matches': ['https://one.example/*']}]},
+            files={
+                'module.js': 'export const x = 1;',
+                'one-site.js': 'export const x = 1;',
+                **{script['js'][0]: JS(r"""async function() {
+    let loaded = 0;
+    document.addEventListener("DOMContentLoaded", () => { loaded++; });
+    const head = document.getElementsByTagName("head").length;
+    const module = await import(browser.runtime.getURL("module.js"));
+    const other = await import(browser.runtime.getURL("one-site.js")).then(
+      () => "loaded", () => "refused");
+    await new Promise(done => setTimeout(done, 200));
+    browser.test.sendMessage("RUN_AT", {head, loaded, x: module.x, other});
+  }""".replace('RUN_AT', script['run_at'])) for script in scripts}})
+        extension.startup()
+        self.open_tab('about:blank')
+        for script in scripts:
+            self.assertEqual(extension.await_message(script['run_at']),
+                             {'head': 1, 'loaded': 0, 'x': 1, 'other': 'refused'},
+                             script['run_at'])
+
+
 class FirefoxSenderWindowTest(FirefoxTest):
     """The popup of an add-on in a private window sends a message to two other
     add-ons: only the one that the user allowed in private windows learns the
