@@ -8708,6 +8708,8 @@ class FirefoxPopupCloseTest(FirefoxTest):
         })()""")
         self.browser.key('Escape')
         head_pageAction.wait_popup_hidden(self, extension)
+        # A browser that is crashing can't open a page.
+        self.browser.new_tab('about:blank')
         self.assertIsNone(self.browser.proc.poll(), 'the browser is still running')
 
 
@@ -11085,6 +11087,18 @@ class FirefoxNavigatorTest(FirefoxTest):
         chromium = tab.eval('navigator.userAgent')
         self.assertIn(' Chrome/', chromium)
         self.assertEqual(extension.await_message('content'), chromium)
+
+    def test_ublock_origin_keeps_chromiums(self):
+        """uBlock Origin tells Firefox by its pages' moz-extension: address, and
+        reads Chromium's version from the user agent when they have none."""
+        extension = self.load_extension(
+            manifest={'browser_specific_settings': {'gecko': {'id': 'uBlock0@raymondhill.net'}}},
+            background=JS("""() => browser.test.sendMessage("navigator",
+                [navigator.userAgent, navigator.vendor, "userAgentData" in navigator])"""))
+        extension.startup()
+        tab = self.browser.new_tab('about:blank')
+        self.assertEqual(extension.await_message('navigator'),
+                         [*tab.eval('[navigator.userAgent, navigator.vendor]'), True])
         self.assertEqual(found['frame'], chromium)
         for path in ('/page', '/frame', '/from-page', '/from-worker'):
             self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
@@ -12203,6 +12217,34 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         extension.await_message('added')
         extension.unload()
 
+    def test_a_listener_added_much_too_late_is_not_waited_for(self):
+        """A listener that the add-on adds more than 20 s after the browser's
+        start isn't one of its start: the next start holds no request for it."""
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=JS("""() => {
+                const starts = Number(localStorage.starts || 0) + 1;
+                localStorage.starts = starts;
+                setTimeout(() => {
+                    chrome.webRequest.onBeforeRequest.addListener(
+                        () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
+                        ["blocking"]);
+                    chrome.test.sendMessage("added");
+                }, [0, 22000, 3000][starts - 1]);
+            }"""))
+        self.early_page(extension)
+        extension.await_message('added')
+        extension.await_message('added')
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/blocked.svg', self.server.requests)
+        # A request that waits does so for a second.
+        self.assertLess(self.wait_of_blocked(page), 950)
+        extension.await_message('added')
+        extension.unload()
+
     def test_a_chrome_extension_holds_nothing(self):
         extension = self.load_extension(use_addon_manager='permanent', files={
             'manifest.json': {
@@ -12818,8 +12860,7 @@ class FirefoxBackgroundWaitTest(FirefoxTest):
 
 class FirefoxAboutBlankScriptTest(FirefoxTest):
     """A content script in a new tab's about:blank finds a finished document, whatever its run_at
-    is, and imports a web-accessible module of its add-on. A web page's sandboxed frame still
-    can't load the module unless the entry matches the page. All as in Firefox 162."""
+    is, and imports a web-accessible module of its add-on, as in Firefox 162."""
 
     def test_document_and_import(self):
         scripts = [{'matches': ['http://*/*', 'https://*/*'], 'match_about_blank': True,
