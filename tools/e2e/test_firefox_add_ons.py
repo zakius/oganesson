@@ -1098,6 +1098,42 @@ class FirefoxDownloadsUserAgentTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxTimesAndTextsTest(FirefoxTest):
+    """Small differences from Chromium's APIs that Firefox's own tests don't
+    check (dubna#431): a closed tab's lastModified is in milliseconds, an
+    omnibox description is plain text, and history takes a Date."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_times_and_texts(self):
+        self.browser.close_target(self.open_tab('http://example.com/'))
+        extension = self.load_extension(
+            manifest={'permissions': ['sessions', 'history'], 'omnibox': {'keyword': 'fxt'}},
+            background=JS("""async function background() {
+              const [{lastModified}] = await browser.sessions.getRecentlyClosed();
+              browser.test.assertTrue(Math.abs(Date.now() - lastModified) < 600_000,
+                                      `lastModified is in milliseconds: ${lastModified}`);
+
+              // As XML, this text is an error that the call throws.
+              await browser.omnibox.setDefaultSuggestion({description: "Q&A <1>"});
+
+              const visitTime = new Date(Date.now() - 60_000);
+              const url = "http://example.com/added";
+              await browser.history.addUrl({url, title: "added", visitTime});
+              const found = await browser.history.search(
+                  {text: "added", startTime: visitTime, endTime: visitTime.toISOString()});
+              browser.test.assertDeepEq(
+                  [[url, "added", visitTime.getTime()]],
+                  found.map(item => [item.url, item.title, item.lastVisitTime]),
+                  "the visit is there with its title and time");
+              browser.test.notifyPass("times-and-texts");
+            }"""))
+        extension.startup()
+        extension.await_finish('times-and-texts')
+        extension.unload()
+
+
 class FirefoxDownloadsAtOnceTest(FirefoxTest):
     """A Firefox add-on's download exists before the server answers, and
     follows what the add-on or the server then does (dubna#359)."""
