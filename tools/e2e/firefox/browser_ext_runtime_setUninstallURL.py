@@ -3,10 +3,7 @@ browser/components/extensions/test/browser/browser_ext_runtime_setUninstallURL.j
 
 The add-ons' code is Firefox's, as it is. Where Firefox's test counts on
 BrowserTestUtils to complain about a tab that opens, the port compares the tabs
-a second after the add-on is gone.
-
-Left out: test_setuninstall_null_url. This browser's setUninstallURL() takes a
-string only."""
+a second after the add-on is gone."""
 
 import time
 
@@ -31,6 +28,11 @@ BADARGS_BACKGROUND = JS(r'''async function background() {
 
 EMPTY_URL_BACKGROUND = JS(r'''async function backgroundScript() {
   await browser.runtime.setUninstallURL("");
+  browser.tabs.create({ url: "http://example.com/addon_loaded" });
+}''')
+
+NULL_URL_BACKGROUND = JS(r'''async function backgroundScript() {
+  await browser.runtime.setUninstallURL(null);
   browser.tabs.create({ url: "http://example.com/addon_loaded" });
 }''')
 
@@ -75,7 +77,15 @@ class RuntimeSetUninstallURLTest(FirefoxTest):
     # empty string is equivalent to not setting an uninstall URL
     # (i.e., no new tab is opened upon uninstall)
     def test_02_setuninstall_empty_url(self):
-        extension = self.install('test_uinstallurl2@tests.mozilla.org', EMPTY_URL_BACKGROUND)
+        self.check_no_uninstall_tab('test_uinstallurl2@tests.mozilla.org', EMPTY_URL_BACKGROUND)
+
+    # Test the documented behavior of setUninstallURL() that passing a null
+    # value is equivalent to not setting an uninstall URL
+    def test_04_setuninstall_null_url(self):
+        self.check_no_uninstall_tab('test_uinstallurl2@tests.mozilla.org', NULL_URL_BACKGROUND)
+
+    def check_no_uninstall_tab(self, id_, background):
+        extension = self.install(id_, background)
 
         def tabs():
             return sorted(target['id'] for target in self.browser.targets()

@@ -67,6 +67,8 @@ CALLS = {
         "chrome.contextMenus.create({id: 'b', title: 'b', contexts: ['password']})",
     'browserAction.setTitle null': 'chrome.browserAction.setTitle({title: null})',
     'browserAction.setTitle windowId': "chrome.browserAction.setTitle({title: 'x', windowId: -2})",
+    'runtime.setUninstallURL null': 'chrome.runtime.setUninstallURL(null)',
+    'extension.getViews sidebar': "chrome.extension.getViews({type: 'sidebar'})",
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
     'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',

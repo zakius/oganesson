@@ -4,9 +4,8 @@ browser/components/extensions/test/browser/browser_ext_runtime_openOptionsPage.j
 The add-ons' code is Firefox's, as it is.
 
 Left out: run_test_inline_options. This browser shows an options page without
-open_in_tab in a dialog of chrome://extensions, and that page isn't a tab's to
-the add-on: a message from it has no sender.tab, and extension.getViews()
-doesn't give it for the type "tab" or a windowId."""
+open_in_tab in a dialog of chrome://extensions, and extension.getViews()
+doesn't give that page for the type "tab" or a windowId."""
 
 from extension_test_utils import JS, FirefoxTest
 

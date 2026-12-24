@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_runtime_getContexts.html.
 
-The add-on's code is Firefox's. Left out: the popup's windowId, which is its
-window's in Firefox. Chromium gives -1."""
+The add-on's code is Firefox's, as it is."""
 
 from extension_test_utils import JS
 from firefox.head_mochitest import MochitestTest
@@ -42,6 +41,11 @@ GENERIC_CHECKER = JS(r'''function genericChecker() {
         );
         browser.test.assertEq(0, tabContext.frameId, "tab context has the expected (top level) frameId");
         browser.test.assertEq(tabPartialContext.documentId, tabContext.documentId, "tab context has the expected documentId");
+        browser.test.assertEq(
+          tabContext.windowId,
+          popupContext.windowId,
+          "Popup and tab expected to have the same windowId"
+        );
         browser.test.assertEq(-1, popupContext.tabId, "popup context has the expected tabId");
         browser.test.assertEq(0, popupContext.frameId, "popup context has the expected (top level) frameId");
         browser.test.assertEq("POPUP", popupContext.contextType, "Got expected popup context type");

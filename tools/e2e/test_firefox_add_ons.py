@@ -12249,5 +12249,99 @@ class FirefoxTabPlacesTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxBackgroundWaitTest(FirefoxTest):
+    """A message or port to a persistent background page waits until the page
+    has loaded, as in Firefox: Chromium drops it."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>example</title>')}
+
+    def test_slow_background(self):
+        # The content script runs in the open tab as soon as the add-on loads.
+        tab = self.open_tab('http://example.com/')
+        self.addCleanup(self.browser.close_target, tab)
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            background=JS(r"""function() {
+    const end = Date.now() + 3000;
+    while (Date.now() < end) {}
+    browser.runtime.onMessage.addListener(async message => `${message} pong`);
+    browser.runtime.onConnect.addListener(port => {
+      port.onMessage.addListener(message => port.postMessage(`${message} pong`));
+    });
+    browser.test.sendMessage("listening", Date.now());
+  }"""),
+            files={'content.js': JS(r"""async function() {
+    const sent = Date.now();
+    const ported = new Promise(resolve => {
+      const port = browser.runtime.connect();
+      port.onMessage.addListener(resolve);
+      port.onDisconnect.addListener(() => resolve("disconnected"));
+      port.postMessage("port");
+    });
+    const answer = await browser.runtime.sendMessage("message").catch(String);
+    browser.test.sendMessage("answers", {sent, answers: [answer, await ported]});
+  }""")})
+        extension.startup()
+        found = extension.await_message('answers')
+        self.assertEqual(found['answers'], ['message pong', 'port pong'])
+        self.assertLess(found['sent'], extension.await_message('listening'))
+        extension.unload()
+
+
+class FirefoxSenderWindowTest(FirefoxTest):
+    """The popup of an add-on in a private window sends a message to two other
+    add-ons: only the one that the user allowed in private windows learns the
+    window's ID. The popup is a page of the normal profile, so the message
+    reaches both."""
+
+    def receiver(self, gecko_id, incognito_override=None):
+        extension = self.load_extension(
+            manifest={'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            incognito_override=incognito_override,
+            background=JS(r"""function() {
+    browser.runtime.onMessageExternal.addListener((message, sender) => {
+      browser.test.sendMessage("sender", {
+        windowId: "windowId" in sender ? sender.windowId : null,
+        tab: "tab" in sender,
+      });
+    });
+  }"""))
+        extension.startup()
+        return extension
+
+    def test_private_window(self):
+        allowed = self.receiver('allowed@tests.oganesson', incognito_override='spanning')
+        denied = self.receiver('denied@tests.oganesson')
+        window = head.window_of(self, head.open_private_window(self))
+        sender = self.load_extension(
+            manifest={'browser_action': {'default_popup': 'popup.html'}},
+            incognito_override='spanning',
+            background='',
+            files={
+                'popup.html': '<!doctype html><script src="popup.js"></script>',
+                'popup.js': JS(r"""async function() {
+    for (const id of ["allowed@tests.oganesson", "denied@tests.oganesson"]) {
+      await browser.runtime.sendMessage(id, "hello").catch(() => {});
+    }
+    browser.test.sendMessage("sent");
+  }"""),
+            })
+        sender.startup()
+        background = self.browser.extension_background(sender.id)
+        private_id = background.eval('browser.windows.getAll().then('
+                                     'all => all.find(({incognito}) => incognito).id)')
+        background.close()
+        head_browserAction.open_browser_action_in(self, sender, private_id)
+        sender.await_message('sent')
+        self.assertEqual(allowed.await_message('sender'), {'windowId': private_id, 'tab': False})
+        self.assertEqual(denied.await_message('sender'), {'windowId': None, 'tab': False})
+        head_browserAction.close_browser_action(self, sender)
+        head.close_window(self, window)
+        for extension in (sender, allowed, denied):
+            extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
