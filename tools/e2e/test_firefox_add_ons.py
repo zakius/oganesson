@@ -9174,13 +9174,14 @@ class FirefoxStorageBlobTest(FirefoxTest):
     Blobs and Files, with their type, name and lastModified (dubna#442)."""
 
     hosts = ('example.com',)
-    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>page</p>')}
+    routes = {path: (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>page</p>')
+              for path in ('/', '/closing')}
 
     # The picture is large enough that the browser asks the renderer for its
     # bytes, where a small Blob's come with it.
     VALUES = r"""
-        const picture = seed => new Blob(
-            [Uint8Array.from({length: 300000}, (_, i) => (i * 7 + seed) % 251)], {type: "image/png"});
+        const picture = (seed, length = 300000) => new Blob(
+            [Uint8Array.from({length}, (_, i) => (i * 7 + seed) % 251)], {type: "image/png"});
         const items = () => ({
           picture: picture(1),
           nested: {
@@ -9205,12 +9206,13 @@ class FirefoxStorageBlobTest(FirefoxTest):
         });
     """
 
-    def load(self, **options):
+    def load(self, permissions=('storage',), **options):
         extension = self.load_extension(
             manifest={
-                'permissions': ['storage'],
+                'permissions': list(permissions),
                 'browser_specific_settings': {'gecko': {'id': 'storage-blob@oganesson.test'}},
-                'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['content.js']}],
+                'content_scripts': [{'matches': ['http://example.com/'], 'js': ['content.js']},
+                                    {'matches': ['http://example.com/closing'], 'js': ['closing-tab.js']}],
             },
             background=self.VALUES,
             files={
@@ -9225,6 +9227,10 @@ class FirefoxStorageBlobTest(FirefoxTest):
                 'closing.js': self.VALUES + """
                     browser.storage.local.set({first: picture(2)});
                     browser.storage.local.set({second: picture(3)});
+                    window.close();""",
+                # Nothing else keeps this page's process.
+                'closing-tab.js': self.VALUES + """
+                    browser.storage.local.set({large: picture(7, 5000000)});
                     window.close();""",
             },
             **options)
@@ -9307,7 +9313,7 @@ class FirefoxStorageBlobTest(FirefoxTest):
                   const stored = await browser.storage[area].get();
                   errors[area] = [await set, stored];
                 }
-                // Within a set()'s limit, over storage.local's quota.
+                // Over storage.local's quota, which counts the base64.
                 errors.quota = await browser.storage.local.set(
                     {large: new Blob([new Uint8Array(12 * 1024 * 1024)])}).catch(e => e.message);
                 return errors;
@@ -9320,6 +9326,24 @@ class FirefoxStorageBlobTest(FirefoxTest):
             'session': [error % 'session', {'kept': 1}],
             'quota': error % 'local',
         })
+        extension.unload()
+
+    def test_unlimited_storage(self):
+        extension = self.load(permissions=('storage', 'unlimitedStorage'))
+        background = self.browser.extension_background(extension.id)
+        try:
+            used, error = background.eval("""(async () => {
+                const area = browser.storage.local;
+                await area.set({large: new Blob([new Uint8Array(12 * 1024 * 1024)])});
+                return [
+                  await area.getBytesInUse("large"),
+                  await area.set({large: new Blob([new Uint8Array(64 * 1024 * 1024 + 1)])}).catch(e => e.message),
+                ];
+            })()""")
+        finally:
+            background.close()
+        self.assertGreaterEqual(used, 12 * 1024 * 1024)
+        self.assertEqual(error, 'QuotaExceededError: storage.local API call exceeded its quota limitations.')
         extension.unload()
 
     def test_after_restart(self):
@@ -9361,12 +9385,31 @@ class FirefoxStorageBlobTest(FirefoxTest):
             wait_for(lambda: background.eval(
                 'browser.storage.local.get().then(found => Object.keys(found).length)') == 2,
                 what='what the closed page stored')
+            wait_for(lambda: not any(target['url'].endswith('/closing.html')
+                                     for target in self.browser.targets()), what='the page to close')
             found, expected = background.eval("""(async () => {
                 const {first, second} = await browser.storage.local.get();
                 return [[await describeBlob(first), await describeBlob(second)],
                         [await describeBlob(picture(2)), await describeBlob(picture(3))]];
             })()""")
             self.assertEqual(found, expected)
+        finally:
+            background.close()
+        extension.unload()
+
+    def test_tab_that_closes(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            background.eval('void browser.tabs.create({url: "http://example.com/closing"})')
+            wait_for(lambda: background.eval(
+                'browser.storage.local.get().then(found => Object.keys(found))') == ['large'],
+                what='what the closed tab stored')
+            wait_for(lambda: not any(target['url'].endswith('/closing')
+                                     for target in self.browser.targets()), what='the tab to close')
+            self.assertEqual(*background.eval("""(async () => [
+                await describeBlob((await browser.storage.local.get()).large),
+                await describeBlob(picture(7, 5000000))])()"""))
         finally:
             background.close()
         extension.unload()
