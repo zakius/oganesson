@@ -201,6 +201,7 @@ find "$_out_dir" -maxdepth 1 -name '*.manifest' ! -name "$version.manifest" -del
 # Firefox Sync's Rust library, loaded by the browser from its folder: before
 # build.py's targets, as the installer's payload includes it.
 bash /oganesson/windows/build-sync-lib.sh "$_src_dir" "$_out_dir"
+# Without build.py's chromedriver: no package has it and no test runs it.
 python3 third_party/depot_tools/autoninja.py -C "$_out_dir" "${jobs[@]}" \
-    chrome chromedriver setup mini_installer
+    chrome setup mini_installer
 bash /oganesson/windows/package.sh "$_out_dir" /work/dl/windows
