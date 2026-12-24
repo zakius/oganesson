@@ -61,7 +61,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'runtime.onPerformanceWarning', 'runtime.OnPerformanceWarningCategory',
            'declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES',
            'tabs.UpdatePropertyName', 'bookmarks.BookmarkTreeNodeType', 'extensionTypes', 'types',
-           'webRequest.OnBeforeRequestOptions.REQUESTBODY', 'windows.WindowState.DOCKED']
+           'webRequest.OnBeforeRequestOptions.REQUESTBODY', 'windows.WindowState.DOCKED',
+           'declarativeNetRequest.ResourceType.JSON']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {

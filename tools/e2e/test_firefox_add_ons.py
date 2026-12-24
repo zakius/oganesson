@@ -12818,6 +12818,149 @@ class FirefoxRequestMethodsTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxResourceTypesTest(FirefoxTest):
+    """A Firefox add-on's declarativeNetRequest rules may name Firefox's
+    resource types (dubna#447), in static, dynamic and session rules, and after
+    a restart. They match the requests that webRequest gives those types here:
+    a JSON module is "json" and no "script", "imageset" is an image, "beacon" a
+    ping, and no request has the others. A Chrome extension keeps Chromium's
+    list, where a JSON module is a script."""
+
+    hosts = ('example.com',)
+    PATHS = ('/static', '/scripts', '/excluded', '/none', '/any', '/session', '/set')
+    KINDS = {
+        'json': ('application/json', b'{}'),
+        'js': ('text/javascript', b'export default 1;'),
+        'svg': ('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'),
+    }
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'}, b"""<!doctype html><script>
+            const loads = {
+              json: url => import(url, {with: {type: "json"}}),
+              js: url => import(url),
+              svg: url => new Promise((resolve, reject) => {
+                const image = new Image();
+                image.onload = resolve;
+                image.onerror = reject;
+                image.srcset = url;
+              }),
+            };
+            // The kinds that don't load, by path.
+            async function blocked(paths) {
+              const result = {};
+              for (const path of paths) {
+                result[path] = [];
+                for (const [kind, load] of Object.entries(loads)) {
+                  await load(`${path}.${kind}`).catch(() => result[path].push(kind));
+                }
+              }
+              return result;
+            }</script>"""),
+        **{f'{path}.{kind}': (200, {'Content-Type': mime, 'Cache-Control': 'no-store'}, body)
+           for path in PATHS for kind, (mime, body) in KINDS.items()},
+    }
+    ID = 'resource-types@test-extension'
+    MANIFEST = FirefoxRequestMethodsTest.MANIFEST
+    BACKGROUND = FirefoxRequestMethodsTest.BACKGROUND
+    call = FirefoxRequestMethodsTest.call
+    BLOCK = {'type': 'block'}
+    STATIC_RULES = [
+        {'id': 1, 'action': BLOCK, 'condition': {'urlFilter': '/static', 'resourceTypes': ['json']}},
+    ]
+    DYNAMIC_RULES = [
+        {'id': 11, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/scripts', 'resourceTypes': ['script']}},
+        {'id': 12, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/excluded', 'excludedResourceTypes': ['json', 'xslt']}},
+        {'id': 13, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/none',
+                       'resourceTypes': ['object_subrequest', 'speculative', 'web_manifest',
+                                         'xml_dtd', 'xslt']}},
+        {'id': 14, 'priority': 1, 'action': BLOCK, 'condition': {'urlFilter': '/any'}},
+        {'id': 15, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/beacon', 'resourceTypes': ['beacon']}},
+    ]
+    SESSION_RULES = [
+        {'id': 21, 'priority': 1, 'action': BLOCK,
+         'condition': {'regexFilter': '/sess', 'resourceTypes': ['json']}},
+        # No overlap, though an "imageset" request is an "image" here.
+        {'id': 22, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/set', 'resourceTypes': ['imageset'],
+                       'excludedResourceTypes': ['image']}},
+    ]
+
+    def blocked(self):
+        page = self.open_tab('http://example.com/page')
+        self.addCleanup(self.browser.close_target, page)
+        return page.eval(f'blocked({json.dumps(self.PATHS)})')
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', background=self.BACKGROUND,
+            manifest={**self.MANIFEST, 'browser_specific_settings': {'gecko': {'id': self.ID}}},
+            files={'static.json': self.STATIC_RULES})
+        extension.startup()
+        extension.await_message('ready')
+        self.assertIsNone(self.call(extension, 'updateDynamicRules',
+                                    {'addRules': self.DYNAMIC_RULES}))
+        self.assertIsNone(self.call(extension, 'updateSessionRules',
+                                    {'addRules': self.SESSION_RULES}))
+        self.assertEqual(self.call(extension, 'getDynamicRules'), self.DYNAMIC_RULES)
+        self.assertEqual(self.call(extension, 'getSessionRules'), self.SESSION_RULES)
+        self.assertEqual(self.call(extension, 'updateSessionRules', {'addRules': [
+            {'id': 23, 'action': self.BLOCK,
+             'condition': {'resourceTypes': ['json'], 'excludedResourceTypes': ['json']}}]}),
+            'error')
+        blocked = {
+            '/static': ['json'],
+            '/scripts': ['js'],
+            '/excluded': ['js', 'svg'],
+            '/none': [],
+            '/any': ['json', 'js', 'svg'],
+            '/session': ['json'],
+            '/set': ['svg'],
+        }
+        self.assertEqual(self.blocked(), blocked)
+        for path, type_name, rules in (
+                ('/static', 'json', [1]), ('/static', 'script', []),
+                ('/scripts', 'json', []), ('/scripts', 'script', [11]),
+                ('/excluded', 'json', []), ('/excluded', 'main_frame', [12]),
+                ('/none', 'xslt', [13]), ('/none', 'stylesheet', []), ('/none', 'other', []),
+                ('/any', 'main_frame', []), ('/any', 'json', [14]), ('/any', 'web_manifest', [14]),
+                ('/beacon', 'beacon', [15]), ('/beacon', 'image', []),
+                ('/session', 'json', [21]), ('/set', 'imageset', [22])):
+            outcome = self.call(extension, 'testMatchOutcome',
+                                {'url': f'http://example.com{path}', 'type': type_name})
+            self.assertEqual([rule['ruleId'] for rule in outcome['matchedRules']], rules,
+                             (path, type_name))
+
+        self.restart_from_profile()
+        extension.wakeup_background()
+        extension.await_message('ready')
+        self.assertEqual(self.call(extension, 'getDynamicRules'), self.DYNAMIC_RULES)
+        self.assertEqual(self.blocked(), {**blocked, '/session': [], '/set': []})
+        extension.unload()
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+            'static.json': self.STATIC_RULES,
+        })
+        extension.startup()
+        extension.await_message('ready')
+        self.assertEqual(self.call(extension, 'updateDynamicRules',
+                                   {'addRules': self.DYNAMIC_RULES}), 'error')
+        self.assertEqual(self.call(extension, 'testMatchOutcome',
+                                   {'url': 'http://example.com/', 'type': 'json'}), 'error')
+        self.assertIsNone(self.call(extension, 'updateDynamicRules',
+                                    {'addRules': self.DYNAMIC_RULES[:1]}))
+        self.assertEqual(self.blocked(),
+                         {**{path: [] for path in self.PATHS}, '/scripts': ['json', 'js']})
+        extension.unload()
+
+
 class FirefoxLoginHeadersTest(FirefoxTest):
     """onBeforeSendHeaders comes again for the request with an add-on's login,
     as in Firefox. The headers have gone by then, so an answer that changes
@@ -13576,6 +13719,9 @@ class FirefoxEnumsTest(FirefoxTest):
         'browserSettings.ContextMenuMouseEvent': 'mouseup mousedown',
         'browserSettings.ColorManagementMode': 'off full tagged_only',
         'cookies.OnChangedCause': 'evicted expired explicit expired_overwrite overwrite',
+        'declarativeNetRequest.ResourceType': """main_frame sub_frame stylesheet script image object
+            object_subrequest xmlhttprequest xslt ping beacon xml_dtd font media websocket
+            csp_report imageset web_manifest speculative json other""",
         'declarativeNetRequest.UnsupportedRegexReason': 'syntaxError memoryLimitExceeded',
         'downloads.FilenameConflictAction': 'uniquify overwrite prompt',
         'downloads.InterruptReason': 'FILE_FAILED USER_CANCELED CRASH',
