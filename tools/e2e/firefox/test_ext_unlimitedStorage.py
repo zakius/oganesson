@@ -1,5 +1,6 @@
 """Port of Firefox's
-toolkit/components/extensions/test/xpcshell/test_ext_unlimitedStorage.js.
+toolkit/components/extensions/test/xpcshell/test_ext_unlimitedStorage.js and
+toolkit/components/extensions/test/mochitest/test_ext_unlimitedStorage.html.
 
 The add-on's code is Firefox's, as it is. An update is the add-on loaded again
 with the same ID (extension_test_utils.Extension.startup()).
@@ -7,7 +8,10 @@ with the same ID (extension_test_utils.Extension.startup()).
 Left out: Firefox's site permissions "WebExtensions-unlimitedStorage" and
 "persistent-storage", Gecko internals. That is all that
 test_unlimitedStorage_restored_on_app_startup and
-test_unlimitedStorage_origin_attributes check.
+test_unlimitedStorage_origin_attributes check. The mochitest runs its add-on
+twice, for storage.local before and after its move to IndexedDB, which Chromium
+doesn't have, so it runs once here, and navigator.storage.persisted() stands for
+Firefox's own question whether the storage is persistent.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -73,3 +77,48 @@ class UnlimitedStorageTest(FirefoxTest):
 
         updated.unload()
         extension.unload(check=False)
+
+    def test_02_background_storage_persist(self):
+        extension = self.load_extension(
+            background=JS('''async function background() {
+      const PROMISE_RACE_TIMEOUT = 8000;
+
+      await browser.storage.local.set({testkey: "testvalue"});
+      await browser.test.sendMessage("storage-local-called");
+
+      const requestStoragePersist = async () => {
+        const persistAllowed = await navigator.storage.persist();
+        if (!persistAllowed) {
+          throw new Error("navigator.storage.persist() has been denied");
+        }
+      };
+
+      await Promise.race([
+        requestStoragePersist(),
+        new Promise((resolve, reject) => {
+          setTimeout(() => {
+            reject(new Error("Timeout opening persistent db from background page"));
+          }, PROMISE_RACE_TIMEOUT);
+        }),
+      ]).then(
+        async () => {
+          browser.test.assertTrue(
+            await navigator.storage.persisted(),
+            "Got the expected persist status for the storagePrincipal"
+          );
+          browser.test.notifyPass("indexeddb-storagePersistent-unlimitedStorage-done");
+        },
+        (error) => {
+          browser.test.fail(`error while testing persistent IndexedDB storage: ${error}`);
+          browser.test.notifyFail("indexeddb-storagePersistent-unlimitedStorage-done");
+        }
+      );
+    }'''),
+            manifest={
+                'permissions': ['storage', 'unlimitedStorage'],
+                'browser_specific_settings': {'gecko': {'id': 'test-storagePersist@mozilla'}},
+            })
+        extension.startup()
+        extension.await_message('storage-local-called')
+        extension.await_finish('indexeddb-storagePersistent-unlimitedStorage-done')
+        extension.unload()

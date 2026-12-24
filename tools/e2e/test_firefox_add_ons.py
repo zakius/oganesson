@@ -12420,5 +12420,54 @@ class FirefoxSenderWindowTest(FirefoxTest):
             extension.unload()
 
 
+
+class FirefoxSendResponseTest(FirefoxTest):
+    """Each runtime.onMessage listener has its own sendResponse(), which
+    answers later only when its listener returned true."""
+
+    def answer(self, listeners):
+        extension = self.load_extension(
+            background=JS(listeners),
+            files={
+                'page.html': '<!doctype html><script src="page.js"></script>',
+                'page.js': JS(r"""async function() {
+    browser.test.sendMessage("answer", await browser.runtime.sendMessage("hello") ?? null);
+  }"""),
+            })
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        answer = extension.await_message('answer')
+        self.browser.close_target(page)
+        extension.unload()
+        return answer
+
+    def test_late_answer_of_another_listener(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      setTimeout(() => sendResponse("returned nothing"), 0);
+    });
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      setTimeout(() => sendResponse("returned true"), 200);
+      return true;
+    });
+  }"""), 'returned true')
+
+    def test_promise_answers(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
+      sendResponse("sendResponse");
+      return "promise";
+    });
+  }"""), 'promise')
+
+    def test_answer_before_the_return(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      sendResponse("first");
+      sendResponse("second");
+    });
+  }"""), 'first')
+
+
 if __name__ == '__main__':
     unittest.main()
