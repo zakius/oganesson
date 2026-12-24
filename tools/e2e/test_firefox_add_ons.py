@@ -12053,5 +12053,40 @@ class FirefoxLoginHeadersTest(FirefoxTest):
         extension.unload()
 
 
+
+class FirefoxLateRequestDetailsTest(FirefoxTest):
+    """An add-on that listens to a request's end alone gets originUrl and the
+    rest too: they are made for the first event that one of its listeners
+    matches (dubna#427)."""
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!doctype html><link rel="icon" href="data:,"><p>page'),
+        '/data': (200, {'Content-Type': 'text/plain'}, b'data'),
+    }
+
+    def test_details_at_the_end(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', '*://example.com/*']},
+            background=JS(r"""function() {
+    browser.webRequest.onCompleted.addListener(
+      details => browser.test.sendMessage("completed", details),
+      {urls: ["*://example.com/data"], types: ["xmlhttprequest"]});
+  }"""))
+        extension.startup()
+        tab = self.open_tab('http://example.com/page')
+        self.addCleanup(self.browser.close_target, tab)
+        tab.eval('fetch("/data").then(response => response.text())')
+        details = extension.await_message('completed')
+        page = 'http://example.com/page'
+        self.assertEqual((details['originUrl'], details['documentUrl']), (page, page))
+        self.assertEqual((details['type'], details['cookieStoreId'], details['incognito'],
+                          details['thirdParty'], details['frameAncestors']),
+                         ('xmlhttprequest', 'firefox-default', False, False, []))
+        self.assertGreater(details['requestSize'], 0)
+        self.assertGreater(details['responseSize'], 0)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
