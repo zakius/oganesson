@@ -11708,7 +11708,8 @@ class FirefoxSidebarWebsiteTest(FirefoxTest):
         background.close()
         page = self.browser.page('panel.html?again')
         page.wait_loaded("the add-on's page", gesture=False)
-        self.assertFalse(page.eval('browser.extension.inIncognitoContext', gesture=False))
+        # A page of the normal profile, that knows it is in a private window.
+        self.assertTrue(page.eval('browser.extension.inIncognitoContext', gesture=False))
         page.close()
 
         head.close_window(self, head.window_of(self, private))
@@ -14379,6 +14380,85 @@ class FirefoxDataCollectionTest(FirefoxTest):
         self.assertEqual(extension.await_message('onRemoved'), ['healthInfo'])
         self.assertEqual(self.data(extension), ['searchTerms'])
         self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxPrivatePageTest(FirefoxTest):
+    """An add-on's popup in a private window is a page of the normal profile
+    that answers as Firefox's private page: it knows that it is private, it and
+    the background don't see each other, and the cookies API uses the private
+    store. Messages and storage.local are shared, as in Firefox."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')}
+
+    def test_popup(self):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['cookies', 'storage', 'http://localhost/*'],
+                'browser_action': {'default_popup': 'popup.html'},
+            },
+            incognito_override='spanning',
+            background=JS(r"""async function() {
+    browser.runtime.onMessage.addListener(async message => {
+      const cookies = await browser.cookies.getAll({url: "http://localhost/"});
+      return {
+        message,
+        incognito: browser.extension.inIncognitoContext,
+        views: browser.extension.getViews().length,
+        cookies: cookies.map(({name}) => name),
+      };
+    });
+    await browser.cookies.set({url: "http://localhost/", name: "normal", value: "1"});
+    await browser.storage.local.set({from: "background"});
+    browser.test.sendMessage("ready");
+  }"""),
+            files={
+                'popup.html': '<!doctype html><script src="popup.js"></script>',
+                'frame.html': '<!doctype html><script src="frame.js"></script>',
+                'frame.js': 'parent.postMessage(browser.extension.inIncognitoContext, "*");',
+                'popup.js': JS(r"""async function() {
+    const frame = await new Promise(resolve => {
+      addEventListener("message", ({data}) => resolve(data), {once: true});
+      const iframe = document.createElement("iframe");
+      iframe.src = "frame.html";
+      document.documentElement.append(iframe);
+    });
+    const set = await browser.cookies.set({
+      url: "http://localhost/", name: "private", value: "1"});
+    const cookies = await browser.cookies.getAll({url: "http://localhost/"});
+    browser.test.sendMessage("popup", {
+      incognito: browser.extension.inIncognitoContext,
+      frame,
+      views: browser.extension.getViews().map(view => view === window),
+      background: [browser.extension.getBackgroundPage(),
+                   await browser.runtime.getBackgroundPage()],
+      storeId: set.storeId,
+      cookies: cookies.map(({name}) => name),
+      storage: await browser.storage.local.get(),
+      reply: await browser.runtime.sendMessage("hello"),
+    });
+  }"""),
+            })
+        extension.startup()
+        extension.await_message('ready')
+        window = head.window_of(self, head.open_private_window(self))
+        background = self.browser.extension_background(extension.id)
+        private_id = background.eval('browser.windows.getAll().then('
+                                     'all => all.find(({incognito}) => incognito).id)')
+        background.close()
+        head_browserAction.open_browser_action_in(self, extension, private_id)
+        self.assertEqual(extension.await_message('popup'), {
+            'incognito': True,
+            'frame': True,
+            'views': [True],
+            'background': [None, None],
+            'storeId': 'firefox-private',
+            'cookies': ['private'],
+            'storage': {'from': 'background'},
+            'reply': {'message': 'hello', 'incognito': False, 'views': 1, 'cookies': ['normal']},
+        })
+        head_browserAction.close_browser_action(self, extension)
+        head.close_window(self, window)
         extension.unload()
 
 
