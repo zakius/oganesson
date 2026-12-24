@@ -3626,6 +3626,8 @@ class FirefoxUserScriptsTest(BrowserTest):
     its own, without the add-on's APIs, and calls what the api_script gave
     it, until the object that register() resolves to is unregistered."""
 
+    debugging_pipe = True
+
     @classmethod
     def setUpClass(cls):
         cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-user-scripts-'))

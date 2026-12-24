@@ -886,7 +886,11 @@ class FirefoxTest(BrowserTest):
         path = self.browser.profile / 'Default/Preferences'
         prefs = json.loads(path.read_text())
         for folder in self.permanent:
-            prefs['extensions']['settings'][extension_id(folder)]['location'] = 4
+            settings = prefs['extensions']['settings'][extension_id(folder)]
+            settings['location'] = 4
+            # Extension::INSTALLED_VIA_CDP: the browser's start removes an add-on
+            # that DevTools loaded.
+            settings['creation_flags'] = settings.get('creation_flags', 0) & ~(1 << 15)
         path.write_text(json.dumps(prefs))
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]

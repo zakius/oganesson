@@ -327,7 +327,7 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
       );
       await browser.test.assertRejects(
         promiseUpdateNoMatchesNorGlobs,
-        /'validBefore2'.*matches/,
+        /'validBefore2' must specify at least one match/,
         "userScripts.update() should reject update resulting in no matches"
       );
 

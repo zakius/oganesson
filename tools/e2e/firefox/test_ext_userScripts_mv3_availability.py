@@ -246,9 +246,10 @@ class UserScriptsMv3AvailabilityTest(FirefoxTest):
 
     def test_05_enable_userScripts_via_permissions_request(self):
         extension = load_user_scripts_extension(self, {}, background=JS(r'''async function background() {
-        let prom;
-        browser.test.withHandlingUserInput(() => {
-          prom = browser.permissions.request({ permissions: ["userScripts"] });
+        const prom = new Promise(resolve => {
+          browser.test.withHandlingUserInput(() => {
+            resolve(browser.permissions.request({ permissions: ["userScripts"] }));
+          });
         });
         browser.test.assertTrue(
           await prom,

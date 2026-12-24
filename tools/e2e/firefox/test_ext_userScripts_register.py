@@ -2,8 +2,7 @@
 toolkit/components/extensions/test/xpcshell/test_ext_userScripts_register.js.
 
 Firefox's containers 1 to 4 are Personal, Work, Banking and Shopping, as this
-browser's, whose cookieStoreIds are firefox-container-personal and so on: the
-add-on names those. A page in a container or a private window opens as the
+browser's. A page in a container or a private window opens as the
 user opens one: from a link's "Open link in container" menu, or a private
 window's new tab. The scripts match file_sample.html only, not <all_urls>, so
 that they don't run in the page with that link and in what it opens. The rest
@@ -98,11 +97,11 @@ class UserScriptsRegisterTest(FirefoxTest):
 
   let cookieStoreIdJSArray = [
     {
-      id: "firefox-container-personal",
+      id: "firefox-container-1",
       code: `document.body.textContent += "1"`,
     },
     {
-      id: ["firefox-container-work", "firefox-container-banking"],
+      id: ["firefox-container-2", "firefox-container-3"],
       code: `document.body.textContent += "2-3"`,
     },
     {

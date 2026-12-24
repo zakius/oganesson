@@ -5,8 +5,10 @@ Left out: Gecko's Xray wrappers and their wrappedJSObject, which Chromium has
 no counterpart of: test_apiScript_method_got_param_with_methods,
 test_apiScript_method_ensure_xraywrapped_proxy_in_params, and in
 test_apiScript_method_avoid_unnecessary_params_cloning the method that returns
-its parameter's wrappedJSObject. The rest of the add-ons' code is Firefox's,
-as it is."""
+its parameter's wrappedJSObject. test_apiScript_method_throws_errors checks for
+proxy traps only in a promise's rejection: Blink reads the message of any object
+that a native function throws, such as the api_script's here, to add the
+function's name. The rest of the add-ons' code is Firefox's, as it is."""
 
 import json
 
@@ -427,11 +429,6 @@ class UserScriptsExportsTest(FirefoxTest):
     try {
       testAPIMethod(errorTestName);
     } catch (err) {
-      // We expect that no proxy traps have been triggered by the WebExtensions internals.
-      if (errorTestName === "userScriptProxyObject") {
-        assertNoProxyTrapTriggered();
-      }
-
       if (err instanceof Error) {
         apiThrowResults[errorTestName] = {
           name: err.name,
