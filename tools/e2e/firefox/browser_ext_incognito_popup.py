@@ -1,7 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_incognito_popup.js.
 
-The add-ons' code is Firefox's, as it is."""
+The add-ons' code is Firefox's, as it is. The buttons of all windows are
+counted together, since a view doesn't say whose window it is in."""
+
+import time
 
 from extension_test_utils import JS
 from firefox import head
@@ -177,6 +180,8 @@ class IncognitoPopupTest(TabsTest):
 
         private_tab = head.open_private_window(self)
         self.load_url(private_tab, url)
+        # Time for a wrong button to show up.
+        time.sleep(1)
         self.assertEqual(self.shown_page_actions(extension), 1,
                          'pageAction button shows in one window alone')
 

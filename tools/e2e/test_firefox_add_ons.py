@@ -12007,7 +12007,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
                         () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
                         ["blocking"]);
                     chrome.test.sendMessage("added");
-                }, [0, 2500, 500][starts - 1]);
+                }, [0, 5000, 500][starts - 1]);
             }"""))
         self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)

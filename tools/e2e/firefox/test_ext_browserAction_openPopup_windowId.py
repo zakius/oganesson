@@ -6,7 +6,8 @@ waits for the popup's page and its bubble, and closeBrowserAction() closes the
 page (head_pageAction.await_extension_panel(),
 head_browserAction.close_browser_action()). Firefox's pref
 extensions.openPopupWithoutUserGesture.enabled is on by default and has no
-equal here: openPopup() needs no user gesture.
+equal here: openPopup() needs no user gesture. test_02 fails on the harness's
+X11 display: it has no window manager, so no window there is ever minimized.
 """
 
 from extension_test_utils import JS, FirefoxTest
