@@ -11747,5 +11747,81 @@ class FirefoxScriptingAnswersTest(FirefoxTest):
         })
 
 
+
+class FirefoxWebRequestStartTest(FirefoxTest):
+    """A Firefox add-on's blocking webRequest listeners from the browser's
+    start: a request that matches one waits for the add-on's background, for a
+    second at most. A Chrome extension's doesn't wait."""
+
+    SVG = {'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store'}
+    IMAGE = (200, SVG, b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+    hosts = ('example.com',)
+    routes = {
+        '/early': (200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'},
+                   b'<!doctype html><title>early</title>'
+                   b'<img src="/blocked.svg"><img src="/allowed.svg">'),
+        '/blocked.svg': IMAGE,
+        '/allowed.svg': IMAGE,
+    }
+    PERMISSIONS = ['webRequest', 'webRequestBlocking', 'http://example.com/']
+
+    @staticmethod
+    def background(delay):
+        """A background script that adds its listener after `delay` ms."""
+        return JS("""() => {
+            const start = Date.now();
+            while (Date.now() - start < %d) {}
+            chrome.webRequest.onBeforeRequest.addListener(
+                () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]}, ["blocking"]);
+        }""" % delay)
+
+    def early_page(self, extension):
+        """The page that the browser opens as it starts again."""
+        extension.startup()
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/allowed.svg', self.server.requests)
+        return page
+
+    @staticmethod
+    def wait_of_blocked(page):
+        """How long the page waited for the image, in ms."""
+        return page.eval('performance.getEntriesByName(new URL("/blocked.svg", location).href)'
+                         '[0].duration')
+
+    def test_an_early_request_waits_for_the_listener(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=self.background(500))
+        self.early_page(extension)
+        self.assertNotIn('/blocked.svg', self.server.requests)
+        extension.unload()
+
+    def test_it_waits_for_a_second_at_most(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=self.background(6000))
+        page = self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        self.assertLess(self.wait_of_blocked(page), 3000)
+        extension.unload()
+
+    def test_a_chrome_extension_holds_nothing(self):
+        extension = self.load_extension(use_addon_manager='permanent', files={
+            'manifest.json': {
+                'manifest_version': 2, 'name': 'Chrome extension', 'version': '1',
+                'permissions': self.PERMISSIONS,
+                'background': {'scripts': ['background.js']},
+            },
+            'background.js': self.background(6000),
+        })
+        page = self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        self.assertLess(self.wait_of_blocked(page), 900)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
