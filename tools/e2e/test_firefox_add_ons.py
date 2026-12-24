@@ -10936,6 +10936,11 @@ class FirefoxNavigatorTest(FirefoxTest):
         chromium = tab.eval('navigator.userAgent')
         self.assertIn(' Chrome/', chromium)
         self.assertEqual(extension.await_message('content'), chromium)
+        self.assertEqual(found['frame'], chromium)
+        for path in ('/page', '/frame', '/from-page', '/from-worker'):
+            self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
+        self.browser.close_target(tab)
+        extension.unload()
 
     def test_ublock_origin_keeps_chromiums(self):
         """uBlock Origin tells Firefox by its pages' moz-extension: address, and
@@ -10948,9 +10953,6 @@ class FirefoxNavigatorTest(FirefoxTest):
         tab = self.browser.new_tab('about:blank')
         self.assertEqual(extension.await_message('navigator'),
                          [*tab.eval('[navigator.userAgent, navigator.vendor]'), True])
-        self.assertEqual(found['frame'], chromium)
-        for path in ('/page', '/frame', '/from-page', '/from-worker'):
-            self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
         self.browser.close_target(tab)
         extension.unload()
 
@@ -12015,9 +12017,9 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         return page
 
     @staticmethod
-    def wait_of_blocked(page):
+    def wait_of(image, page):
         """How long the page waited for the image, in ms."""
-        return page.eval('performance.getEntriesByName(new URL("/blocked.svg", location).href)'
+        return page.eval(f'performance.getEntriesByName(new URL("{image}", location).href)'
                          '[0].duration')
 
     def test_an_early_request_waits_for_the_listener(self):
@@ -12034,7 +12036,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
             background=self.background(6000))
         page = self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)
-        self.assertLess(self.wait_of_blocked(page), 3000)
+        self.assertLess(self.wait_of('/blocked.svg', page), 3000)
         extension.unload()
 
     def test_a_slow_start_keeps_the_next_ones_wait(self):
@@ -12074,12 +12076,14 @@ class FirefoxWebRequestStartTest(FirefoxTest):
             background=JS("""() => {
                 const starts = Number(localStorage.starts || 0) + 1;
                 localStorage.starts = starts;
+                // The third start adds none, so that a request would wait in vain.
+                if (starts === 3) return;
                 setTimeout(() => {
                     chrome.webRequest.onBeforeRequest.addListener(
                         () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
                         ["blocking"]);
                     chrome.test.sendMessage("added");
-                }, [0, 22000, 3000][starts - 1]);
+                }, [0, 22000][starts - 1]);
             }"""))
         self.early_page(extension)
         extension.await_message('added')
@@ -12090,8 +12094,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         page.wait_loaded('http://example.com/early')
         self.assertIn('/blocked.svg', self.server.requests)
         # A request that waits does so for a second.
-        self.assertLess(self.wait_of_blocked(page), 950)
-        extension.await_message('added')
+        self.assertLess(self.wait_of('/blocked.svg', page) - self.wait_of('/allowed.svg', page), 700)
         extension.unload()
 
     def test_a_chrome_extension_holds_nothing(self):
@@ -12105,7 +12108,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         })
         page = self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)
-        self.assertLess(self.wait_of_blocked(page), 900)
+        self.assertLess(self.wait_of('/blocked.svg', page), 900)
         extension.unload()
 
 
