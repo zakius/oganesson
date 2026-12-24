@@ -249,7 +249,8 @@ TEST_API = r'''(() => {
   // Scripts that the add-on registers get browser.test too, as in Firefox:
   // this file first, unless they run in the page's own world, where Firefox
   // gives none. The add-on doesn't see the file in what it reads back.
-  const isOurs = entry => entry === "/%FILE%" || entry?.file === "/%FILE%";
+  // getRegisteredContentScripts() gives the path without its slash.
+  const isOurs = entry => String(entry?.file ?? entry).replace(/^\//, "") === "%FILE%";
   const withTestApi = (api, method, entry) => {
     const original = api && api[method];
     if (!original) {

@@ -2,7 +2,11 @@
 toolkit/components/extensions/test/mochitest/test_ext_webnavigation_documentId.html.
 
 The add-ons' code is Firefox's, as it is. The page that gets the subframes in
-the second task, the mochitest itself in Firefox, is mochitest's index here."""
+the second task, the mochitest itself in Firefox, is mochitest's index here.
+
+getFrame() gives the frame's processId, errorOccurred, frameType and
+documentLifecycle too, as Chromium does, so test_03 compares only the members
+that Firefox gives."""
 
 import json
 
@@ -217,16 +221,22 @@ class WebNavigationDocumentIdTest(head_webNavigation.MochitestTest):
         url: FRAME_URL,
       };
       const { documentId, frameId } = eventDetails;
+      const firefoxMembers = details =>
+        Object.fromEntries(
+          Object.keys(expectedFrameDetails).map(key => [key, details[key]])
+        );
 
       browser.test.assertDeepEq(
         expectedFrameDetails,
-        await browser.webNavigation.getFrame({ documentId }),
+        firefoxMembers(await browser.webNavigation.getFrame({ documentId })),
         "getFrame for a given documentId returns the expected frame"
       );
 
       browser.test.assertDeepEq(
         expectedFrameDetails,
-        await browser.webNavigation.getFrame({ documentId, tabId, frameId }),
+        firefoxMembers(
+          await browser.webNavigation.getFrame({ documentId, tabId, frameId })
+        ),
         "getFrame with all matching params returns the expected frame"
       );
 

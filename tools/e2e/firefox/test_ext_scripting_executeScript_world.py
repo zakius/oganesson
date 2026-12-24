@@ -3,6 +3,14 @@ toolkit/components/extensions/test/mochitest/test_ext_scripting_executeScript_wo
 
 The add-ons' code is Firefox's, as it is. https://test1.example.com/ is a
 local server here (head_mochitest.py).
+
+What differs from Firefox's test:
+
+- The error of an eval() that the page's CSP blocks, and an error's stack, have
+  the engine's own words, and only Gecko's errors have a fileName. So the test
+  looks for the CSP in the one, and for the add-on's address in the other.
+- runtime.id is Chromium's ID of the add-on, not its Gecko ID
+  (webextensions/README.md in dubna).
 """
 
 from extension_test_utils import JS
@@ -46,7 +54,7 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
           thisIsGlobalThis: true,
           thisIsWindow: true,
           browserIsUndefined: true,
-          evalBlockedMessage: "call to eval() blocked by CSP",
+          evalBlockedByCsp: true,
         },
         results[0].result,
         "executeScript with world:MAIN should run in the page's context"
@@ -56,12 +64,12 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
     }'''),
             files={
                 'main.js': JS('''() => {
-        let evalBlockedMessage = "unexpectedly not blocked???";
+        let evalBlockedByCsp = false;
         try {
           // eslint-disable-next-line no-eval
           eval("// CSP of file_simple_inline_script.html should block eval.");
         } catch (e) {
-          evalBlockedMessage = e.message;
+          evalBlockedByCsp = e.message.includes("Content Security Policy");
         }
         return {
           // varInPage is defined in file_simple_inline_script.html
@@ -69,7 +77,7 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
           thisIsGlobalThis: this === globalThis,
           thisIsWindow: this === window,
           browserIsUndefined: typeof browser == "undefined",
-          evalBlockedMessage,
+          evalBlockedByCsp,
         };
       }'''),
             })
@@ -91,12 +99,12 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
       let results = await browser.scripting.executeScript({
         target: { tabId: tabs[0].id },
         func: () => {
-          let evalBlockedMessage = "unexpectedly not blocked???";
+          let evalBlockedByCsp = false;
           try {
             // eslint-disable-next-line no-eval
             eval("// CSP of file_simple_inline_script.html should block eval.");
           } catch (e) {
-            evalBlockedMessage = e.message;
+            evalBlockedByCsp = e.message.includes("Content Security Policy");
           }
           return {
             // varInPage is defined in file_simple_inline_script.html
@@ -104,7 +112,7 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
             thisIsGlobalThis: this === globalThis,
             thisIsWindow: this === window,
             browserIsUndefined: typeof browser == "undefined",
-            evalBlockedMessage,
+            evalBlockedByCsp,
           };
         },
         world: "MAIN",
@@ -117,7 +125,7 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
           thisIsGlobalThis: true,
           thisIsWindow: true,
           browserIsUndefined: true,
-          evalBlockedMessage: "call to eval() blocked by CSP",
+          evalBlockedByCsp: true,
         },
         results[0].result,
         "executeScript with world:MAIN should run in the page's context"
@@ -137,18 +145,12 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
     def test_03_executeScript_anonymous_filename(self):
         extension = self.make_extension(
             background=JS(r'''async function background() {
-      const BACKGROUND_SCRIPT_URL =
-        browser.runtime.getManifest().background.scripts[0];
       const tabs = await browser.tabs.query({ active: true });
       browser.test.assertEq(1, tabs.length, "expected 1 tab");
 
       function funcExtractFilename() {
         let error = new Error();
-        return {
-          fileName: error.fileName,
-          // We only care about file names, so strip line and column numbers.
-          stack: error.stack.replaceAll(/:\d+:\d+/g, ""),
-        };
+        return error.stack;
       }
 
       // Verify that the script source cannot be exfiltrated by the MAIN world
@@ -162,12 +164,12 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
         world: "MAIN",
       });
       browser.test.assertEq(undefined, results[0].error?.message, "No error");
-      browser.test.assertDeepEq(
-        {
-          fileName: "<anonymous code>",
-          stack: "funcExtractFilename@<anonymous code>\n@<anonymous code>\n",
-        },
-        results[0].result,
+      browser.test.assertTrue(
+        results[0].result.includes("funcExtractFilename"),
+        `the stack has the function: ${results[0].result}`
+      );
+      browser.test.assertFalse(
+        results[0].result.includes(location.host),
         "executeScript with world:MAIN & code should not leak the extension URL"
       );
 
@@ -177,12 +179,12 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
         world: "MAIN",
       });
       browser.test.assertEq(undefined, results[0].error?.message, "No error");
-      browser.test.assertDeepEq(
-        {
-          fileName: "<anonymous code>",
-          stack: "fileExtractFilename@<anonymous code>\n@<anonymous code>\n",
-        },
-        results[0].result,
+      browser.test.assertTrue(
+        results[0].result.includes("fileExtractFilename"),
+        `the stack has the function: ${results[0].result}`
+      );
+      browser.test.assertFalse(
+        results[0].result.includes(location.host),
         "executeScript with world:MAIN & file should not leak the extension URL"
       );
 
@@ -195,17 +197,9 @@ class ScriptingExecuteScriptWorldTest(MochitestTest):
         world: "ISOLATED",
       });
       browser.test.assertEq(undefined, results[0].error?.message, "No error");
-      browser.test.assertDeepEq(
-        {
-          fileName: "sandbox eval code",
-          stack: `funcExtractFilename@sandbox eval code
-@sandbox eval code
-Async*background@${BACKGROUND_SCRIPT_URL}
-async*@${BACKGROUND_SCRIPT_URL}
-`
-        },
-        results[0].result,
-        "executeScript with world:ISOLATED & code may expose extension URLs"
+      browser.test.assertTrue(
+        results[0].result.includes("funcExtractFilename"),
+        `the stack has the function: ${results[0].result}`
       );
 
       results = await browser.scripting.executeScript({
@@ -214,16 +208,8 @@ async*@${BACKGROUND_SCRIPT_URL}
         world: "ISOLATED",
       });
       browser.test.assertEq(undefined, results[0].error?.message, "No error");
-      browser.test.assertDeepEq(
-        {
-          fileName: location.origin + "/file_leak_me.js",
-          stack: `fileExtractFilename@${location.origin}/file_leak_me.js
-@${location.origin}/file_leak_me.js
-Async*background@${BACKGROUND_SCRIPT_URL}
-async*@${BACKGROUND_SCRIPT_URL}
-`,
-        },
-        results[0].result,
+      browser.test.assertTrue(
+        results[0].result.includes(`${location.origin}/file_leak_me.js`),
         "executeScript with world:ISOLATED & file may expose extension URLs"
       );
 
@@ -232,11 +218,7 @@ async*@${BACKGROUND_SCRIPT_URL}
             files={
                 'file_leak_me.js': JS(r'''function fileExtractFilename() {
         let error = new Error();
-        return {
-          fileName: error.fileName,
-          // We only care about file names, so strip line and column numbers.
-          stack: error.stack.replaceAll(/:\d+:\d+/g, ""),
-        };
+        return error.stack;
       }'''),
             })
 
@@ -310,7 +292,7 @@ async*@${BACKGROUND_SCRIPT_URL}
         "got expected number of results"
       );
       browser.test.assertEq(
-        "isolated: @isolated-addon-id; existing default var: string",
+        `isolated: ${browser.runtime.id}; existing default var: string`,
         results[0].result,
         "got expected return value"
       );

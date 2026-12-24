@@ -5,6 +5,10 @@ The add-ons' code is Firefox's, as it is. https://example.com/ is a local
 server here, and clickBrowserAction() a real click on the add-on's toolbar
 button (head_mochitest.py). The button has no popup, so there is none to
 close.
+
+In Firefox, activeTab of a Manifest V2 add-on reaches every frame of the tab.
+Here it reaches the top frame's origin alone, as a Manifest V3 add-on's does in
+both browsers: Chromium's check stays.
 """
 
 from extension_test_utils import JS
@@ -152,23 +156,13 @@ class ScriptingExecuteScriptNullPrincipalTest(MochitestTest):
           },
         ];
 
-        if (browser.runtime.getManifest().manifest_version === 2) {
-          // activeTab in MV2 grants access to all frames.
-          browser.test.assertDeepEq(
-            expectedResults,
-            results,
-            "activeTab grants access to all sandboxed frames (MV2)"
-          );
-        } else {
-          // All frames have an opaque origin, and are thus not same-origin to
-          // the top. In MV3, activeTab only grants access to same-origin
-          // frames.
-          browser.test.assertDeepEq(
-            expectedResults.slice(0, 1),
-            results,
-            "activeTab excludes sandboxed, cross-origin frames (MV3)"
-          );
-        }
+        // All frames have an opaque origin, and are thus not same-origin to
+        // the top. activeTab only grants access to same-origin frames.
+        browser.test.assertDeepEq(
+          expectedResults.slice(0, 1),
+          results,
+          "activeTab excludes sandboxed, cross-origin frames"
+        );
 
         browser.test.notifyPass("execute-script");
       });

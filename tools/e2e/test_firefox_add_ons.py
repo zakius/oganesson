@@ -1260,7 +1260,7 @@ class FirefoxWebRequestErrorsTest(BrowserTest):
     """onErrorOccurred's error in webRequest: a Firefox add-on gets Gecko's
     name for it, or Gecko's sentence for a certificate, and a Chrome extension
     that hears of the same request gets Chromium's name. webNavigation's error
-    is Chromium's for both."""
+    is Gecko's number for the add-on."""
 
     @classmethod
     def setUpClass(cls):
@@ -1349,12 +1349,13 @@ class FirefoxWebRequestErrorsTest(BrowserTest):
 
             refused = f'http://127.0.0.1:{self.closed_port}/navigation'
             page.eval(f'location.href = {json.dumps(refused)}, 0')
-            for background in backgrounds:
+            # NS_ERROR_CONNECTION_REFUSED is 0x804B000D.
+            for background, error in zip(backgrounds, (f'Error code {0x804B000D}',
+                                                       'net::ERR_CONNECTION_REFUSED')):
                 wait_for(lambda: background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
                          what='webNavigation.onErrorOccurred')
                 self.assertEqual(
-                    background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
-                    'net::ERR_CONNECTION_REFUSED')
+                    background.eval(f'self.navigationErrors[{json.dumps(refused)}]'), error)
         finally:
             for background in backgrounds:
                 background.close()
