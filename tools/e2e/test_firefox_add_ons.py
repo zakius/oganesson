@@ -7731,8 +7731,9 @@ class FirefoxAmoUpdateTest(BrowserTest):
     its Gecko ID and without cookies, and installs a higher one that AMO signed
     for that ID. It keeps the add-on's storage. While the browser traffic
     settings' Firefox add-ons row is On request, only "Update now" does. One
-    that asks for more permissions is disabled until the user accepts them. A
-    lower version, one that isn't signed for the add-on or isn't the version
+    that needs more permissions waits, with the old version on, until the user
+    accepts them in the notice in the app menu (dubna#438). A lower version,
+    one that isn't signed for the add-on or isn't the version
     AMO said, and a file from another host don't install. An unpacked add-on
     isn't looked up. One with an update_url for Firefox updates from that
     server's JSON update manifest instead, over https only, and with AMO's
@@ -7882,14 +7883,112 @@ class FirefoxAmoUpdateTest(BrowserTest):
             "cr.sendWithPromise('updateBrowserTrafficNow', 'firefox_extensions'))"))
         self.assertEqual(self.version(add_on), '2.0')
 
+    def list_with_permissions(self, gecko_id, version, *permissions):
+        self.list_on_amo(gecko_id, version, amo_signed(
+            self.add_on(gecko_id, version, permissions=('storage', *permissions)), gecko_id))
+
+    def waiting(self, add_on):
+        """What chrome://extensions says of an update that waits for the
+        user, or None."""
+        return next((w for w in self.browser.extension_info(add_on)['runtimeWarnings']
+                     if 'needs new permissions' in w), None)
+
+    def assert_waits(self, add_on, version):
+        """Version 1.0 runs, and the update to `version` waits."""
+        wait_for(lambda: f'Version {version} ' in (self.waiting(add_on) or ''), timeout=60,
+                 interval=0.5, what=f'the notice of version {version}')
+        info = self.browser.extension_info(add_on)
+        self.assertEqual((info['version'], info['state']), ('1.0', 'ENABLED'))
+        self.background_eval(add_on, 'true')
+
+    def answer_notice(self, gecko_id, button):
+        """Opens the notice of the add-on's update from the app menu, and
+        clicks `button` until the bubble closes: a dialog ignores clicks for a
+        moment after it opens."""
+        self.browser.click_view(self.browser.wait_view('BrowserAppMenuButton'))
+        self.browser.click_view(self.browser.wait_view(
+            'MenuItemView', match=lambda v: gecko_id in v['Title']
+            and 'needs new permissions to update' in v['Title']))
+        self.browser.wait_view('MdTextButton', Text=button)
+
+        def closed():
+            view = next((v for v in self.browser.views('MdTextButton', Text=button)
+                         if v.visible), None)
+            if view:
+                self.browser.click_view(view)
+            return not view
+        wait_for(closed, interval=1, what='the notice to close')
+
     def test_more_permissions(self):
         gecko_id = 'amo-permissions@oganesson.test'
+        file = self.file_path(gecko_id)
         add_on = self.install(gecko_id)
-        self.list_on_amo(gecko_id, '2.0', amo_signed(
-            self.add_on(gecko_id, '2.0', permissions=('storage', 'tabs')), gecko_id))
+        self.list_with_permissions(gecko_id, '2.0', 'tabs')
         self.update_from_extensions_page()
+        self.assert_waits(add_on, '2.0')
+
+        # The next check knows it already.
+        self.server.requests.clear()
+        self.update_from_extensions_page()
+        self.assertIn(self.api_path(gecko_id), self.server.requests)
+        self.assertNotIn(file, self.server.requests)
+        self.assert_waits(add_on, '2.0')
+
+        # After a restart, the check at the start finds it again.
+        self.restart()
+        self.assert_waits(add_on, '2.0')
+
+        self.answer_notice(gecko_id, 'Accept permissions')
+        self.wait_version(add_on, '2.0')
+        self.assertEqual(self.browser.extension_info(add_on)['state'], 'ENABLED')
+        self.assertIsNone(self.waiting(add_on))
+        self.assertTrue(self.background_eval(
+            add_on, "browser.permissions.contains({permissions: ['tabs']})"))
+
+    def test_refused_permissions(self):
+        gecko_id = 'amo-refused-permissions@oganesson.test'
+        file = self.file_path(gecko_id)
+        add_on = self.install(gecko_id)
+        self.list_with_permissions(gecko_id, '2.0', 'tabs')
+        self.update_from_extensions_page()
+        self.assert_waits(add_on, '2.0')
+        self.answer_notice(gecko_id, 'Keep current version')
+        wait_for(lambda: not self.waiting(add_on), what='the notice to go')
+
+        # The browser's own checks don't ask about that version again.
+        self.server.requests.clear()
+        self.restart()
+        wait_for(lambda: self.api_path(gecko_id) in self.server.requests, timeout=60,
+                 what='the check at the start')
+        time.sleep(3)
+        self.assertNotIn(file, self.server.requests)
+        self.assertIsNone(self.waiting(add_on))
         info = self.browser.extension_info(add_on)
-        self.assertEqual((info['version'], info['state']), ('2.0', 'DISABLED'))
+        self.assertEqual((info['version'], info['state']), ('1.0', 'ENABLED'))
+
+        # The user's own check does.
+        self.update_from_extensions_page()
+        self.assert_waits(add_on, '2.0')
+
+    def test_accepted_permissions_only(self):
+        """What the user accepts is what the notice said: a later version that
+        needs more asks again. One without new permissions installs."""
+        gecko_id = 'amo-accepted@oganesson.test'
+        add_on = self.install(gecko_id)
+        self.list_with_permissions(gecko_id, '2.0', 'tabs')
+        self.update_from_extensions_page()
+        self.assert_waits(add_on, '2.0')
+        self.list_with_permissions(gecko_id, '3.0', 'tabs', 'bookmarks')
+        self.answer_notice(gecko_id, 'Accept permissions')
+        self.assert_waits(add_on, '3.0')
+        self.assertFalse(self.background_eval(
+            add_on, "browser.permissions.contains({permissions: ['tabs']})"))
+
+        self.list_with_permissions(gecko_id, '4.0', 'alarms')
+        self.update_from_extensions_page()
+        self.wait_version(add_on, '4.0')
+        self.assertEqual(self.browser.extension_info(add_on)['state'], 'ENABLED')
+        self.assertIsNone(self.waiting(add_on))
 
     def test_refused_updates(self):
         gecko_id = 'amo-refused@oganesson.test'
