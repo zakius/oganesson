@@ -67,6 +67,7 @@ class PopupSelectInOopifTest(head.HttpsTest):
 
         extension.startup()
 
+        head.focus_browser_window(self)
         head_browserAction.open_browser_action_panel(self, extension, pinned=True)
 
         iframe = Page(wait_for(

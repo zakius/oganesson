@@ -40,7 +40,9 @@ def open_select(test, x, y):
 
 
 def close_select(test):
-    """selectPopup.hidePopup(): Escape, which the list takes."""
+    """selectPopup.hidePopup(): Escape, which the list takes. The browser window
+    needs the input focus since before the popup opened
+    (head.focus_browser_window())."""
     windows = len(screen_windows(test))
     test.browser.xdotool('key', 'Escape')
     wait_for(lambda: len(screen_windows(test)) < windows, what="the <select>'s list to close")
@@ -109,6 +111,7 @@ class PopupSelectTest(head.HttpsTest):
         extension.startup()
 
         # Test browserAction popup
+        head.focus_browser_window(self)
         popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
         self.panel(popup)
         head_browserAction.close_browser_action(self, extension)

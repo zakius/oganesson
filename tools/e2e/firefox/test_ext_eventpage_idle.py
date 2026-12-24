@@ -22,7 +22,9 @@ browserSettings.allowPopupsForUserEvents.set() (setting_setter()): the add-on
 itself can't, since that runs its code, in its event page or in one of its
 pages, whose API calls start the event page's idle time again, which is what
 the tasks watch. Firefox's value "click" (the events that may open pop-ups, its
-default) is the API's true.
+default) is the API's true. test_12 sets it twice, and Firefox fires onChange
+for the same value again; here only a change fires it, so the second value is
+false.
 
 Left out, as Gecko internals: AddonTestUtils' setup of Gecko's add-on
 manager and app info, and PromiseTestUtils' allowed rejections; the Glean
@@ -346,7 +348,7 @@ class EventPageIdleTest(EventPageTest):
         extension.await_message('allowPopupsForUserEvents:awaiting')
 
         # Trigger the second API event listener call
-        self.set_setting(setter, True)
+        self.set_setting(setter, False)
 
         extension.await_message('allowPopupsForUserEvents:awaiting')
 

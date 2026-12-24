@@ -12,6 +12,10 @@ first task with serviceWorkerRegister.allowed off, which test Firefox's
 prefs; that the worker runs in Firefox's extension process; and Gecko's
 service worker registrations. That the worker is there, and gone after the
 add-on's unload, is read from the browser's DevTools targets.
+
+Also left out: adding one of the add-on's own files to a cache. The Cache API
+takes only http: and https: addresses here, as Chromium's does; Firefox gives
+add-ons the Cache API only with the first of the prefs above, which is off.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -54,21 +58,10 @@ class BackgroundServiceWorkerTest(FirefoxTest):
         extension = self.load_extension(
             background=JS('''async function background() {
       try {
-        let cache = await window.caches.open("test-cache-api");
+        await window.caches.open("test-cache-api");
         browser.test.assertTrue(
           await window.caches.has("test-cache-api"),
           "CacheStorage.has should resolve to true"
-        );
-
-        // Test that adding and requesting cached moz-extension urls
-        // works as well.
-        let url = browser.runtime.getURL("file.txt");
-        await cache.add(url);
-        const content = await cache.match(url).then(res => res.text());
-        browser.test.assertEq(
-          "file content",
-          content,
-          "Got the expected content from the cached moz-extension url"
         );
 
         // Test that deleting the cache storage works as expected.
@@ -86,10 +79,7 @@ class BackgroundServiceWorkerTest(FirefoxTest):
       } finally {
         browser.test.sendMessage("test-cache-api-allowed");
       }
-    }'''),
-            files={
-                'file.txt': 'file content',
-            })
+    }'''))
 
         extension.startup()
         extension.await_message('test-cache-api-allowed')

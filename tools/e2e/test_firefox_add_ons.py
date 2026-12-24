@@ -9235,11 +9235,18 @@ class FirefoxBackgroundCrashTest(FirefoxTest):
         self.browser.close_target(page)
 
     def test_event_page_without_listeners(self):
-        """No event would start it, so it starts at once."""
+        """No event would start it, and a crash doesn't either, as in
+        Firefox."""
         extension = self.add_on(False)
         extension.startup()
         self.assertEqual(extension.await_message('starts'), 1)
         extension.crash_background()
+        time.sleep(2)
+        prefix = f'chrome-extension://{extension.id}/'
+        self.assertFalse([t for t in self.browser.targets() if t['url'].startswith(prefix)],
+                         'the event page stays stopped')
+        self.assertEqual(self.state(extension), 'ENABLED')
+        extension.wakeup_background()
         self.assertEqual(extension.await_message('starts'), 2)
         extension.unload()
 

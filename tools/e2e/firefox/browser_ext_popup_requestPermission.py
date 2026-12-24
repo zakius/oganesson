@@ -60,6 +60,7 @@ class PopupRequestPermissionTest(FirefoxTest):
             })
 
         extension.startup()
+        head.focus_browser_window(self)
         self.browser.click_view(head.action_button(self))
         # The popup asks as it loads.
         self.wait_reports(lambda: any(view.visible for view in
@@ -69,15 +70,7 @@ class PopupRequestPermissionTest(FirefoxTest):
             self.is_(self.prompt_icons(), [expected_icon],
                      'expected the correct icon on the notification')
 
-        # The prompt ignores clicks for a moment after it shows, so Allow is
-        # clicked until the request settles.
-        def allowed():
-            for button in self.browser.views('MdTextButton', Text='Allow'):
-                if button.visible:
-                    self.browser.click_view(button)
-            return any(message[0] == 'done' for message in extension.messages)
-        self.wait_reports(allowed, 'the permission')
-        extension.await_message('done')
+        head.answer_popup_dialog(self, extension, 'Allow', 'done')
         extension.unload()
 
     def test_01_popup_requestPermission_resolve(self):

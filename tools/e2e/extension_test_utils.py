@@ -667,8 +667,11 @@ class Extension:
         """Waits until the background's reports so far are in the log: the
         page reports once more, and its reports come in order."""
         prefix = f'chrome-extension://{self.id}/'
-        target = next((t for t in self.test.browser.targets() if t['url'].startswith(prefix)
-                       and t['type'] in ('background_page', 'service_worker')), None)
+        # Without a background, a service worker is one that the add-on's own page
+        # registered, which has no test API.
+        target = self.has_background() and next(
+            (t for t in self.test.browser.targets() if t['url'].startswith(prefix)
+             and t['type'] in ('background_page', 'service_worker')), None)
         self.flushed = False
         if target:
             page = Page(target)

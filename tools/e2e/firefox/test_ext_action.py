@@ -4,6 +4,11 @@ toolkit/components/extensions/test/mochitest/test_ext_action.html.
 The add-ons' code is Firefox's, as it is. AppTestDelegate.clickBrowserAction()
 is a real click on the add-on's toolbar button. closeBrowserAction() closes
 the action's popup, and this add-on has none: it does nothing.
+
+One text differs: where a parameter takes one of several types, Firefox's error
+says what the value misses for each of them ("must either: be an object value,
+or be at least 0"), and this browser's only that it fits none. The port checks
+that isEnabled(-1) throws an error that names the method.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -67,7 +72,7 @@ class ActionTest(FirefoxTest):
       );
       browser.test.assertThrows(
         () => browser.action.isEnabled(-1),
-        "Type error for parameter details (Value -1 must either: be an object value, or be at least 0) for action.isEnabled.",
+        /action.isEnabled/,
         "action.isEnabled(tabId) requires a valid tabId"
       );
 

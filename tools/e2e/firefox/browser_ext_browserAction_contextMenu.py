@@ -140,6 +140,9 @@ class BrowserActionContextMenuTest(head.ContextMenuTest):
                 'options.js': 'browser.test.sendMessage("options-loaded");',
             })
         extension.startup()
+        # chrome://extensions takes the place of an empty tab, which would be
+        # the only one, and closing the last tab closes the browser.
+        self.open_tab('about:blank')
 
         menu = self.open_toolbar_context_menu()
         self.item(menu, 'Remove from oganesson')

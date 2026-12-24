@@ -11,7 +11,7 @@ PromptTestUtils.handlePrompt() does, and leaves out the sizes.
 """
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import head_browserAction
+from firefox import head, head_browserAction
 
 
 class BrowserActionPopupConfirmDialogTest(FirefoxTest):
@@ -57,6 +57,7 @@ class BrowserActionPopupConfirmDialogTest(FirefoxTest):
 
         extension.startup()
 
+        head.focus_browser_window(self)
         popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
         extension.await_message('popup-ready')
 
@@ -68,17 +69,9 @@ class BrowserActionPopupConfirmDialogTest(FirefoxTest):
         self.browser.wait_view('MessageBoxView')
         self.browser.wait_view('MdTextButton', Text='Cancel')
 
-        # Handle the confirm prompt: the dialog can ignore a click in its
-        # first moments.
-        def answered():
-            for button in self.browser.views('MdTextButton', Text='OK'):
-                if button.visible:
-                    self.browser.click_view(button)
-            return any(message[0] == 'call-confirm:done' for message in extension.messages)
-        self.wait_reports(answered, "the confirm dialog's answer")
-
-        # Wait for the popup panel to have got confirm model result
-        extension.await_message('call-confirm:done')
+        # Handle the confirm prompt, and wait for the popup panel to have got
+        # confirm model result
+        head.answer_popup_dialog(self, extension, 'OK', 'call-confirm:done')
 
         head_browserAction.close_browser_action(self, extension)
         extension.unload()

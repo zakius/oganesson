@@ -6,6 +6,12 @@ HTTPS server here. closeBrowserAction() closes the popup's page
 (head_browserAction.close_browser_action()). Firefox's pref
 extensions.openPopupWithoutUserGesture.enabled is on by default and has no
 equal here: openPopup() needs no user gesture.
+
+A difference kept on purpose: in Firefox, openPopup() while the add-on handles
+user input also gives it activeTab. Here only the user's own click on the
+add-on's button, shortcut or menu item does, as in Chromium: user input on a web
+page reaches an add-on through its content script, and must not hand it the tab.
+So the first test expects no tab URL either.
 """
 
 from extension_test_utils import JS
@@ -48,9 +54,9 @@ class BrowserActionOpenPopupTest(head.HttpsTest):
           let tabs = await browser.tabs.query({});
 
           browser.test.assertEq(
-            withHandlingUserInput ? 1 : 0,
+            0,
             tabs.filter((t) => typeof t.url !== "undefined").length,
-            "active tab permission only granted with user input"
+            "active tab permission not granted by openPopup()"
           );
 
           await browser.tabs.remove((await tabPromise).id);
