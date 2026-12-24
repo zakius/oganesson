@@ -6667,16 +6667,19 @@ def theme_xpi():
 DATA_GECKO_ID = 'xpi-data@oganesson.test'
 # dubna's oganesson_firefox_add_ons_strings.grdp, in Firefox's words.
 DATA_WARNING = 'The developer says this extension collects: '
+NO_DATA = "The developer says this extension doesn't require data collection."
+TECHNICAL_DATA = 'Share technical and interaction data with extension developer'
+NO_DATA_GECKO_ID = 'xpi-no-data@oganesson.test'
+DATA_REFUSED_GECKO_ID = 'xpi-data-refused@oganesson.test'
 
 
-def data_collection_xpi():
-    """A .xpi that says it collects two kinds of data."""
-    files = xpi_add_on(DATA_GECKO_ID)
+def data_collection_xpi(gecko_id, permissions):
+    """A .xpi with the `data_collection_permissions` of its manifest."""
+    files = xpi_add_on(gecko_id)
     manifest = json.loads(files['manifest.json'])
-    manifest['browser_specific_settings']['gecko']['data_collection_permissions'] = {
-        'required': ['websiteContent', 'locationInfo'], 'optional': ['technicalAndInteraction']}
+    manifest['browser_specific_settings']['gecko']['data_collection_permissions'] = permissions
     files['manifest.json'] = json.dumps(manifest)
-    return zipped(amo_signed(files, DATA_GECKO_ID))
+    return zipped(amo_signed(files, gecko_id))
 
 
 LARGE_ICON_GECKO_ID = 'xpi-large-icon@oganesson.test'
@@ -6763,7 +6766,16 @@ class FirefoxXpiInstallTest(BrowserTest):
                   '/localized.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
                                      localized_xpi()),
                   '/data.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
-                                data_collection_xpi())}
+                                data_collection_xpi(DATA_GECKO_ID, {
+                                    'required': ['websiteContent', 'locationInfo'],
+                                    'optional': ['healthInfo', 'technicalAndInteraction']})),
+                  '/data-refused.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
+                                        data_collection_xpi(DATA_REFUSED_GECKO_ID, {
+                                            'required': ['none'],
+                                            'optional': ['technicalAndInteraction']})),
+                  '/no-data.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
+                                   data_collection_xpi(NO_DATA_GECKO_ID,
+                                                       {'required': ['none']}))}
         routes['/theme.xpi'] = (200, {'Content-Type': 'application/x-xpinstall'},
                                 theme_xpi())
         changed = 'xpi-changed@oganesson.test'
@@ -6989,19 +7001,65 @@ class FirefoxXpiInstallTest(BrowserTest):
         self.assertEqual(self.installed(add_on), [])
 
     def test_data_collection(self):
-        """The prompt lists the data that the add-on says it collects, and
-        the add-on has these permissions, without the optional one."""
+        """The prompt lists the data that the add-on says it collects. Its
+        checkbox for technical data is on, and the add-on has that permission
+        from its start, and after a restart, without the other optional one."""
         self.browser.download(self.server.url('/'), '/data.xpi')
         self.browser.wait_view(
             'Label', match=lambda v: f'{DATA_WARNING}location, website content' in v['Text'])
+        self.browser.wait_view('Checkbox', Text=TECHNICAL_DATA)
         self.browser.accept_install_prompt()
-        background = self.started(gecko_extension_id(DATA_GECKO_ID))
+        self.check_data(DATA_GECKO_ID,
+                        ['websiteContent', 'locationInfo', 'technicalAndInteraction'])
+        info = self.browser.extension_info(gecko_extension_id(DATA_GECKO_ID))
+        self.assertIn(f'{DATA_WARNING}location, website content',
+                      [p['message'] for p in info['permissions']['simplePermissions']])
+        self.assertEqual([(p['name'], p['granted']) for p in info['firefoxDataPermissions']],
+                         [('healthInfo', False), ('technicalAndInteraction', True)])
+        self.browser.quit()
+        self.browser.start()
+        self.check_data(DATA_GECKO_ID,
+                        ['websiteContent', 'locationInfo', 'technicalAndInteraction'])
+
+    def check_data(self, gecko_id, data_collection):
+        background = self.started(gecko_extension_id(gecko_id))
         try:
             self.assertEqual(background.eval('browser.permissions.getAll()'),
                              {'permissions': ['storage'], 'origins': [],
-                              'data_collection': ['locationInfo', 'websiteContent']})
+                              'data_collection': data_collection})
         finally:
             background.close()
+
+    def test_technical_data_refused(self):
+        """With the checkbox off the add-on installs without the permission,
+        also over itself with it."""
+        for refused in (False, True):
+            self.browser.download(self.server.url('/'), '/data-refused.xpi')
+            self.browser.wait_view('Label', match=lambda v: NO_DATA in v['Text'])
+            checkbox = self.browser.wait_view('Checkbox', Text=TECHNICAL_DATA)
+            if refused:
+                self.browser.click_view(checkbox)
+            self.browser.accept_install_prompt()
+            add_on = gecko_extension_id(DATA_REFUSED_GECKO_ID)
+            wait_for(lambda: [p['granted'] for p in self.browser.extension_info(add_on)[
+                'firefoxDataPermissions']] == [not refused]
+                if self.installed(add_on) else False,
+                timeout=30, what='the answer to the checkbox')
+            self.check_data(DATA_REFUSED_GECKO_ID,
+                            [] if refused else ['technicalAndInteraction'])
+
+    def test_no_data_collection(self):
+        """The prompt and chrome://extensions say that the add-on collects
+        nothing, and the prompt has no checkbox."""
+        self.browser.download(self.server.url('/'), '/no-data.xpi')
+        self.browser.wait_view('Label', match=lambda v: NO_DATA in v['Text'])
+        self.assertEqual([v for v in self.browser.views('Checkbox', Text=TECHNICAL_DATA)
+                          if v.visible], [])
+        self.browser.accept_install_prompt()
+        self.check_data(NO_DATA_GECKO_ID, [])
+        info = self.browser.extension_info(gecko_extension_id(NO_DATA_GECKO_ID))
+        self.assertIn(NO_DATA, [p['message'] for p in info['permissions']['simplePermissions']])
+        self.assertNotIn('firefoxDataPermissions', info)
 
     def test_unsigned_over_signed(self):
         add_on = gecko_extension_id(TAKEN_GECKO_ID)
@@ -11998,6 +12056,8 @@ class FirefoxDevToolsTest(FirefoxTest):
         'devtools/page.js': JS("""async function() {
           const {inspectedWindow, panels} = chrome.devtools;
           chrome.test.sendMessage("forms", [
+            ["getResources" in inspectedWindow, "openResource" in panels,
+             "setThemeChangeHandler" in panels, "recorder" in chrome.devtools],
             await inspectedWindow.eval("1 + 1"),
             await inspectedWindow.eval("throw 1").then(
                 result => result[1].isException, () => "rejects"),
@@ -12033,7 +12093,7 @@ class FirefoxDevToolsTest(FirefoxTest):
         self.check_forms(
             self.load_extension(manifest={'devtools_page': 'devtools/page.html'},
                                 files=self.FILES),
-            [[2, None], True, 'light', 'object'], '/devtools/panel.html')
+            [[False] * 4, [2, None], True, 'light', 'object'], '/devtools/panel.html')
 
     def test_chrome_extension(self):
         self.check_forms(
@@ -12042,7 +12102,7 @@ class FirefoxDevToolsTest(FirefoxTest):
                 'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
                                   'version': '1', 'devtools_page': 'devtools/page.html'},
             }),
-            [2, 'rejects', 'default', 'undefined'], '/panel.html')
+            [[True] * 4, 2, 'rejects', 'default', 'undefined'], '/panel.html')
 
     # A devtools page whose two panels have one title, and which inspects an
     # object of the page and then an element of it.
@@ -14285,6 +14345,40 @@ class FirefoxDataCollectionTest(FirefoxTest):
         extension.await_message('onAdded')
         head_permissions.restart(self, extension)
         self.assertEqual(self.data(extension), ['searchTerms', 'technicalAndInteraction'])
+        extension.unload()
+
+    # The add-on's switches on its page in chrome://extensions.
+    SWITCHES = '''[...(document.querySelector('extensions-manager')?.shadowRoot
+        ?.querySelector('extensions-detail-view')?.shadowRoot
+        ?.querySelectorAll('.firefox-data-permission') ?? [])]'''
+
+    def test_switches(self):
+        """chrome://extensions has a switch for each optional permission. It
+        gives the permission without a prompt and takes it back, and the add-on
+        hears of both."""
+        extension = self.load_extension(
+            background=self.BACKGROUND,
+            manifest={'browser_specific_settings': {'gecko': {
+                'id': 'data-switches@oganesson.test',
+                'data_collection_permissions': {
+                    'required': ['searchTerms'],
+                    'optional': ['technicalAndInteraction', 'healthInfo']}}}})
+        extension.startup()
+        page = self.open_tab(f'chrome://extensions/?id={extension.id}')
+        wait_for(lambda: page.eval(f'{self.SWITCHES}.length') == 2, what='the switches')
+        self.assertEqual(
+            page.eval(f'{self.SWITCHES}.map(s => [s.textContent.trim(), s.checked])'),
+            [['Share technical and interaction data with extension developer', False],
+             ['Share health information with extension developer', False]])
+        click = f"{self.SWITCHES}[1].shadowRoot.querySelector('cr-toggle').click()"
+
+        page.eval(click)
+        self.assertEqual(extension.await_message('onAdded'), ['healthInfo'])
+        self.assertEqual(self.data(extension), ['searchTerms', 'healthInfo'])
+        page.eval(click)
+        self.assertEqual(extension.await_message('onRemoved'), ['healthInfo'])
+        self.assertEqual(self.data(extension), ['searchTerms'])
+        self.browser.close_target(page)
         extension.unload()
 
 

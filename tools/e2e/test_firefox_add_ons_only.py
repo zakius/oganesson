@@ -69,7 +69,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getContexts', 'runtime.getDocument
 CHROMIUM_MEMBERS = ['bookmarks.onImportBegan', 'csi', 'dom', 'downloads.acceptDanger',
                     'downloads.onDeterminingFilename', 'extension.sendRequest', 'loadTimes',
                     'management.getPermissionWarningsByManifest',
-                    'notifications.getPermissionLevel', 'proxy.onProxyError',
+                    'notifications.getPermissionLevel', 'privacy.services.autofillEnabled',
+                    'privacy.websites.topicsEnabled', 'proxy.onProxyError',
                     'runtime.getPackageDirectoryEntry', 'tabs.getAllInWindow', 'tabs.getSelected']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.

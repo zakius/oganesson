@@ -6,10 +6,10 @@ port loads each add-on and reads what the user and the add-on see of it: the
 install warnings that chrome://extensions shows, and permissions.getAll(),
 which leaves "none" out, as in Firefox.
 
-Left out: test_requested_permissions, since this browser's install prompt has
-no checkbox for "technicalAndInteraction", which an add-on gets with
-permissions.request(), and test_permissions_have_localization_strings, a test
-of Firefox's string files.
+Left out: test_requested_permissions, which reads what Firefox's install prompt
+gets of the manifest (FirefoxXpiInstallTest checks this browser's prompt and its
+checkbox for "technicalAndInteraction"), and
+test_permissions_have_localization_strings, a test of Firefox's string files.
 """
 
 from extension_test_utils import FirefoxTest
