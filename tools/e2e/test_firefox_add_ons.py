@@ -13355,5 +13355,146 @@ class FirefoxUserScriptsSwitchTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxEnumsTest(FirefoxTest):
+    """The objects of constants that Firefox gives an add-on for its schemas'
+    enum types (dubna#444): each value is there under itself in upper case."""
+
+    GECKO_ID = 'enums@test'
+    # At least one type of each namespace, each type that Chromium lacks or has
+    # fewer values of, and keys that Chromium writes in another way.
+    ENUMS = {
+        'bookmarks.BookmarkTreeNodeType': 'bookmark folder separator',
+        'browserSettings.ImageAnimationBehavior': 'normal none once',
+        'browserSettings.ContextMenuMouseEvent': 'mouseup mousedown',
+        'browserSettings.ColorManagementMode': 'off full tagged_only',
+        'cookies.OnChangedCause': 'evicted expired explicit expired_overwrite overwrite',
+        'declarativeNetRequest.UnsupportedRegexReason': 'syntaxError memoryLimitExceeded',
+        'downloads.FilenameConflictAction': 'uniquify overwrite prompt',
+        'downloads.InterruptReason': 'FILE_FAILED USER_CANCELED CRASH',
+        'downloads.State': 'in_progress interrupted complete',
+        'extension.ViewType': 'tab popup sidebar',
+        'extensionTypes.ImageFormat': 'jpeg png',
+        'extensionTypes.RunAt': 'document_start document_end document_idle',
+        'extensionTypes.CSSOrigin': 'user author',
+        'history.TransitionType': 'link typed auto_bookmark auto_subframe reload',
+        'idle.IdleState': 'active idle',
+        'management.ExtensionType': 'extension theme',
+        'menus.ContextType': 'all page password bookmark browser_action tab tools_menu',
+        'menus.ItemType': 'normal checkbox radio separator',
+        'notifications.TemplateType': 'basic image list progress',
+        'omnibox.OnInputEnteredDisposition': 'currentTab newForegroundTab newBackgroundTab',
+        'privacy.network.IPHandlingPolicy': """default default_public_and_private_interfaces
+            default_public_interface_only disable_non_proxied_udp proxy_only""",
+        'privacy.network.HTTPSOnlyModeOption': 'always private_browsing never',
+        'privacy.websites.TrackingProtectionModeOption': 'always never private_browsing',
+        'publicSuffix.DomainEncoding': 'punycode display',
+        'runtime.OnInstalledReason': 'install update browser_update',
+        'runtime.PlatformArch': 'arm x86-32 x86-64 ppc64 s390x sparc64 noarch',
+        'scripting.ExecutionWorld': 'ISOLATED MAIN',
+        'search.Disposition': 'CURRENT_TAB NEW_TAB NEW_WINDOW',
+        'tabGroups.Color': 'blue cyan grey green orange pink purple red yellow',
+        'tabs.TabStatus': 'loading complete',
+        'tabs.UpdatePropertyName': """attention audible autoDiscardable discarded favIconUrl groupId
+            hidden isArticle mutedInfo pinned sharingState splitViewId status title url""",
+        'tabs.ZoomSettingsScope': 'per-origin per-tab',
+        'types.SettingScope':
+            'regular regular_only incognito_persistent incognito_session_only',
+        'types.LevelOfControl': """not_controllable controlled_by_other_extensions
+            controllable_by_this_extension controlled_by_this_extension""",
+        'webNavigation.TransitionQualifier':
+            'client_redirect server_redirect forward_back from_address_bar',
+        'webRequest.CertificateTransparencyStatus': """not_applicable policy_compliant
+            policy_not_enough_scts policy_not_diverse_scts""",
+        'webRequest.OnAuthRequiredOptions': 'responseHeaders blocking asyncBlocking',
+        'webRequest.OnBeforeRequestOptions': 'blocking requestBody',
+        'webRequest.ResourceType': """main_frame sub_frame stylesheet script image object
+            xmlhttprequest xslt ping beacon xml_dtd font media websocket csp_report imageset
+            web_manifest speculative json other""",
+        'webRequest.TransportWeaknessReasons': 'cipher',
+        'windows.CreateType': 'normal popup panel detached_panel',
+        'windows.WindowState': 'normal minimized maximized fullscreen docked',
+        'windows.WindowType': 'normal popup panel app devtools',
+    }
+    # Gives the values of `enums` that `root` lacks, as paths.
+    MISSING = """const missing = (root, enums) => {
+      const paths = [];
+      for (const [path, values] of Object.entries(enums)) {
+        const object = path.split(".").reduce((o, name) => o?.[name], root);
+        for (const value of values.trim().split(/\\s+/)) {
+          if (object?.[value.toUpperCase()] !== value) {
+            paths.push(`${path}.${value}`);
+          }
+        }
+      }
+      return paths;
+    };"""
+
+    def test_values(self):
+        extension = self.load_extension(
+            manifest={'omnibox': {'keyword': 'enums'},
+                      'permissions': ['bookmarks', 'browserSettings', 'cookies',
+                                      'declarativeNetRequest', 'downloads', 'history', 'idle',
+                                      'management', 'menus', 'notifications', 'privacy',
+                                      'publicSuffix', 'scripting', 'search', 'tabGroups', 'tabs',
+                                      'webNavigation', 'webRequest']},
+            background=JS("""async function background() {
+              %s
+              const enums = %s;
+              browser.test.assertDeepEq([], missing(browser, enums), "browser's constants");
+              browser.test.assertDeepEq([], missing(chrome, enums), "chrome's constants");
+
+              // Chromium's keys stay.
+              browser.test.assertEq("per-tab", browser.tabs.ZoomSettingsScope.PER_TAB);
+              browser.test.assertEq("x86-64", browser.runtime.PlatformArch.X86_64);
+              browser.test.assertEq("requestBody",
+                                    browser.webRequest.OnBeforeRequestOptions.REQUEST_BODY);
+
+              // Add-ons pass a whole object's values.
+              const listener = () => {};
+              browser.webRequest.onCompleted.addListener(
+                listener, {urls: ["http://example.com/*"],
+                           types: Object.values(browser.webRequest.ResourceType)});
+              browser.test.assertTrue(browser.webRequest.onCompleted.hasListener(listener),
+                                      "a filter with every type");
+              const update = () => {};
+              browser.tabs.onUpdated.addListener(
+                update, {properties: Object.values(browser.tabs.UpdatePropertyName)});
+              browser.test.assertTrue(browser.tabs.onUpdated.hasListener(update),
+                                      "a filter with every property");
+              await browser.declarativeNetRequest.updateSessionRules({addRules: [{
+                id: 1,
+                condition: {urlFilter: "never",
+                            resourceTypes: Object.values(
+                              browser.declarativeNetRequest.ResourceType)},
+                action: {type: "block"},
+              }]});
+              browser.test.notifyPass("values");
+            }""" % (self.MISSING, json.dumps(self.ENUMS))))
+        extension.startup()
+        extension.await_finish('values')
+        extension.unload()
+
+    def test_manifest_v3(self):
+        """userScripts.ExecutionWorld is Manifest V3's alone."""
+        head_userScripts.grant_user_scripts(self, self.GECKO_ID)
+        enums = {'extensionTypes.RunAt': 'document_start document_end document_idle',
+                 'menus.ContextType': 'all action tab',
+                 'tabs.UpdatePropertyName': 'favIconUrl title',
+                 'userScripts.ExecutionWorld': 'MAIN USER_SCRIPT'}
+        extension = self.load_extension(
+            manifest={'manifest_version': 3,
+                      'browser_specific_settings': {'gecko': {'id': self.GECKO_ID}},
+                      'optional_permissions': ['userScripts'],
+                      'permissions': ['menus']},
+            background=JS("""function background() {
+              %s
+              browser.test.assertDeepEq([], missing(browser, %s), "browser's constants");
+              browser.test.notifyPass("values");
+            }""" % (self.MISSING, json.dumps(enums))))
+        extension.startup()
+        extension.await_finish('values')
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
