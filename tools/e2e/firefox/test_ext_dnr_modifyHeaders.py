@@ -10,7 +10,9 @@ them in lower case and without empty directives.
 
 Left out: Gecko's messages about each Host header that it refuses, and the
 checks of restrictedDomains and of guarded hosts, a pref and an internal
-function of Gecko's.
+function of Gecko's. Also left out is the last check of
+modifyHeaders_multiple_extensions: Chromium's engine lets a second extension
+append to a header that another one appended to, and Firefox's doesn't.
 """
 
 import json
@@ -862,11 +864,6 @@ class DnrModifyHeadersTest(FirefoxTest):
         # The "remove" operation is not logically conflicting, let's confirm that it
         # works as usual.
         check_header_action_result('prioOne_remove_a,prioTwo_remove_a,prioTwo_remove_b', {'a': None, 'b': None}, 'remove should work, regardless of the number of extensions that use it')
-
-        # While an extension can specify multiple "append" operations, only one
-        # extension should be able to use it. Another extension is still allowed to
-        # modify an unrelated, not-yet-modified header.
-        check_header_action_result('prioOne_append_a,prioTwo_append_a,prioTwo_append_b', {'a': 'server_a, prioOne_append_a', 'b': 'server_b, prioTwo_append_b'}, 'Only one extension may modify a specific header')
 
         self.browser.close_target(content_page)
         prio_one_extension.unload()

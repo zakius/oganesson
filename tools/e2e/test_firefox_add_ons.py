@@ -11901,5 +11901,89 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxRequestRulesTest(FirefoxTest):
+    """A Firefox add-on's declarativeNetRequest rules follow Firefox (dubna#414):
+    a wrong rule gets Firefox's error, the first of two equal rules comes first,
+    a rule has its default priority, an empty excludedResourceTypes includes
+    main_frame, "append" takes a request header of any name, and a
+    regexSubstitution is the whole new URL. A Chrome extension of the same code
+    keeps Chromium's. The ports of Firefox's test_ext_dnr_*.js cover the rest."""
+
+    routes = {path: (200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*'}, b'')
+              for path in ('/from-a', '/a')}
+    MANIFEST = {
+        'manifest_version': 3,
+        'permissions': ['declarativeNetRequest', 'declarativeNetRequestFeedback'],
+        'host_permissions': ['<all_urls>'],
+    }
+    BACKGROUND = JS(r"""async function() {
+      const {declarativeNetRequest: dnr} = chrome;
+      const error = call => Promise.resolve().then(call).then(() => null, e => e.message);
+      const matches = async type => (await dnr.testMatchOutcome(
+          {url: "http://example.com/", type})).matchedRules.map(({ruleId}) => ruleId);
+      const set = (id, condition, action) => dnr.updateSessionRules(
+          {removeRuleIds: [1, 2], addRules: [{id, condition, action}]});
+      const example = {urlFilter: "example"};
+      const headers = [{header: "x-a", operation: "append", value: "1"}];
+      chrome.test.onMessage.addListener(async url => {
+        const answers = {};
+        answers.error = await error(() => set(1, {urlFilter: "||*x"}, {type: "block"})) ===
+            "urlFilter should not start with '||*'";
+
+        await dnr.updateSessionRules({addRules: [1, 2].map(id => ({
+            id, condition: example, action: {type: "modifyHeaders", responseHeaders: headers}}))});
+        answers.order = await matches("image");
+        answers.priority = (await dnr.getSessionRules())[0].priority ?? null;
+
+        await set(1, {excludedResourceTypes: []}, {type: "block"});
+        answers.mainFrame = await matches("main_frame");
+
+        answers.appendRefused = await error(
+            () => set(1, example, {type: "modifyHeaders", requestHeaders: headers})) !== null;
+
+        await set(1, {regexFilter: "/from-(\\w+)", resourceTypes: ["xmlhttprequest"]},
+                  {type: "redirect", redirect: {regexSubstitution: `${url}\\1`}});
+        answers.redirect = (await fetch(`${url}from-a`)).url.replace(url, "");
+        chrome.test.sendMessage("answers", answers);
+      });
+      chrome.test.sendMessage("ready");
+    }""")
+
+    def answers(self, extension):
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(self.server.url('/'))
+        answers = extension.await_message('answers')
+        extension.unload()
+        return answers
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND)
+        self.assertEqual(self.answers(extension), {
+            'error': True,
+            'order': [1, 2],
+            'priority': 1,
+            'mainFrame': [1],
+            'appendRefused': False,
+            'redirect': 'a',
+        })
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+        })
+        self.assertEqual(self.answers(extension), {
+            'error': False,
+            'order': [2, 1],
+            'priority': None,
+            'mainFrame': [],
+            'appendRefused': True,
+            # The new URL starts with what the filter doesn't match, so it is no URL.
+            'redirect': 'from-a',
+        })
+
+
 if __name__ == '__main__':
     unittest.main()

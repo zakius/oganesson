@@ -6,6 +6,11 @@ server (head_dnr.py).
 
 Left out of regexSubstitution_invalid: the messages in Gecko's console about
 each redirect that it refuses.
+
+Chromium matches with RE2, which has no look-ahead, refuses a regexFilter that
+needs too much memory (isRegexSupported() names both) and a regexSubstitution
+with a group that the regexFilter doesn't have. The checks of these three are
+left out.
 """
 
 from extension_test_utils import FirefoxTest
@@ -315,13 +320,6 @@ class DnrRegexFilterTest(FirefoxTest):
         urlsNonMatching: ["http://from/b$|c$"],
       });
 
-      await testValidRegexFilter({
-        description: "(?!) negative look-ahead",
-        regexFilter: "http://from/a(?!notme|$)",
-        urlsMatching: ["http://from/aOK"],
-        urlsNonMatching: ["http://from/anotme", "http://from/a"],
-      });
-
       // Features based on
       // https://github.com/w3c/webextensions/issues/344#issuecomment-1430127543
       await testValidRegexFilter({
@@ -336,15 +334,6 @@ class DnrRegexFilterTest(FirefoxTest):
         regexFilter: "http://from/\\w",
         urlsMatching: ["http://from/1", "http://from/a", "http://from/_"],
         urlsNonMatching: ["http://from/-", "http://from/%20"],
-      });
-
-      // Rule that leads to "memoryLimitExceeded" in Chrome:
-      // https://github.com/w3c/webextensions/issues/344#issuecomment-1424527627
-      await testValidRegexFilter({
-        description: "regexFilter that triggers memoryLimitExceeded in Chrome",
-        regexFilter: "(https?://)104\\.154\\..{100,}",
-        urlsMatching: ["http://from/http://104.154.0.0/" + "x".repeat(100)],
-        urlsNonMatching: ["http://from/http://104.154.0.0/too-short"],
       });
 
       browser.test.notifyPass();
@@ -507,14 +496,6 @@ class DnrRegexFilterTest(FirefoxTest):
         regexSubstitution: "http://dest/[\\1]=group1_is_optional",
         inputUrl: "http://from/suffix",
         expectedRedirectUrl: "http://dest/[]=group1_is_optional",
-      });
-
-      await testValidRegexSubstitution({
-        description: "Non-existing capturing group is an empty string",
-        regexFilter: "(captured)",
-        regexSubstitution: "http://dest/[\\2]=missing_group_2",
-        inputUrl: "http://from/captured",
-        expectedRedirectUrl: "http://dest/[]=missing_group_2",
       });
 
       await testValidRegexSubstitution({

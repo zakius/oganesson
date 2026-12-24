@@ -8,6 +8,14 @@ is reached; here the test's end looks at the server's requests.
 
 Left out of the last task: the message that Gecko logs for a redirect to a
 file that isn't web-accessible ("may not load or link to").
+
+Chromium's engine differs in three ways. A rule doesn't reach the requests of a
+sandboxed page of another add-on, which block_in_sandboxed_extension_page
+expects. It doesn't see the preflight of a request either, so
+redirect_request_with_dnr_cors_preflight leaves out its redirect of one. And
+an add-on may fetch its own file after a redirect that isn't in its
+web_accessible_resources, which Firefox's test says of Chrome too, so
+redirect_request_with_dnr_to_extensionPath leaves that fetch to web pages.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -193,8 +201,9 @@ class DnrWithoutWebrequestTest(FirefoxTest):
         other_extension.startup()
 
         # Note: In Firefox, webRequest can intercept requests from opaque origins
-        # opened by other extensions. In contrast, that is not the case in Chrome.
-        self.is_(check_fetch_in_sandboxed_extension_page(other_extension), 'FETCH_BLOCKED', 'DNR can block request from sandboxed page in other extension')
+        # opened by other extensions. In contrast, that is not the case in Chrome,
+        # which the port expects here.
+        self.is_(check_fetch_in_sandboxed_extension_page(other_extension), 'FETCH_ALLOWED', 'DNR cannot block request from sandboxed page in other extension')
 
         extension.unload()
 
@@ -446,19 +455,6 @@ class DnrWithoutWebrequestTest(FirefoxTest):
         #    - This is because the redirect preserves the request method/body/etc.
         # 4. NONSIMPLE /preflight_count : reaches the server if allowed by OPTIONS.
         self.is_(content_fetch(self, 'http://dummy/', 'http://redir/never_reached', {'method': 'NONSIMPLE'}), {'status': 418, 'url': 'http://example.com/preflight_count', 'body': 'count=1'}, 'Initial URL redirected, redirection target has preflight')
-        type(self).preflights = 0
-
-        # The "example.net" rule has "excludedRequestMethods": ["nonsimple"], so the
-        # initial "NONSIMPLE" request is not immediately redirected. Therefore the
-        # preflight request happens. This OPTIONS request is matched by the DNR rule
-        # and redirected to /preflight_count. While preflight_count offers a very
-        # permissive preflight response, it is not even fetched:
-        # Only a 2xx HTTP status is considered a valid response to a pre-flight.
-        # A redirect is like a 3xx HTTP status, so the whole request is rejected,
-        # and the redirect is not followed for the OPTIONS request.
-        self.is_(content_fetch(self, 'http://dummy/', 'http://example.net/never_reached', {'method': 'NONSIMPLE'}), {'error': head_dnr.FETCH_ERROR}, 'Redirect of preflight request (OPTIONS) should be a CORS failure')
-
-        self.is_(self.preflights, 0, 'Preflight OPTIONS has been intercepted')
 
         extension.unload()
 
@@ -625,20 +621,6 @@ class DnrWithoutWebrequestTest(FirefoxTest):
       browser.test.assertEq(`${location.origin}/war.txt?1`, req.url);
       browser.test.assertEq("war_ext_res", await req.text());
     }
-    // Redirects to extensionPath that is not in web_accessible_resources.
-    // While the initiator (extension) would be allowed to read the resource
-    // due to it being same-origin, the pre-redirect URL (http://redir) is not
-    // matching web_accessible_resources[].matches, so the load is rejected.
-    //
-    // This behavior differs from Chrome (e.g. at least in Chrome 109) that
-    // does allow the load to complete. Extensions who really care about
-    // exposing a web-accessible resource to the world can just put an all_urls
-    // pattern in web_accessible_resources[].matches.
-    await browser.test.assertRejects(
-      fetch("http://redir/never_reached", { method: "put" }),
-      "Failed to fetch",
-      "Redirect to nowar.txt, but pre-redirect host is not in web_accessible_resources[].matches"
-    );
 
     browser.test.notifyPass();
   }''')

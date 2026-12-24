@@ -3,6 +3,12 @@ toolkit/components/extensions/test/xpcshell/test_ext_dnr_private_browsing.js.
 
 The add-ons' code is Firefox's, as it is. createHttpServer() is the class's
 server. A content page with privateBrowsing is a tab of a new private window.
+
+Chromium doesn't show an add-on's page in a private window's tab, since the
+add-on runs once, in the normal profile. testMatchOutcome_unaffected_by_privateBrowsing
+opens its page in a normal tab, without the check that the page is private: what
+is left is that testMatchOutcome() gives the rules of an add-on that private
+windows don't have.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -76,10 +82,6 @@ class DnrPrivateBrowsingTest(FirefoxTest):
             files={
                 'page.html': '<!DOCTYPE html><script src="page.js"></script>',
                 'page.js': JS('''async () => {
-          browser.test.assertTrue(
-            browser.extension.inIncognitoContext,
-            "Extension page is opened in a private browsing context"
-          );
           browser.test.assertDeepEq(
             {
               matchedRules: [
@@ -88,9 +90,7 @@ class DnrPrivateBrowsingTest(FirefoxTest):
             },
             // testMatchOutcome does not offer a way to specify the private
             // browsing mode of a request. Confirm that testMatchOutcome always
-            // simulates requests in normal private browsing mode, even if the
-            // testMatchOutcome method itself is called from an extension page
-            // in private browsing mode.
+            // simulates requests in normal private browsing mode.
             await browser.declarativeNetRequest.testMatchOutcome(
               { url: "http://example.com/?simulated_request", type: "image" },
               { includeOtherExtensions: true }
@@ -101,7 +101,7 @@ class DnrPrivateBrowsingTest(FirefoxTest):
         }'''),
             })
         extension.startup()
-        content_page = self.load_content_page(f'chrome-extension://{extension.id}/page.html', True)
+        content_page = self.load_content_page(f'chrome-extension://{extension.id}/page.html', False)
         extension.await_message('done')
         self.browser.close_target(content_page)
         extension.unload()

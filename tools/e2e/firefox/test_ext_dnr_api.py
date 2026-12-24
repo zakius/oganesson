@@ -11,19 +11,23 @@ here. The port runs every task as with both on, and leaves out the three that
 turn one off: extensions_dnr_enabled_pref_disabled_dnr_feature,
 dnr_feedback_apis_disabled_by_default and
 declarativeNetRequestFeedback_without_feature.
+
+Two limits are Chromium's: an add-on may have 30000 dynamic rules and 50
+enabled static rulesets, where Firefox allows 5000 and 20.
 """
 
 import json
 
 from extension_test_utils import JS, FirefoxTest
 
-# The limits of Firefox's ExtensionDNRLimits.sys.mjs, at their default.
+# The limits of Firefox's ExtensionDNRLimits.sys.mjs at their default, but for
+# the two that the docstring names.
 EXTENSION_DNR_LIMITS = {
     'GUARANTEED_MINIMUM_STATIC_RULES': 30000,
     'MAX_NUMBER_OF_STATIC_RULESETS': 100,
-    'MAX_NUMBER_OF_ENABLED_STATIC_RULESETS': 20,
+    'MAX_NUMBER_OF_ENABLED_STATIC_RULESETS': 50,
     'MAX_NUMBER_OF_DISABLED_STATIC_RULES': 5000,
-    'MAX_NUMBER_OF_DYNAMIC_RULES': 5000,
+    'MAX_NUMBER_OF_DYNAMIC_RULES': 30000,
     'MAX_NUMBER_OF_SESSION_RULES': 5000,
     'MAX_NUMBER_OF_REGEX_RULES': 1000,
 }

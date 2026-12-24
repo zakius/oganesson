@@ -8,10 +8,12 @@ Firefox runs each task without and with its cache of parsed scripts
 (dom.script_loader.experimental.navigation_cache), and counts how often the
 rules' changes empty it (extensions.dnr.invalidateCacheTimeout). Here each task
 runs once, with the browser's own caches, and checks what the test sees in the
-page: which script it ran after each reload.
+page: which script it ran after each reload. Before the first one, the tasks
+with a static ruleset wait for getEnabledRulesets(), which answers once the
+ruleset works.
 """
 
-from extension_test_utils import FirefoxTest
+from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
 
 TEST_URL = 'http://example.com/'
@@ -122,9 +124,10 @@ class DnrCacheTest(FirefoxTest):
         self.browser.close_target(content_page)
 
     def test_01_testStaticRuleset(self):
-        self.do_test('''function background() {
+        self.do_test(JS('''function background() {
   browser.test.onMessage.addListener(async msg => {
     if (msg === "test:wait-ready") {
+      await browser.declarativeNetRequest.getEnabledRulesets();
       browser.test.sendMessage("test:wait-ready:done");
       return;
     }
@@ -160,12 +163,13 @@ class DnrCacheTest(FirefoxTest):
 
     browser.test.fail(`Unexpected test message: ${msg}`);
   });
-}''', enabled_at_start=True, **RULESET)
+}'''), enabled_at_start=True, **RULESET)
 
     def test_02_testStaticRule(self):
-        self.do_test('''function background() {
+        self.do_test(JS('''function background() {
   browser.test.onMessage.addListener(async msg => {
     if (msg === "test:wait-ready") {
+      await browser.declarativeNetRequest.getEnabledRulesets();
       browser.test.sendMessage("test:wait-ready:done");
       return;
     }
@@ -205,10 +209,10 @@ class DnrCacheTest(FirefoxTest):
 
     browser.test.fail(`Unexpected test message: ${msg}`);
   });
-}''', enabled_at_start=True, **RULESET)
+}'''), enabled_at_start=True, **RULESET)
 
     def test_03_testDynamicRule(self):
-        self.do_test('''function background() {
+        self.do_test(JS('''function background() {
   const TEST_URL = browser.runtime.getManifest().description;
   const ORIGINAL_JS_URL = TEST_URL + "original.js";
   const REDIRECT_JS_URL = TEST_URL + "redirected.js";
@@ -272,10 +276,10 @@ class DnrCacheTest(FirefoxTest):
 
     browser.test.fail(`Unexpected test message: ${msg}`);
   });
-}''', manifest={'description': TEST_URL})
+}'''), manifest={'description': TEST_URL})
 
     def test_04_testSessionRule(self):
-        self.do_test('''function background() {
+        self.do_test(JS('''function background() {
   const TEST_URL = browser.runtime.getManifest().description;
   const ORIGINAL_JS_URL = TEST_URL + "original.js";
   const REDIRECT_JS_URL = TEST_URL + "redirected.js";
@@ -339,10 +343,10 @@ class DnrCacheTest(FirefoxTest):
 
     browser.test.fail(`Unexpected test message: ${msg}`);
   });
-}''', manifest={'description': TEST_URL})
+}'''), manifest={'description': TEST_URL})
 
     def test_05_testNoRule(self):
-        self.do_test('''function background() {
+        self.do_test(JS('''function background() {
   browser.test.onMessage.addListener(async msg => {
     if (msg === "test:wait-ready") {
       // Just use the API without adding any rule.
@@ -355,4 +359,4 @@ class DnrCacheTest(FirefoxTest):
         });
     }
   });
-}''', can_enable=False)
+}'''), can_enable=False)

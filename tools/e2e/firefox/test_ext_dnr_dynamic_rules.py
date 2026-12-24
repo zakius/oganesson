@@ -10,6 +10,10 @@ Gecko's getDynamicRules() gives a rule with null for each key that the add-on
 left out (getSchemaNormalizedRules()); Chromium's has no such key. The port
 expects the rule as the add-on gave it.
 
+An add-on may have 30000 dynamic rules here, Chromium's limit, and 5000 session
+rules. Firefox allows 5000 of both, so its dynamic_rules_count_limits adds the
+same rules to both rulesets; the port gives the session only the first 5000.
+
 Left out: every look into Gecko's store of the rules (assertDNRStoreData(),
 its files, its startup cache and how often it was read) and its rule manager,
 and the tasks or checks that are only about these or about Gecko's telemetry:
@@ -146,7 +150,7 @@ class DnrDynamicRulesTest(FirefoxTest):
         "Expect no session and no dynamic rules"
       );
 
-      const { MAX_NUMBER_OF_DYNAMIC_RULES } = dnr;
+      const { MAX_NUMBER_OF_DYNAMIC_RULES, MAX_NUMBER_OF_SESSION_RULES } = dnr;
       const DUMMY_RULE = {
         action: { type: "block" },
         condition: { resourceTypes: ["main_frame"] },
@@ -171,7 +175,7 @@ class DnrDynamicRulesTest(FirefoxTest):
         addRules: rules,
       });
       browser.test.assertEq(
-        5000,
+        MAX_NUMBER_OF_DYNAMIC_RULES,
         (await dnr.getDynamicRules()).length,
         "Got the expected number of dynamic rules stored"
       );
@@ -229,7 +233,9 @@ class DnrDynamicRulesTest(FirefoxTest):
 
       const [updateSessionResult, updateDynamicResult] =
         await Promise.allSettled([
-          dnr.updateSessionRules({ addRules: rules }),
+          dnr.updateSessionRules({
+            addRules: rules.slice(0, MAX_NUMBER_OF_SESSION_RULES),
+          }),
           dnr.updateDynamicRules({ addRules: rules }),
         ]);
 
@@ -250,7 +256,10 @@ class DnrDynamicRulesTest(FirefoxTest):
       );
 
       browser.test.assertDeepEq(
-        { sessionRulesCount: 5000, dynamicRulesCount: 5000 },
+        {
+          sessionRulesCount: MAX_NUMBER_OF_SESSION_RULES,
+          dynamicRulesCount: MAX_NUMBER_OF_DYNAMIC_RULES,
+        },
         {
           sessionRulesCount: (await dnr.getSessionRules()).length,
           dynamicRulesCount: (await dnr.getDynamicRules()).length,

@@ -8,6 +8,11 @@ credentials. Chromium loads neither a frame nor a fetch() from one, also after
 a redirect, whatever an add-on's rule asks for. createHttpServer() is the
 class's server (head_dnr.py).
 
+Chromium's queryTransform writes a parameter without a value as "key=" once it
+changes the query, where Firefox keeps "key", and drops an "&" at the end. An
+add-on may fetch its own file after a redirect that isn't in its
+web_accessible_resources, so the check that Firefox refuses that is left out.
+
 Left out: redirect_transform_all_at_once, redirect_transform_username and
 redirect_transform_password, whose every check has such a URL, and
 redirect_transform_failed_at_runtime, which is about the longest URL that
@@ -46,7 +51,7 @@ MAKE_DNR_TEST_UTILS = '''function makeDnrTestUtils() {
   // Not Firefox's: Chromium loads no subresource, and no frame, from a URL with
   // embedded credentials, so the checks that need one are skipped.
   function hasCredentials(...urls) {
-    return urls.some(url => url.includes("@"));
+    return urls.some(url => url?.includes("@"));
   }
   // testFetch is simple/fast, but cannot always be used:
   // - when the request URL contains embedded credentials.
@@ -159,16 +164,6 @@ class DnrRedirectTransformTest(FirefoxTest):
         "http://from/war.txt",
         browser.runtime.getURL("war.txt"),
         "Scheme change to moz-extension:-URL (navigation)"
-      );
-      // While the initiator (extension) would be allowed to read the resource
-      // due to it being same-origin, the pre-redirect URL (http://from) is not
-      // matching web_accessible_resources[].matches, so the load is rejected.
-      // This scenario is also tested in test_ext_dnr_without_webrequest.js, at
-      // the redirect_request_with_dnr_to_extensionPath task.
-      await browser.test.assertRejects(
-        testFetch("http://from/nowar.txt"),
-        "Failed to fetch",
-        "Cannot load redirect to moz-extension: not in web_accessible_resources"
       );
 
       browser.test.notifyPass();
@@ -373,12 +368,12 @@ class DnrRedirectTransformTest(FirefoxTest):
       );
       await testFetch(
         "http://from/?prefix&query&suffix",
-        "http://dest/?prefix&suffix",
+        "http://dest/?prefix=&suffix=",
         "queryTransform removed part of query"
       );
       await testFetch(
         "http://from/?query&aquery&queryb&query=withvalue&not=query&QUERY&",
-        "http://dest/?aquery&queryb&not=query&QUERY&",
+        "http://dest/?aquery=&queryb=&not=query&QUERY=",
         "queryTransform removed all occurrences of 'query' key"
       );
       await testFetch(
@@ -400,12 +395,12 @@ class DnrRedirectTransformTest(FirefoxTest):
       );
       await testFetch(
         "http://from/?prefix&query&suffix",
-        "http://dest/?prefix&suffix&query=newvalue",
+        "http://dest/?prefix=&suffix=&query=newvalue",
         "queryTransform removed query, and appended new value"
       );
       await testFetch(
         "http://from/??query",
-        "http://dest/??query&query=newvalue",
+        "http://dest/??query=&query=newvalue",
         "queryTransform ignores existing param starting with '??', and appends"
       );
 
@@ -421,7 +416,7 @@ class DnrRedirectTransformTest(FirefoxTest):
       );
       await testFetch(
         "http://from/?prefix&query=oldvalue&query=2&query=3",
-        "http://dest/?prefix&query=newvalue&query=2&query=3",
+        "http://dest/?prefix=&query=newvalue&query=2&query=3",
         "queryTransform replaced the first occurrence and kept the others"
       );
 
@@ -445,7 +440,7 @@ class DnrRedirectTransformTest(FirefoxTest):
       // r=true2 should be missing because there is no matching "r".
       await testFetch(
         "http://from/?r=1&r=2&r=3&___",
-        "http://dest/?r=default&r=false&r=true&___&r=false2",
+        "http://dest/?r=default&r=false&r=true&___=&r=false2",
         "queryTransform replaced in order and ignores last replaceOnly=true"
       );
 
