@@ -4,12 +4,12 @@ toolkit/components/extensions/test/xpcshell/test_ext_browserSettings.js.
 After each set(), Firefox's test reads Gecko's prefs. Here those that have an
 equal in this browser are read from its profile prefs (chrome://prefs-internals)
 and given in Firefox's form (FIREFOX_PREFS); the class's `prefs` set them first,
-as Firefox's test sets its prefs. For the others the port checks only what the
-API gives, set()'s result, get() and onChange, since this browser stores them
-without effect: the cache (browser.cache.*), the events that may open pop-ups
-(dom.popup_allowed_events), double-click to close a tab, opening bookmarks,
-searches and address bar results in new tabs, the content colour scheme,
-document fonts, zoom and colour management. Left out
+as Firefox's test sets its prefs. The cache's (browser.cache.*) are the value
+that this browser stores without effect. For the others, stored the same way,
+the port checks only what the API gives, set()'s result, get() and onChange:
+the events that may open pop-ups (dom.popup_allowed_events), double-click to
+close a tab, opening bookmarks, searches and address bar results in new tabs,
+the content colour scheme, document fonts, zoom and colour management. Left out
 too: AddonTestUtils' start and stop of Gecko's add-on manager.
 
 In delay_updates_settings_after_restart, Gecko's add-on manager checks for the
@@ -51,9 +51,17 @@ def document_color_use(prefs):
     return 2
 
 
+def cache_enabled(prefs):
+    """What an add-on set with browserSettings.cacheEnabled, which has no
+    effect here (firefox_stored_settings.h in dubna)."""
+    return prefs['firefox_add_ons']['browser_settings']['cacheEnabled']['value']
+
+
 # Firefox's prefs that this browser has an equal of: each reads the profile's
 # prefs and gives the value in Firefox's form.
 FIREFOX_PREFS = {
+    'browser.cache.disk.enable': cache_enabled,
+    'browser.cache.memory.enable': cache_enabled,
     'image.animation_mode': lambda prefs: {'allowed': 'normal'}.get(
         prefs['settings']['a11y']['animation_policy']['value'],
         prefs['settings']['a11y']['animation_policy']['value']),

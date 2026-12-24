@@ -24,6 +24,11 @@ test_19 and test_20, terminateBackground() is EVENT_PAGE_ARGS' short idle
 time. Where Firefox's expects the idle time to start again
 (expectStopped: false), the event page stays for longer than that time.
 
+Firefox starts an application with the path of its manifest and the add-on's
+Gecko ID as arguments. Here an application is registered with Chromium's
+manifest, for Chromium's extensions too, so it gets Chromium's one argument, the
+add-on's origin, and test_15 checks that.
+
 Left out, as Gecko internals: AddonTestUtils' setup of Gecko's add-on manager,
 app info and certificates; the messages of NativeMessaging, NativeManifests
 and Subprocess in Gecko's console (testBrokenApp()'s
@@ -608,11 +613,8 @@ class NativeMessagingTest(NativeMessagingBase):
         extension.startup()
 
         msg = extension.await_message('result')
-        self.is_(len(msg['args']), 3, 'Received two command line arguments')
-        self.is_(msg['args'][1:2], [str(self.hosts_dir / 'info.json')],
-                 'Command line argument is the path to the native host manifest')
-        self.is_(msg['args'][2:3], [ID],
-                 'Second command line argument is the ID of the calling extension')
+        self.is_(msg['args'][1:], [f'chrome-extension://{extension.id}/'],
+                 'Command line argument is the origin of the calling extension')
         self.is_(msg['cwd'], str(self.hosts_dir),
                  'Working directory is the directory containing the native appliation')
 

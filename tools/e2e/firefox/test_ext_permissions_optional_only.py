@@ -2,9 +2,7 @@
 toolkit/components/extensions/test/xpcshell/test_ext_permissions_optional_only.js.
 
 The add-ons' code is Firefox's, as it is. optionalPermissionsPromptHandler is
-the user, who clicks Allow in the prompt. Chromium lets a Manifest V3 add-on
-have userScripts as a required permission, so that task's contains() check
-fails there.
+the user, who clicks Allow in the prompt.
 
 Left out: the prompt for userScripts, which Chromium grants without one (its
 safeguard is the user's switch in the add-on's details); Gecko's Extension

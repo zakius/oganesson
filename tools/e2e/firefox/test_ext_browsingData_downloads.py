@@ -7,7 +7,8 @@ add-on, allowed in private windows, downloads files from a local server: the
 two old ones, then it takes the time that the "recent since" step passes on,
 then the two recent ones. That time goes to the add-on as a number: Firefox's
 messages also carry a Date, which the harness's don't. A private window is
-open for the whole test, so that its list of downloads stays."""
+open for the whole test, so that its list of downloads stays. Chromium always
+asks where to save a private download, so the port answers its save dialog."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -36,6 +37,9 @@ DOWNLOADS = JS(r'''function background() {
         incognito: filename.includes("private"),
         conflictAction: "overwrite",
       });
+      if (filename.includes("private")) {
+        browser.test.sendMessage("private download");
+      }
       while ((await browser.downloads.search({ id }))[0].state != "complete") {
         await sleep(20);
       }
@@ -81,7 +85,13 @@ class BrowsingDataDownloadsTest(FirefoxTest):
                          f'Download {name} {"was found" if expected else "was removed"}.')
 
     def setup_downloads(self):
+        # The files of the last setup, which the save dialog would ask about.
+        for file in (self.browser.home / 'Downloads').glob('*.txt'):
+            file.unlink()
         self.downloads.send_message('setup', self.server.url('/file.txt'), OLD_NAMES, RECENT_NAMES)
+        for _ in ('old', 'recent'):
+            self.downloads.await_message('private download')
+            self.browser.answer_save_dialog()
         reference = self.downloads.await_message('setup')
         self.check_downloads()
         return reference

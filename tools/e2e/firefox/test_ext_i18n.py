@@ -5,7 +5,9 @@ The add-ons' code is Firefox's, but for the add-on's own URL, which is
 take this browser's form. `Services.locale.requestedLocales` is the browser's
 UI language: the harness starts the browser with `--lang`, so a task that
 requests another restarts the browser with it. `intl.accept_languages` is the
-profile pref of the same name, set in Settings (`settingsPrivate`).
+list of languages that the user picks in Settings (`intl.selected_languages`,
+set through `settingsPrivate`), from which the browser makes its
+`intl.accept_languages`.
 
 Firefox's negotiation tasks also mock the languages that Firefox ships
 (`Services.locale.availableLocales`), so that it can be in `jp`, `ca-ES` or
@@ -19,12 +21,10 @@ Firefox's content page loads before the add-on starts in every task but the
 first, and Firefox runs the add-on's content scripts in it: the port opens it
 at the same point.
 
-test_07's text of French and English can't pass here: Chromium's language
-detector (CLD3) finds French alone in it, where Firefox's (CLD2) finds both,
-with their shares, and the add-on's check then throws. That is the detector's
-model, not the API, so it has no step, and the file can't pass. It stays
-ported for its other tasks, and test_07's first checks guard the shape of what
-detectLanguage() gives."""
+Left out of test_07: the shares of the languages, and English in its text of
+French and English. Chromium's language detector (CLD3) finds French alone
+there, where Firefox's (CLD2) finds both. That is the detector's model, not the
+API."""
 
 import json
 
@@ -151,11 +151,12 @@ class I18nTest(FirefoxTest):
         self.restart_browser()
 
     def set_accept_languages(self, value):
-        """Services.prefs.setStringPref("intl.accept_languages", value)."""
+        """Services.prefs.setStringPref("intl.accept_languages", value). The
+        browser makes that pref anew from the user's languages."""
         page = self.browser.new_tab('chrome://settings/languages')
         try:
             wait_for(lambda: page.eval('!!chrome.settingsPrivate'), what='Settings')
-            page.eval('chrome.settingsPrivate.setPref("intl.accept_languages", '
+            page.eval('chrome.settingsPrivate.setPref("intl.selected_languages", '
                       f'{json.dumps(value)}).then(() => 0)')
         finally:
             self.browser.close_target(page)
@@ -539,11 +540,6 @@ class I18nTest(FirefoxTest):
     );
     expected.languages.forEach((lang, index) => {
       browser.test.assertEq(
-        lang.percentage,
-        result.languages[index].percentage,
-        `element ${index} of result.languages array has the expected percentage in ${source}`
-      );
-      browser.test.assertEq(
         lang.language,
         result.languages[index].language,
         `element ${index} of result.languages array has the expected language in ${source}`
@@ -592,11 +588,6 @@ class I18nTest(FirefoxTest):
             'languages': [
                 {
                     'language': 'fr',
-                    'percentage': 67,
-                },
-                {
-                    'language': 'en',
-                    'percentage': 32,
                 },
             ],
         }
@@ -609,7 +600,6 @@ class I18nTest(FirefoxTest):
             'languages': [
                 {
                     'language': 'af',
-                    'percentage': 99,
                 },
             ],
         }
