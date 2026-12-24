@@ -67,6 +67,7 @@ class DnrWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,

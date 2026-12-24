@@ -9543,8 +9543,12 @@ class FirefoxTopSitesTest(FirefoxTest):
 
 class FirefoxPageCspTest(FirefoxTest):
     """The Content Security Policy of an add-on's pages (dubna#390): Firefox
-    runs WebAssembly in every Manifest V2 add-on, and takes its default policy
-    for one that Chromium refuses."""
+    runs WebAssembly in every Manifest V2 add-on, takes its default policy for
+    one that Chromium refuses, and has upgrade-insecure-requests in Manifest V3's
+    default policy (dubna#448; the port test_ext_csp_upgrade_requests.py)."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Access-Control-Allow-Origin': '*'}, b'ok')}
 
     BACKGROUND = JS("""async function background() {
       const script = document.createElement("script");
@@ -9588,6 +9592,36 @@ class FirefoxPageCspTest(FirefoxTest):
                     self.policy({'manifest_version': 3,
                                  'content_security_policy': {'extension_pages': csp}}),
                     {'wasm': 'CompileError', 'blocked': 'script-src-elem'})
+
+    # Resolves to the scheme that a request went out with, or to why it failed.
+    FETCH = 'url => fetch(url).then(response => new URL(response.url).protocol, e => e.message)'
+
+    def test_insecure_requests_in_manifest_v3(self):
+        fetched = {}
+        urls = ['http://example.com/', self.server.url('/')]
+        background = (f'Promise.all({json.dumps(urls)}.map({self.FETCH}))'
+                      '.then(results => chrome.test.sendMessage("fetched", results));')
+        for name, extension in (
+                ('Firefox', self.load_extension(manifest={'manifest_version': 3},
+                                                background=background)),
+                ('refused policy', self.load_extension(
+                    manifest={'manifest_version': 3, 'content_security_policy': {
+                        'extension_pages': "script-src 'self' https://example.com"}},
+                    background=background)),
+                ('Manifest V2', self.load_extension(background=background)),
+                ('Chrome', self.load_extension(files={
+                    'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                                      'version': '1',
+                                      'background': {'service_worker': 'worker.js'}},
+                    'worker.js': background}))):
+            extension.startup()
+            fetched[name] = extension.await_message('fetched')
+            extension.unload()
+        # The test's server has no HTTPS, so an upgraded request fails.
+        # localhost needs no upgrade.
+        upgraded, as_it_is = ['Failed to fetch', 'http:'], ['http:', 'http:']
+        self.assertEqual(fetched, {'Firefox': upgraded, 'refused policy': upgraded,
+                                   'Manifest V2': as_it_is, 'Chrome': as_it_is})
 
 
 class FirefoxPassedOverTest(FirefoxTest):

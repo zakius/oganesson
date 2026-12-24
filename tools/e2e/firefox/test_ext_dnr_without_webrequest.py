@@ -107,6 +107,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.sendMessage("tested_dnr_block");
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={'manifest_version': 3, 'permissions': ['declarativeNetRequest']})
         extension.startup()
@@ -126,6 +127,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     # block if it has permission for the initiator.
     def test_02_block_with_declarativeNetRequestWithHostAccess(self):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [{ id: 1, condition: {}, action: { type: "block" } }],
@@ -183,6 +185,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
             return result
 
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [{ id: 1, condition: {}, action: { type: "block" } }],
@@ -220,6 +223,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     # toolkit/components/extensions/test/mochitest/test_ext_dnr_upgradeScheme.html
     def test_04_upgradeScheme_declarativeNetRequestWithHostAccess(self):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [
@@ -340,6 +344,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -407,6 +412,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
   }''')
 
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -477,6 +483,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -561,6 +568,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -612,6 +620,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,

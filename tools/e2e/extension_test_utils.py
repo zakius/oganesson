@@ -836,7 +836,12 @@ class FirefoxTest(BrowserTest):
             super().tearDown()
 
     def load_extension(self, manifest=None, background=None, files=None,
-                       incognito_override=None, use_addon_manager=None):
+                       incognito_override=None, use_addon_manager=None,
+                       allow_insecure_requests=False):
+        # Firefox's allowInsecureRequests: a policy without the
+        # upgrade-insecure-requests that Manifest V3's default one has.
+        if allow_insecure_requests:
+            manifest = {**manifest, 'content_security_policy': {'extension_pages': "script-src 'self'"}}
         return Extension(self, manifest, background, files, incognito_override,
                          use_addon_manager)
 
