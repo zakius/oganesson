@@ -1975,10 +1975,14 @@ class FirefoxBrowserSettingsTest(BrowserTest):
         })
         read_only = {name for name, setting in result['settings'].items()
                      if setting['levelOfControl'] == 'not_controllable'}
-        self.assertEqual(read_only,
-                         {'ftpProtocolEnabled', 'homepageOverride', 'newTabPageOverride'})
+        self.assertEqual(read_only, {'ftpProtocolEnabled', 'homepageOverride'})
+        # The add-on's own page.
+        controlled = {name for name, setting in result['settings'].items()
+                      if setting['levelOfControl'] == 'controlled_by_this_extension'}
+        self.assertEqual(controlled, {'newTabPageOverride'})
         self.assertEqual({setting['levelOfControl'] for name, setting in result['settings'].items()
-                          if name not in read_only}, {'controllable_by_this_extension'})
+                          if name not in read_only | controlled},
+                         {'controllable_by_this_extension'})
         self.assertEqual(result['results'], ['true', 'true', 'false', 'false', 'false'])
         self.assertEqual(result['after'], 'mouseup')
         self.assertEqual(result['colorScheme'],
@@ -13882,6 +13886,83 @@ class FirefoxEnumsTest(FirefoxTest):
         extension.startup()
         extension.await_finish('values')
         extension.unload()
+
+
+class FirefoxHomePageTest(FirefoxTest):
+    """An add-on's home page (dubna#449): the permission names it, Linux takes it
+    from Firefox add-ons only, and the last installed add-on's stays after a
+    restart, also when another one had an update since."""
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html>add-ons')}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.browser_args = (*cls.browser_args, signature_root_arg())
+        super().setUpClass()
+
+    def home_page(self):
+        reader = self.load_extension(
+            manifest={'permissions': ['browserSettings']},
+            background=JS("""async function background() {
+              const {value} = await browser.browserSettings.homepageOverride.get({});
+              browser.test.sendMessage("homepage", value);
+            }"""))
+        reader.startup()
+        value = reader.await_message('homepage')
+        reader.unload()
+        return value
+
+    def test_permission(self):
+        extension = self.load_extension(
+            manifest={'chrome_settings_overrides': {'homepage': 'pages/home.html'}},
+            files={'pages/home.html': '<!DOCTYPE html>home'})
+        extension.startup()
+        page = self.open_tab('chrome://extensions')
+        warnings = page.eval(
+            f'chrome.management.getPermissionWarningsById({json.dumps(extension.id)})')
+        self.assertTrue(any('pages/home.html' in warning for warning in warnings), warnings)
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_chrome_extension(self):
+        folder = self.browser.root / 'chrome-home-page'
+        folder.mkdir()
+        (folder / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 3, 'name': 'Home page', 'version': '1',
+            'chrome_settings_overrides': {'homepage': 'https://example.com/'}}))
+        before = self.home_page()
+        loaded = self.browser.pipe_call('Extensions.loadUnpacked', path=str(folder))['id']
+        try:
+            self.assertEqual(self.home_page(), before)
+        finally:
+            self.browser.pipe_call('Extensions.uninstall', id=loaded)
+
+    def test_order_after_restart(self):
+        # Installed from .xpi files: the browser keeps no manifest of an unpacked
+        # add-on, so at its start it can't tell that one is Firefox's.
+        ids = []
+        for name in ('first', 'last'):
+            gecko_id = f'{name}@oganesson.test'
+            manifest = {'manifest_version': 2, 'name': name, 'version': '1',
+                        'browser_specific_settings': {'gecko': {'id': gecko_id}},
+                        'chrome_settings_overrides': {'homepage': f'https://{name}.example/'}}
+            self.server.routes[f'/{name}.xpi'] = (
+                200, {'Content-Type': 'application/x-xpinstall'},
+                zipped(amo_signed({'manifest.json': json.dumps(manifest)}, gecko_id)))
+            self.browser.download(self.server.url('/'), f'/{name}.xpi')
+            self.browser.accept_install_prompt()
+            wait_for(lambda url=f'https://{name}.example/': self.home_page() == url,
+                     timeout=30, what=f"{name}'s home page")
+            ids.append(gecko_extension_id(gecko_id))
+
+        # `first` had an update an hour after both were installed.
+        self.browser.quit()
+        path = self.browser.profile / 'Default/Preferences'
+        prefs = json.loads(path.read_text())
+        first, last = (prefs['extensions']['settings'][add_on] for add_on in ids)
+        first['last_update_time'] = str(int(last['last_update_time']) + 3600 * 10**6)
+        path.write_text(json.dumps(prefs))
+        self.browser.start()
+        self.assertEqual(self.home_page(), 'https://last.example/')
 
 
 if __name__ == '__main__':
