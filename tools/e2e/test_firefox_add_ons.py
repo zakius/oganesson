@@ -30,7 +30,7 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import (head, head_browserAction, head_containers, head_devtools, head_mochitest,
-                     head_pageAction, head_search)
+                     head_pageAction, head_search, head_tabs)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -12852,6 +12852,37 @@ class FirefoxSendResponseTest(FirefoxTest):
       sendResponse("second");
     });
   }"""), 'first')
+
+
+class FirefoxTabSharingTest(head_tabs.TabsTest):
+    """tab.sharingState (dubna#439): the camera and the microphone that a page
+    starts or stops together are one tabs.onUpdated, for a Firefox add-on."""
+
+    browser_args = (*head_tabs.TabsTest.browser_args, '--use-fake-device-for-media-stream')
+    prefs = {'profile': {'content_settings': {'exceptions': {
+        name: {'https://example.com:443,*': {'setting': 1}}
+        for name in ('media_stream_camera', 'media_stream_mic')}}}}
+
+    def test_one_update_for_camera_and_microphone(self):
+        extension = self.load_extension(background=JS("""function() {
+    browser.tabs.onUpdated.addListener(
+      (tabId, changeInfo, tab) => browser.test.sendMessage(
+        "update", [changeInfo, tab.sharingState]),
+      { properties: ["sharingState"] });
+  }"""))
+        extension.startup()
+        tab = self.open_foreground_tab('https://example.com/')
+        # A second update for a start or a stop would arrive as the next message.
+        for _ in range(2):
+            for script, on in (
+                    ("""navigator.mediaDevices.getUserMedia({audio: true, video: true}).then(
+                        stream => { globalThis.stream = stream; })""", True),
+                    ('stream.getTracks().forEach(track => track.stop())', False)):
+                tab.eval(script)
+                state = {'camera': on, 'microphone': on}
+                self.assertEqual(extension.await_message('update'),
+                                 [{'sharingState': state}, state])
+        extension.unload()
 
 
 if __name__ == '__main__':

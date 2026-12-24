@@ -84,6 +84,10 @@ CALLS = {
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'tabs.query hidden': 'chrome.tabs.query({hidden: false})',
+    'tabs.query attention': 'chrome.tabs.query({attention: false})',
+    'tabs.query camera': 'chrome.tabs.query({camera: false})',
+    'tabs.query microphone': 'chrome.tabs.query({microphone: false})',
+    'tabs.query screen': 'chrome.tabs.query({screen: false})',
     'windows.update titlePreface': "chrome.windows.update(-2, {titlePreface: ''})",
     'dns.resolve disable_trr': "chrome.dns.resolve('127.0.0.1', ['disable_trr'], () => {})",
     'downloads.search cookieStoreId':
@@ -108,6 +112,8 @@ RESULTS = {
 
 
     'Tab.hidden': "'hidden' in (await chrome.tabs.query({}))[0]",
+    'Tab.attention': "'attention' in (await chrome.tabs.query({}))[0]",
+    'Tab.sharingState': "'sharingState' in (await chrome.tabs.query({}))[0]",
     'Window.title': "'title' in (await chrome.windows.getAll())[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
