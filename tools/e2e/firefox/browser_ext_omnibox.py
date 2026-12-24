@@ -7,6 +7,8 @@ What differs from Firefox:
   passes over it, and over the texts between two that it waits for.
 - Ctrl and a click opens a background tab, and Ctrl+Shift a foreground one.
   Firefox has the two the other way round.
+- An address bar that lost the focus keeps the keyword and the typed text. The
+  test leaves the keyword before it types the next one.
 
 Left out:
 - The first suggestion without setDefaultSuggestion(). Firefox shows the
@@ -125,6 +127,10 @@ class OmniboxApiTest(OmniboxTest):
         })
         extension.await_message('suggestions-set')
 
+        # The keyword is still in the address bar after the click on the page.
+        # The first Ctrl+L brings the focus back, and the second one, in
+        # enter_keyword(), leaves the keyword.
+        self.browser.key('ctrl+l')
         enter_keyword(self)
         type_text(self, 'select a')
 

@@ -29,8 +29,8 @@ import zipfile
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
-from firefox import (head, head_browserAction, head_containers, head_devtools, head_mochitest,
-                     head_pageAction, head_search, head_tabs)
+from firefox import (head, head_browserAction, head_containers, head_contentscript, head_devtools,
+                     head_mochitest, head_pageAction, head_search, head_tabs, head_userScripts)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -12633,6 +12633,50 @@ class FirefoxTabPlacesTest(FirefoxTest):
         add_on.unload()
         listener.unload()
 
+    def test_add_on_sees_firefoxs_order_when_another_extension_moves_a_group(self):
+        """A group that the user drags to another window takes the same way in
+        the browser (dubna#440)."""
+        listener = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + """
+              browser.test.onMessage.addListener(async () =>
+                  browser.test.sendMessage("events", await eventsSoFar()));
+              browser.test.sendMessage("listening");
+            }"""))
+        listener.startup()
+        listener.await_message('listening')
+        mover = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS
+                                + self.MOVE_TWO_TABS + """
+              chrome.test.onMessage.addListener(async () => {
+                await browser.windows.remove(from);
+                await browser.windows.remove(to);
+                chrome.test.sendMessage("closed");
+              });
+              chrome.test.sendMessage("moved", {left, right, stays: stays.id, from, groupId});
+            }"""),
+        })
+        mover.startup()
+        ids = mover.await_message('moved')
+        listener.send_message('events')
+        events = listener.await_message('events')
+        # Without the events of the two windows and their tabs.
+        first = next(i for i, event in enumerate(events) if event[0] == 'tabs.onDetached')
+        self.assertEqual(events[first:first + 6], [
+            ['tabs.onDetached', ids['right']],
+            ['tabs.onAttached', ids['right'], 0],
+            ['tabs.onDetached', ids['left']],
+            ['tabs.onAttached', ids['left'], 0],
+            ['tabGroups.onMoved', ids['groupId']],
+            ['tabs.onActivated', ids['stays'], ids['from']]])
+        mover.send_message('close')
+        mover.await_message('closed')
+        mover.unload()
+        listener.unload()
+
 
 class FirefoxBackgroundWaitTest(FirefoxTest):
     """A message or port to a persistent background page waits until the page
@@ -12882,6 +12926,87 @@ class FirefoxTabSharingTest(head_tabs.TabsTest):
                 state = {'camera': on, 'microphone': on}
                 self.assertEqual(extension.await_message('update'),
                                  [{'sharingState': state}, state])
+        extension.unload()
+
+
+class FirefoxUserScriptsSwitchTest(FirefoxTest):
+    """The user scripts of a Manifest V3 add-on and the user's "Allow User
+    Scripts" switch (dubna#440)."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>example</title>')}
+    GECKO_ID = 'user-scripts-switch@test'
+
+    def load_user_scripts_add_on(self, background):
+        head_userScripts.grant_user_scripts(self, self.GECKO_ID)
+        extension = self.load_extension(
+            manifest={'manifest_version': 3,
+                      'browser_specific_settings': {'gecko': {'id': self.GECKO_ID}},
+                      'optional_permissions': ['userScripts'],
+                      'host_permissions': ['http://example.com/*']},
+            background=JS(background),
+            files={'script.js': 'document.documentElement.dataset.ran = "yes";'})
+        extension.startup()
+        return extension
+
+    def switch(self, extension, allowed):
+        head_contentscript.developer_private(
+            self, 'updateExtensionConfiguration',
+            {'extensionId': extension.id, 'userScriptsAccess': allowed})
+
+    def ran(self):
+        """Whether the add-on's user script ran in a new page."""
+        page = self.open_tab('http://example.com/')
+        time.sleep(0.5)
+        try:
+            return page.eval('document.documentElement.dataset.ran ?? null') == 'yes'
+        finally:
+            self.browser.close_target(page)
+
+    def test_scripts_survive_a_restart_with_the_switch_off(self):
+        extension = self.load_user_scripts_add_on(r"""function() {
+    browser.runtime.onInstalled.addListener(async () => {
+      await browser.userScripts.register(
+          [{id: "one", matches: ["http://example.com/*"], js: [{file: "script.js"}]}]);
+      browser.test.sendMessage("registered");
+    });
+  }""")
+        extension.await_message('registered')
+        self.assertTrue(self.ran(), 'the switch is on')
+
+        self.switch(extension, False)
+        self.assertFalse(self.ran(), 'the switch is off')
+        head_userScripts.keep_for_restart(self, extension)
+        head_userScripts.restart(self, extension)
+        extension.wakeup_background()
+        self.wait_reports(lambda: extension.ready, 'the background to load again')
+        self.assertFalse(self.ran(), 'the switch is off after the restart')
+
+        self.switch(extension, True)
+        self.assertTrue(self.ran(), 'the script is still registered')
+        extension.unload()
+
+    def test_worlds_wait_for_the_scripts_before_them(self):
+        extension = self.load_user_scripts_add_on(r"""function() {
+    browser.runtime.onInstalled.addListener(async () => {
+      const {userScripts} = browser;
+      const done = [];
+      const note = (name, call) => call.then(() => done.push(name));
+      const calls = [
+        note("register", userScripts.register(
+            [{id: "one", matches: ["http://example.com/*"], js: [{file: "script.js"}]}])),
+        note("configureWorld", userScripts.configureWorld({worldId: "world", messaging: true})),
+        note("getWorldConfigurations", userScripts.getWorldConfigurations()),
+        note("resetWorldConfiguration", userScripts.resetWorldConfiguration("world")),
+        note("getScripts", userScripts.getScripts()),
+      ];
+      await Promise.all(calls);
+      browser.test.sendMessage("done", done);
+    });
+  }""")
+        self.assertEqual(extension.await_message('done'),
+                         ['register', 'configureWorld', 'getWorldConfigurations',
+                          'resetWorldConfiguration', 'getScripts'])
         extension.unload()
 
 
