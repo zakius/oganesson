@@ -7,7 +7,9 @@ terminateBackground() is the event page stopping when idle, quick with
 EVENT_PAGE_ARGS.
 
 When a window closes, the test focuses the window left over, in both tasks:
-no window manager does it on the harness's display.
+no window manager does it on the harness's display. The first task waits until
+the closed window has left the screen: X11 takes the focus from it only then,
+which would come as another focus change.
 
 Left out: assertPersistentListeners(), which reads Gecko's primed listeners."""
 
@@ -133,7 +135,10 @@ class WindowsEventsTest(FirefoxTest):
                  'Got removed event for the correct window ID.')
 
         # Close browser window 1
+        on_screen = len(head.screen_windows(self))
         head.close_window(self, win1)
+        wait_for(lambda: len(head.screen_windows(self)) < on_screen,
+                 what='the closed window to leave the screen')
 
         self.focus_window(current_window)
 

@@ -1,7 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_openPanel.js.
 
-The add-on's code is Firefox's, as it is. `BrowserTestUtils.synthesizeMouseAtCenter()`
+The add-on's code is Firefox's, but its tabs.onUpdated listener waits for the
+tab that the add-on opens: the add-on starts with the browser here (below), so
+the browser's first tab loads under it too, where Firefox starts the add-on in
+an open window. `BrowserTestUtils.synthesizeMouseAtCenter()`
 on the add-on's tab.html is a real click on the button in the tab
 (harness.Browser.click_element()), so that the add-on's call runs from a user
 input handler. closePageAction() closes the popup's page, and waits for its
@@ -37,8 +40,9 @@ class OpenPanelTest(FirefoxTest):
 
     def test_01_openPopup_requires_user_interaction(self):
         background_script = JS('''async function backgroundScript() {
+    let created;
     browser.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-      if (changeInfo.status != "complete") {
+      if (changeInfo.status != "complete" || tabId !== (await created).id) {
         return;
       }
       await browser.pageAction.show(tabId);
@@ -71,7 +75,7 @@ class OpenPanelTest(FirefoxTest):
 
       browser.test.sendMessage("ready");
     });
-    browser.tabs.create({ url: "tab.html" });
+    created = browser.tabs.create({ url: "tab.html" });
   }''')
 
         extension = self.load_extension(

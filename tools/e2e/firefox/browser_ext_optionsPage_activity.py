@@ -3,7 +3,8 @@ browser/components/extensions/test/browser/browser_ext_optionsPage_activity.js.
 
 The add-on's code is Firefox's, as it is. A browser element's
 docShellIsActive is the options page's document.visibilityState: the page is
-hidden once its tab is in the background. Left out: ownerDocument.hidden of
+hidden once its tab is in the background, and until chrome://extensions has
+opened its dialog, which waits for the loaded page's size. Left out: ownerDocument.hidden of
 about:addons, which is a page of Firefox's own.
 """
 
@@ -33,8 +34,8 @@ class OptionsPageActivityTest(FirefoxTest):
         extension.await_message('options-page:loaded')
 
         page = options_page(self, extension)
-        self.assertEqual(page.eval('document.visibilityState'), 'visible',
-                         "Should be active since we're in the foreground")
+        wait_for(lambda: page.eval('document.visibilityState') == 'visible',
+                 what="the options page to be active since we're in the foreground")
 
         blank_tab = self.open_tab('about:blank')
         wait_for(lambda: page.eval('document.visibilityState') == 'hidden',

@@ -330,6 +330,11 @@ TEST_API = TEST_API.replace('%FILE%', TEST_API_FILE)
 # the default (dubna's firefox_event_page.h), and stops 5 seconds later. A
 # shorter time would stop the page before a slow run's message reaches it.
 EVENT_PAGE_ARGS = ('--firefox-event-page-idle-time=10000',)
+# A test class's browser_args for add-ons that place their windows: the
+# harness starts the browser with --window-size and --window-position, which
+# Chromium gives every new window, over the bounds that windows.create() asks
+# for. The last switch counts, and an empty one sets nothing.
+FREE_WINDOWS_ARGS = ('--window-size=', '--window-position=')
 # Firefox's ExtensionTestUtils.normalizeManifest() takes the manifest over
 # this one (ExtensionXPCShellUtils.sys.mjs).
 BASE_MANIFEST = {

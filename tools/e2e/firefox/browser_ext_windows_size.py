@@ -9,12 +9,13 @@ use for its windows."""
 
 import json
 
-from extension_test_utils import JS, FirefoxTest
+from extension_test_utils import FREE_WINDOWS_ARGS, JS, FirefoxTest
 from firefox import head
 
 
 class WindowsSizeTest(FirefoxTest):
     wayland = False
+    browser_args = (*FirefoxTest.browser_args, *FREE_WINDOWS_ARGS)
 
     def test_01_testWindowCreate(self):
         extension = self.load_extension(

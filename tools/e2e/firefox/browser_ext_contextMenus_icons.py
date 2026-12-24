@@ -5,12 +5,15 @@ Firefox reads the URL of a menu item's image (its `image` attribute); this
 browser's menu items have no URL, so each image file of the test is a PNG
 of a colour of its own (IMAGES), and the port reads the colour of the icon
 that the item shows on the screen (icon_of()). child4's icon, an SVG data:
-URL, is a black square. Firefox's top-level menu of an add-on
+URL, is a black square; the browser draws it after contextMenus.create() has
+answered, and a menu shows the icons there are when it opens, so the test
+opens the menu again until the icon is there. Firefox's top-level menu of an add-on
 ("top-level-menu") is, in this browser, the item with the add-on's name.
 """
 
 from firefox import head
 from extension_test_utils import JS
+from harness import wait_for
 from test_importer import png
 
 PAGE = f'{head.BASE}context.html?test=icons'
@@ -193,7 +196,13 @@ class ContextMenusIconsTest(head.ContextMenuTest):
         extension.send_message('add-additional-contextmenu-items')
         extension.await_message('extra-contextmenu-items-added')
 
-        context_menu = head.open_extension_context_menu(self, tab)
+        def menu_with_svg_icon():
+            menu = head.open_extension_context_menu(self, tab)
+            if icon_of(self, menu.by_label('child4')[0]) is not None:
+                return menu
+            head.close_context_menu(self)
+            return None
+        context_menu = wait_for(menu_with_svg_icon, timeout=30, interval=0.5, what="child4's icon")
 
         context_menu_child1 = context_menu.by_label('child1')[0]
         confirm_context_menu_icon(context_menu_child1, 'red_icon.png')
