@@ -108,6 +108,9 @@ CALLS = {
     # The callback reads the error: this add-on has no access to private windows.
     'downloads.download incognito': """chrome.downloads.download(
         {url: 'https://example.com/', incognito: true}, () => chrome.runtime.lastError)""",
+    # The Firefox add-on of this test has this ID, and is installed next to the Chrome extension.
+    'runtime.sendMessage Gecko ID': """chrome.runtime.sendMessage(
+        'only@example.com', 'x', () => chrome.runtime.lastError)""",
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
     "proxy.settings Firefox's value": """chrome.proxy.settings.set(
