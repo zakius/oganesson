@@ -1136,6 +1136,50 @@ class FirefoxTimesAndTextsTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxSafeIntegerTest(FirefoxTest):
+    """A Firefox add-on's integer over 32 bits counts as the nearest one that
+    Chromium takes, and its message to a Chrome extension fails as if nobody
+    listened (dubna#445). A Chrome extension keeps Chromium's errors."""
+
+    def test_integers_and_a_message(self):
+        chrome = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['history'],
+                              'background': {'scripts': ['background.js']}},
+            'background.js': JS("""async () => {
+                chrome.runtime.onMessageExternal.addListener((message, sender, reply) => reply(1));
+                let error;
+                try {
+                    await chrome.history.search({text: "", maxResults: Number.MAX_SAFE_INTEGER});
+                } catch (e) {
+                    error = e.message;
+                }
+                chrome.test.sendMessage("chrome", error);
+            }""")})
+        chrome.startup()
+        self.assertIn('maxResults', chrome.await_message('chrome'))
+        extension = self.load_extension(
+            manifest={'permissions': ['history']},
+            background=JS("""async () => {
+                const search = value => browser.history.search({text: "", maxResults: value})
+                    .then(found => Array.isArray(found), error => error.message);
+                const send = id => browser.runtime.sendMessage(id, "hello").catch(e => e.message);
+                const port = browser.runtime.connect(%s);
+                const portError = await new Promise(resolve => port.onDisconnect.addListener(
+                    () => resolve(port.error?.message)));
+                browser.test.sendMessage("results", [
+                    await search(Number.MAX_SAFE_INTEGER), await search(2 ** 31),
+                    typeof await search(1.5), typeof await search(2 ** 60),
+                    await send(%s), portError]);
+            }""" % (json.dumps(chrome.id), json.dumps(chrome.id))))
+        extension.startup()
+        nobody = 'Could not establish connection. Receiving end does not exist.'
+        self.assertEqual(extension.await_message('results'),
+                         [True, True, 'string', 'string', nobody, nobody])
+        extension.unload()
+        chrome.unload()
+
+
 class FirefoxDownloadsAtOnceTest(FirefoxTest):
     """A Firefox add-on's download exists before the server answers, and
     follows what the add-on or the server then does (dubna#359)."""
