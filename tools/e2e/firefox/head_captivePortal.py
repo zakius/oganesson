@@ -1,7 +1,9 @@
 """The browser's own server, for the ports of Firefox's captivePortal tests.
 Firefox's captivedetect.canonicalURL is here the server that the user sets for
 the browser's traffic (chrome://settings/updates): the checks ask its
-/connectivitycheck over HTTP. Without a server the browser makes no check."""
+/connectivitycheck over HTTP. Without a server the browser makes no check, nor
+with the pref helium.services.connectivity_check off, its default, which the
+tests turn on."""
 
 import json
 

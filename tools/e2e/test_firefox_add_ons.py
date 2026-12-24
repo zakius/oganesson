@@ -42,6 +42,7 @@ from test_browser_traffic import certificate
 from test_firefox_sync import FIND
 from test_google_lens import png
 from test_importer import png as colour_png
+from test_tab_audio_indicator import tone
 
 MENUS_PAGE = f'{head.BASE}context.html'
 
@@ -1057,6 +1058,83 @@ class FirefoxDownloadsQueryTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDownloadsUserAgentTest(FirefoxTest):
+    """downloads.download() sends the add-on's User-Agent header, as in
+    Firefox, and still refuses other headers of Chromium's list (dubna#430)."""
+
+    received = []
+
+    def file(headers):
+        FirefoxDownloadsUserAgentTest.received.append(headers.get('User-Agent'))
+        return 200, {'Content-Type': 'text/plain'}, b'file'
+
+    routes = {'/user-agent.txt': file}
+
+    def test_user_agent(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              browser.test.onMessage.addListener(async (url, name) => {
+                try {
+                  await browser.downloads.download({url, headers: [{name, value: "Test/1.0"}]});
+                  browser.test.sendMessage("done", null);
+                } catch (error) {
+                  browser.test.sendMessage("done", error.message);
+                }
+              });
+            }'''))
+        extension.startup()
+        url = self.server.url('/user-agent.txt')
+        for name in ('User-Agent', 'user-agent'):
+            self.received.clear()
+            extension.send_message(url, name)
+            self.assertIsNone(extension.await_message('done'))
+            wait_for(lambda: self.received, what='the request')
+            self.assertEqual(self.received, ['Test/1.0'])
+        self.received.clear()
+        for name in ('Host', 'Referer', 'Sec-Test'):
+            extension.send_message(url, name)
+            self.assertIsNotNone(extension.await_message('done'), name)
+        self.assertEqual(self.received, [])
+        extension.unload()
+
+
+class FirefoxTimesAndTextsTest(FirefoxTest):
+    """Small differences from Chromium's APIs that Firefox's own tests don't
+    check (dubna#431): a closed tab's lastModified is in milliseconds, an
+    omnibox description is plain text, and history takes a Date."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
+
+    def test_times_and_texts(self):
+        self.browser.close_target(self.open_tab('http://example.com/'))
+        extension = self.load_extension(
+            manifest={'permissions': ['sessions', 'history'], 'omnibox': {'keyword': 'fxt'}},
+            background=JS("""async function background() {
+              const [{lastModified}] = await browser.sessions.getRecentlyClosed();
+              browser.test.assertTrue(Math.abs(Date.now() - lastModified) < 600_000,
+                                      `lastModified is in milliseconds: ${lastModified}`);
+
+              // As XML, this text is an error that the call throws.
+              await browser.omnibox.setDefaultSuggestion({description: "Q&A <1>"});
+
+              const visitTime = new Date(Date.now() - 60_000);
+              const url = "http://example.com/added";
+              await browser.history.addUrl({url, title: "added", visitTime});
+              const found = await browser.history.search(
+                  {text: "added", startTime: visitTime, endTime: visitTime.toISOString()});
+              browser.test.assertDeepEq(
+                  [[url, "added", visitTime.getTime()]],
+                  found.map(item => [item.url, item.title, item.lastVisitTime]),
+                  "the visit is there with its title and time");
+              browser.test.notifyPass("times-and-texts");
+            }"""))
+        extension.startup()
+        extension.await_finish('times-and-texts')
+        extension.unload()
+
+
 class FirefoxDownloadsAtOnceTest(FirefoxTest):
     """A Firefox add-on's download exists before the server answers, and
     follows what the add-on or the server then does (dubna#359)."""
@@ -1260,7 +1338,7 @@ class FirefoxWebRequestErrorsTest(BrowserTest):
     """onErrorOccurred's error in webRequest: a Firefox add-on gets Gecko's
     name for it, or Gecko's sentence for a certificate, and a Chrome extension
     that hears of the same request gets Chromium's name. webNavigation's error
-    is Chromium's for both."""
+    is Gecko's number for the add-on."""
 
     @classmethod
     def setUpClass(cls):
@@ -1349,12 +1427,13 @@ class FirefoxWebRequestErrorsTest(BrowserTest):
 
             refused = f'http://127.0.0.1:{self.closed_port}/navigation'
             page.eval(f'location.href = {json.dumps(refused)}, 0')
-            for background in backgrounds:
+            # NS_ERROR_CONNECTION_REFUSED is 0x804B000D.
+            for background, error in zip(backgrounds, (f'Error code {0x804B000D}',
+                                                       'net::ERR_CONNECTION_REFUSED')):
                 wait_for(lambda: background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
                          what='webNavigation.onErrorOccurred')
                 self.assertEqual(
-                    background.eval(f'self.navigationErrors[{json.dumps(refused)}]'),
-                    'net::ERR_CONNECTION_REFUSED')
+                    background.eval(f'self.navigationErrors[{json.dumps(refused)}]'), error)
         finally:
             for background in backgrounds:
                 background.close()
@@ -3215,11 +3294,14 @@ class FirefoxPrivacySettingsTest(FirefoxTest):
                                        ('reject_trackers', 1, 'kept=1')):
             self.assertIs(self.call('set', name, {'behavior': behavior}), True)
             now = config(behavior, 'controlled_by_this_extension')
-            # One event a change, though it is up to three prefs.
+            # One event a set(), though it is up to three prefs.
             self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
             self.assertEqual(self.call('get', name), now)
             self.assertEqual(self.third_party_mode(), mode)
             self.assertEqual(self.cookie(), cookie)
+        # As in Firefox, a set() that changes nothing fires onChange too.
+        self.assertIs(self.call('set', name, {'behavior': behavior}), True)
+        self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
         self.assertIs(self.call('clear', name), True)
         self.assertEqual(self.call('get', name), user)
 
@@ -3456,6 +3538,169 @@ class FirefoxContentScriptsTest(BrowserTest):
             self.browser.close_target(page)
         # Firefox unregisters a page's scripts when the page closes.
         wait_for(lambda: self.marks('/page') == NO_MARKS, what='the scripts to go with the page')
+        self.assertFalse(self.browser.extension_errors(add_on))
+
+
+USER_SCRIPTS_ADD_ON = {
+    'manifest.json': json.dumps({
+        'manifest_version': 2,
+        'name': 'Firefox userScripts test add-on',
+        'version': '1',
+        'browser_specific_settings': {'gecko': {'id': 'firefox-user-scripts@oganesson.test'}},
+        'background': {'scripts': ['background.js']},
+        'permissions': ['storage', 'http://127.0.0.1/*'],
+        'user_scripts': {'api_script': 'api.js'},
+    }),
+    'background.js': 'self.started = true;',
+    # As Tampermonkey's: page.js hands its function over through a setter on
+    # its global, and gets an object of functions back.
+    'api.js': """
+        browser.userScripts.onBeforeScript.addListener(script => {
+            const {global, metadata} = script;
+            const evaluate = global.eval;
+            Object.defineProperty(global, 'pagejs', {
+                configurable: true,
+                set: script.export(run => {
+                    delete global.pagejs;
+                    run(script.export(Object.assign(Object.create(null), {
+                        unsafeWindow: global,
+                        name: metadata.name,
+                        source: `${run}`,
+                        getURL: path => browser.runtime.getURL(path),
+                        later(callback, node) {
+                            browser.storage.local.get({stored: 1}).then(
+                                value => callback(script.export(value), node));
+                        },
+                        // Not strict, so its caller property would name it.
+                        callNow: callback => callback(),
+                        kind: value => Object.prototype.toString.call(value),
+                        keys: value => Object.keys(value).join(),
+                    })));
+                    evaluate('document.documentElement.dataset.evaluated = "yes"');
+                }),
+            });
+            script.defineGlobals({add: (a, b) => a + b});
+        });
+    """,
+    'page.js': """
+        pagejs = api => {
+            const result = {
+                unsafeWindow: api.unsafeWindow === window,
+                name: api.name,
+                source: api.source.startsWith('api =>'),
+                url: api.getURL('x'),
+                sum: add(1, 2),
+                handedOver: typeof pagejs,
+                // Neither the add-on's APIs nor the page's globals, also not
+                // through a function that the api_script gave.
+                browser: typeof browser,
+                escaped: [add, api.getURL, api.later].map(
+                    f => f.constructor('return typeof browser')()),
+                page: typeof pageGlobal,
+                // Also not through a frame of the same origin, whose copy of
+                // this world has functions of its own.
+                caller: (() => {
+                    const frame = document.createElement('iframe');
+                    document.documentElement.append(frame);
+                    let caller = 'the function did not run';
+                    frame.contentWindow.keep = value => { caller = value; };
+                    api.callNow(frame.contentWindow.Function(
+                        'keep(arguments.callee.caller)'));
+                    frame.remove();
+                    return caller === null;
+                })(),
+                blob: api.kind(new Blob(['x'])),
+                keys: api.keys(Object.assign(function() {}, {own: 1})),
+            };
+            api.later((value, node) => {
+                document.documentElement.dataset.result = JSON.stringify({
+                    ...result, stored: value.stored, node: node === document.documentElement});
+            }, document.documentElement);
+        };
+    """,
+}
+
+
+class FirefoxUserScriptsTest(BrowserTest):
+    """Firefox's Manifest V2 userScripts.register() and the user_scripts key's
+    api_script, as Tampermonkey uses them: the user script runs in a world of
+    its own, without the add-on's APIs, and calls what the api_script gave
+    it, until the object that register() resolves to is unregistered."""
+
+    debugging_pipe = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-user-scripts-'))
+        xpi = cls.folder / 'add-on.xpi'
+        with zipfile.ZipFile(xpi, 'w') as archive:
+            for name, text in USER_SCRIPTS_ADD_ON.items():
+                archive.writestr(name, text)
+        cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
+        cls.server = Server({'/page': (200, {'Content-Type': 'text/html'},
+                                       b'<!doctype html><body><script>pageGlobal = 1</script>page')})
+        cls.browser_args = (f'--load-extension={cls.unpacked}',
+                            '--enable-unsafe-extension-debugging')
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_api_script_and_unregister(self):
+        add_on = extension_id(self.unpacked)
+        background = self.browser.extension_background(add_on)
+        try:
+            wait_for(lambda: background.eval('self.started === true'), what='the background script')
+            self.assertEqual(background.eval("""(async () => {
+                self.script = await browser.userScripts.register({
+                    js: [{file: 'page.js'}], matches: ['http://127.0.0.1/*'],
+                    scriptMetadata: {name: 'Test script'}, runAt: 'document_start',
+                    allFrames: true});
+                return typeof self.script.unregister;
+            })()"""), 'function')
+
+            tab = self.browser.new_tab(self.server.url('/page'))
+            try:
+                result = wait_for(lambda: tab.eval('document.documentElement?.dataset.result'),
+                                  what="the user script's result")
+                self.assertEqual(json.loads(result), {
+                    'unsafeWindow': True, 'name': 'Test script', 'source': True,
+                    'url': f'chrome-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
+                    'browser': 'undefined', 'escaped': ['undefined'] * 3, 'page': 'undefined',
+                    'caller': True, 'blob': '[object Blob]', 'keys': 'own',
+                    'stored': 1, 'node': True})
+                self.assertEqual(tab.eval('[document.documentElement.dataset.evaluated, '
+                                          'typeof add, typeof pagejs]'),
+                                 ['yes', 'undefined', 'undefined'])
+            finally:
+                self.browser.close_target(tab)
+
+            # Another add-on's start updates the APIs of every context there is.
+            other = self.folder / 'other'
+            other.mkdir()
+            (other / 'manifest.json').write_text(json.dumps(
+                {'manifest_version': 3, 'name': 'Another extension', 'version': '1'}))
+            self.browser.pipe_call('Extensions.loadUnpacked', path=str(other))
+            self.browser.close_target(self.browser.new_tab(self.server.url('/page')))
+            self.assertEqual(background.eval('typeof browser.userScripts?.register'), 'function')
+
+            # Firefox's message for an object unregistered twice.
+            self.assertEqual(background.eval("""(async () => {
+                await self.script.unregister();
+                return await self.script.unregister().then(() => null, error => error.message);
+            })()"""), 'User script already unregistered')
+            tab = self.browser.new_tab(self.server.url('/page'))
+            try:
+                wait_for(lambda: tab.eval("location.pathname == '/page' && "
+                                          "document.readyState == 'complete'"), what='the page')
+                self.assertIsNone(tab.eval('document.documentElement.dataset.evaluated ?? null'))
+            finally:
+                self.browser.close_target(tab)
+        finally:
+            background.close()
         self.assertFalse(self.browser.extension_errors(add_on))
 
 
@@ -8342,6 +8587,32 @@ class FirefoxPopupCloseTest(FirefoxTest):
             wait_for(lambda: head_pageAction.popup_view(self) is None, what='the popup to hide')
         head_pageAction.wait_popup_hidden(self, extension)
 
+    def test_popup_with_media(self):
+        """A popup that plays media has a media session, which asks the popup's host for a title
+        while the popup closes. The browser crashed there."""
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Popup media', 'version': '1',
+                              'browser_specific_settings': {'gecko': {'id': 'popup-media@test'}},
+                              'browser_action': {'default_popup': 'popup.html'}},
+            'popup.html': '<!DOCTYPE html><meta charset="utf-8"><audio src="tone.wav" loop></audio>',
+            'tone.wav': tone()})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        self.browser.click_view(head.action_button(self))
+        popup = Page(wait_for(lambda: next(iter(head_pageAction.popup_targets(self, extension)),
+                                           None), what='the popup'))
+        popup.wait_loaded('the popup')
+        popup.eval("""(async () => {
+            navigator.mediaSession.setActionHandler('pause', () => {});
+            await document.querySelector('audio').play();
+            await new Promise(done => setTimeout(done, 500));
+        })()""")
+        self.browser.key('Escape')
+        head_pageAction.wait_popup_hidden(self, extension)
+        # A browser that is crashing can't open a page.
+        self.browser.new_tab('about:blank')
+        self.assertIsNone(self.browser.proc.poll(), 'the browser is still running')
+
 
 class FirefoxPopupWidthTest(FirefoxTest):
     """An add-on's popup gets Firefox's width (zakius/dubna#244) in the cases
@@ -8458,6 +8729,8 @@ class FirefoxStorageCloneTest(FirefoxTest):
         const items = () => ({
           date: new Date(5),
           map: new Map([["k", new Set([1])]]),
+          // AdBlock keeps its toolbar icon so.
+          icon: {1: new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1, 1)},
           bytes: new Uint8Array([1, 2, 255]),
           undef: {a: undefined},
           half: "\ud800",
@@ -8473,6 +8746,7 @@ class FirefoxStorageCloneTest(FirefoxTest):
           undef: Object.keys(found.undef),
           half: found.half.charCodeAt(0),
           numbers: [isNaN(found.numbers[0]), Object.is(found.numbers[1], -0), String(found.numbers[2])],
+          icon: found.icon[1] instanceof ImageData && [...found.icon[1].data],
           lookalike: found.lookalike,
           plain: found.plain,
           settings: found.settings,
@@ -8481,6 +8755,7 @@ class FirefoxStorageCloneTest(FirefoxTest):
     DESCRIBED = {
         'date': 5,
         'map': [1],
+        'icon': [9, 8, 7, 255],
         'bytes': [1, 2, 255],
         'undef': ['a'],
         'half': 0xd800,
@@ -9103,11 +9378,18 @@ class FirefoxBackgroundCrashTest(FirefoxTest):
         self.browser.close_target(page)
 
     def test_event_page_without_listeners(self):
-        """No event would start it, so it starts at once."""
+        """No event would start it, and a crash doesn't either, as in
+        Firefox."""
         extension = self.add_on(False)
         extension.startup()
         self.assertEqual(extension.await_message('starts'), 1)
         extension.crash_background()
+        time.sleep(2)
+        prefix = f'chrome-extension://{extension.id}/'
+        self.assertFalse([t for t in self.browser.targets() if t['url'].startswith(prefix)],
+                         'the event page stays stopped')
+        self.assertEqual(self.state(extension), 'ENABLED')
+        extension.wakeup_background()
         self.assertEqual(extension.await_message('starts'), 2)
         extension.unload()
 
@@ -9371,11 +9653,6 @@ class FirefoxCaptureTabTest(FirefoxTest):
         area: await read(await browser.tabs.captureTab(tab.id, {rect, scale: 2}), corners),
       };
       await browser.tabs.setZoom(tab.id, 2);
-      // The zoom reaches a background tab's page a moment later.
-      let ratio = 0;
-      while (ratio !== 2) {
-        [ratio] = await browser.tabs.executeScript(tab.id, {code: "devicePixelRatio"});
-      }
       result.zoomed = await read(
         await browser.tabs.captureTab(tab.id, {rect, scale: 1}), corners);
       await browser.tabs.executeScript({code: "document.body.style.background = '#ff0'; 0"});
@@ -9399,6 +9676,34 @@ class FirefoxCaptureTabTest(FirefoxTest):
         self.assertEqual(result['changed']['colors'], ['255,255,0,255'])
         self.browser.close_target(active)
         self.browser.close_target(background)
+        extension.unload()
+
+    def test_zoom(self):
+        """tabs.setZoom() resolves once the page has the zoom, also in a tab
+        that was never shown (dubna#409)."""
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', '<all_urls>']},
+            background=JS("""async function background() {
+              const url = "http://example.com/background";
+              const loaded = new Promise(resolve => {
+                browser.tabs.onUpdated.addListener((id, {status}, tab) => {
+                  if (status === "complete" && tab.url === url) {
+                    resolve(id);
+                  }
+                });
+              });
+              await browser.tabs.create({url, active: false});
+              const id = await loaded;
+              const ratios = [];
+              for (const zoom of [2, 1, 2, 1]) {
+                await browser.tabs.setZoom(id, zoom);
+                ratios.push(...await browser.tabs.executeScript(id, {code: "devicePixelRatio"}));
+              }
+              await browser.tabs.remove(id);
+              browser.test.sendMessage("ratios", ratios);
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('ratios'), [2, 1, 2, 1])
         extension.unload()
 
 
@@ -10637,6 +10942,24 @@ class FirefoxNavigatorTest(FirefoxTest):
         self.browser.close_target(tab)
         extension.unload()
 
+    def test_ublock_origin_keeps_chromiums(self):
+        """uBlock Origin tells Firefox by its pages' moz-extension: address, and
+        reads Chromium's version from the user agent when they have none."""
+        extension = self.load_extension(
+            manifest={'browser_specific_settings': {'gecko': {'id': 'uBlock0@raymondhill.net'}}},
+            background=JS("""() => {
+                new Worker("worker.js").onmessage = ({data}) => browser.test.sendMessage("navigator",
+                    [navigator.userAgent, navigator.vendor, "userAgentData" in navigator, data]);
+            }"""),
+            files={'worker.js': 'postMessage(navigator.userAgent);'})
+        extension.startup()
+        tab = self.browser.new_tab('about:blank')
+        user_agent, vendor = tab.eval('[navigator.userAgent, navigator.vendor]')
+        self.assertEqual(extension.await_message('navigator'),
+                         [user_agent, vendor, True, user_agent])
+        self.browser.close_target(tab)
+        extension.unload()
+
 
 class FirefoxSidebarWebsiteTest(FirefoxTest):
     """A website in a Firefox add-on's sidebar (zakius/dubna#392), and the
@@ -11286,6 +11609,11 @@ class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
     valid_certificate = True
     ERROR = {}
 
+    routes = {
+        '/old': (302, {'Location': '/new'}, b''),
+        '/new': (200, {'Content-Type': 'text/plain'}, b'new'),
+    }
+
     def openssl(self, *args):
         return subprocess.run(['openssl', 'x509', '-in', self.certificate_file, *args],
                               check=True, capture_output=True).stdout
@@ -11349,6 +11677,45 @@ class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
         self.assertEqual(extension.await_message('info'), {'state': 'insecure'})
         self.browser.close_target(page)
         extension.unload()
+
+    def test_holding_add_on_only(self):
+        """A page's own request, which a listener matches only after its
+        redirect, has the values too. As in Firefox, only an add-on whose own
+        blocking listener has the request gets them (dubna#409)."""
+        manifest = {'permissions': ['webRequest', 'webRequestBlocking', '*://example.com/*']}
+        holder = self.load_extension(manifest=manifest, background=JS('''function background() {
+              let release;
+              browser.webRequest.onHeadersReceived.addListener(async ({requestId}) => {
+                const info = await browser.webRequest.getSecurityInfo(requestId);
+                browser.test.sendMessage("held", {requestId, info: info ?? null});
+                await new Promise(resolve => { release = resolve; });
+              }, {urls: ["https://example.com/new"]}, ["blocking"]);
+              browser.test.onMessage.addListener(() => release());
+            }'''))
+        other = self.load_extension(manifest=manifest, background=JS('''function background() {
+              browser.webRequest.onHeadersReceived.addListener(
+                () => {}, {urls: ["https://example.com/new"]});
+              browser.test.onMessage.addListener(async requestId => {
+                const info = await browser.webRequest.getSecurityInfo(requestId);
+                browser.test.sendMessage("info", info ?? null);
+              });
+            }'''))
+        holder.startup()
+        other.startup()
+        page = self.open_tab(f'https://example.com{head_mochitest.DIR}/file_sample.html')
+        page.eval("void fetch('/old').then(response => response.text())"
+                  ".then(text => { document.title = text; })")
+        held = holder.await_message('held')
+        self.assertEqual(held['info']['state'], 'secure')
+        self.assertEqual(held['info']['certificates'][0]['subject'], 'CN=example.com')
+        self.assertEqual({key: held['info'].get(key) for key in self.ERROR}, self.ERROR)
+        other.send_message(held['requestId'])
+        self.assertIsNone(other.await_message('info'))
+        holder.send_message('release')
+        wait_for(lambda: page.eval('document.title') == 'new', what='the response')
+        self.browser.close_target(page)
+        holder.unload()
+        other.unload()
 
 
 class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
@@ -11613,6 +11980,832 @@ class FirefoxScriptingAnswersTest(FirefoxTest):
             'matched': [{'ruleId': 1, 'rulesetId': '_session'}],
             'includeOtherRefused': True,
         })
+
+
+
+class FirefoxWebRequestStartTest(FirefoxTest):
+    """A Firefox add-on's blocking webRequest listeners from the browser's
+    start: a request that matches one waits for the add-on's background, for a
+    second at most. A Chrome extension's doesn't wait."""
+
+    SVG = {'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store'}
+    IMAGE = (200, SVG, b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+    hosts = ('example.com',)
+    routes = {
+        '/early': (200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'},
+                   b'<!doctype html><title>early</title>'
+                   b'<img src="/blocked.svg"><img src="/allowed.svg">'),
+        '/blocked.svg': IMAGE,
+        '/allowed.svg': IMAGE,
+    }
+    PERMISSIONS = ['webRequest', 'webRequestBlocking', 'http://example.com/']
+
+    @staticmethod
+    def background(delay):
+        """A background script that adds its listener after `delay` ms."""
+        return JS("""() => {
+            const start = Date.now();
+            while (Date.now() - start < %d) {}
+            chrome.webRequest.onBeforeRequest.addListener(
+                () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]}, ["blocking"]);
+        }""" % delay)
+
+    def early_page(self, extension):
+        """The page that the browser opens as it starts again."""
+        extension.startup()
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/allowed.svg', self.server.requests)
+        return page
+
+    @staticmethod
+    def wait_of(image, page):
+        """How long the page waited for the image, in ms."""
+        return page.eval(f'performance.getEntriesByName(new URL("{image}", location).href)'
+                         '[0].duration')
+
+    def test_an_early_request_waits_for_the_listener(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=self.background(500))
+        self.early_page(extension)
+        self.assertNotIn('/blocked.svg', self.server.requests)
+        extension.unload()
+
+    def test_it_waits_for_a_second_at_most(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=self.background(6000))
+        page = self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        self.assertLess(self.wait_of('/blocked.svg', page), 3000)
+        extension.unload()
+
+    def test_a_slow_start_keeps_the_next_ones_wait(self):
+        """An add-on that adds its listener too late once is still waited for
+        at the browser's next start."""
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=JS("""() => {
+                const starts = Number(localStorage.starts || 0) + 1;
+                localStorage.starts = starts;
+                setTimeout(() => {
+                    chrome.webRequest.onBeforeRequest.addListener(
+                        () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
+                        ["blocking"]);
+                    chrome.test.sendMessage("added");
+                }, [0, 15000, 500][starts - 1]);
+            }"""))
+        # The page opens within those 15 s, also on a busy machine.
+        self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        # The listener of this slow start, not the first one's.
+        extension.await_message('added')
+        extension.await_message('added')
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/allowed.svg', self.server.requests)
+        self.assertNotIn('/blocked.svg', self.server.requests)
+        extension.await_message('added')
+        extension.unload()
+
+    def test_a_listener_added_much_too_late_is_not_waited_for(self):
+        """A listener that the add-on adds more than 20 s after the browser's
+        start isn't one of its start: the next start holds no request for it."""
+        extension = self.load_extension(
+            use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
+            background=JS("""() => {
+                const starts = Number(localStorage.starts || 0) + 1;
+                localStorage.starts = starts;
+                // The third start adds none, so that a request would wait in vain.
+                if (starts === 3) return;
+                setTimeout(() => {
+                    chrome.webRequest.onBeforeRequest.addListener(
+                        () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
+                        ["blocking"]);
+                    chrome.test.sendMessage("added");
+                }, [0, 30000][starts - 1]);
+            }"""))
+        self.early_page(extension)
+        extension.await_message('added')
+        extension.await_message('added', timeout=60)
+        self.server.requests.clear()
+        self.restart_browser('http://example.com/early')
+        page = self.browser.page('http://example.com/early')
+        page.wait_loaded('http://example.com/early')
+        self.assertIn('/blocked.svg', self.server.requests)
+        # A request that waits does so for a second.
+        self.assertLess(self.wait_of('/blocked.svg', page) - self.wait_of('/allowed.svg', page), 700)
+        extension.unload()
+
+    def test_a_chrome_extension_holds_nothing(self):
+        extension = self.load_extension(use_addon_manager='permanent', files={
+            'manifest.json': {
+                'manifest_version': 2, 'name': 'Chrome extension', 'version': '1',
+                'permissions': self.PERMISSIONS,
+                'background': {'scripts': ['background.js']},
+            },
+            'background.js': self.background(6000),
+        })
+        page = self.early_page(extension)
+        self.assertIn('/blocked.svg', self.server.requests)
+        self.assertLess(self.wait_of('/blocked.svg', page), 900)
+        extension.unload()
+
+
+class FirefoxRequestRulesTest(FirefoxTest):
+    """A Firefox add-on's declarativeNetRequest rules follow Firefox (dubna#414):
+    a wrong rule gets Firefox's error, the first of two equal rules comes first,
+    a rule has its default priority, an empty excludedResourceTypes includes
+    main_frame, "append" takes a request header of any name, a
+    regexSubstitution is the whole new URL, an excluded domain wins over a
+    longer one that isn't, and updateStaticRules() disables a regexFilter rule.
+    A Chrome extension of the same code keeps Chromium's. The ports of Firefox's test_ext_dnr_*.js cover the rest."""
+
+    routes = {path: (200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*'}, b'')
+              for path in ('/from-a', '/a')}
+    MANIFEST = {
+        'manifest_version': 3,
+        'permissions': ['declarativeNetRequest', 'declarativeNetRequestFeedback'],
+        'host_permissions': ['<all_urls>'],
+        'declarative_net_request': {
+            'rule_resources': [{'id': 'static', 'enabled': True, 'path': 'static.json'}],
+        },
+    }
+    STATIC_RULES = [{'id': 3, 'condition': {'regexFilter': r'//static\.'}, 'action': {'type': 'block'}}]
+    BACKGROUND = JS(r"""async function() {
+      const {declarativeNetRequest: dnr} = chrome;
+      const error = call => Promise.resolve().then(call).then(() => null, e => e.message);
+      const matches = async (type, url = "http://example.com/") => (await dnr.testMatchOutcome(
+          {url, type})).matchedRules.map(({ruleId}) => ruleId);
+      const set = (id, condition, action) => dnr.updateSessionRules(
+          {removeRuleIds: [1, 2], addRules: [{id, condition, action}]});
+      const example = {urlFilter: "example"};
+      const headers = [{header: "x-a", operation: "append", value: "1"}];
+      chrome.test.onMessage.addListener(async url => {
+        const answers = {};
+        answers.error = await error(() => set(1, {urlFilter: "||*x"}, {type: "block"})) ===
+            "urlFilter should not start with '||*'";
+
+        await dnr.updateSessionRules({addRules: [1, 2].map(id => ({
+            id, condition: example, action: {type: "modifyHeaders", responseHeaders: headers}}))});
+        answers.order = await matches("image");
+        answers.priority = (await dnr.getSessionRules())[0].priority ?? null;
+
+        await set(1, {excludedResourceTypes: []}, {type: "block"});
+        answers.mainFrame = await matches("main_frame");
+
+        answers.appendRefused = await error(
+            () => set(1, example, {type: "modifyHeaders", requestHeaders: headers})) !== null;
+
+        await set(1, {regexFilter: "/from-(\\w+)", resourceTypes: ["xmlhttprequest"]},
+                  {type: "redirect", redirect: {regexSubstitution: `${url}\\1`}});
+        answers.redirect = (await fetch(`${url}from-a`)).url.replace(url, "");
+
+        await set(1, {requestDomains: ["www.example.com"],
+                      excludedRequestDomains: ["example.com"]}, {type: "block"});
+        answers.excluded = await matches("image", "http://www.example.com/");
+
+        await dnr.updateStaticRules({rulesetId: "static", disableRuleIds: [3]});
+        answers.disabledRegex = await matches("image", "http://static.example/");
+        chrome.test.sendMessage("answers", answers);
+      });
+      chrome.test.sendMessage("ready");
+    }""")
+
+    def answers(self, extension):
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message(self.server.url('/'))
+        answers = extension.await_message('answers')
+        extension.unload()
+        return answers
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files={'static.json': self.STATIC_RULES})
+        self.assertEqual(self.answers(extension), {
+            'error': True,
+            'order': [1, 2],
+            'priority': 1,
+            'mainFrame': [1],
+            'appendRefused': False,
+            'redirect': 'a',
+            'excluded': [],
+            'disabledRegex': [],
+        })
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+            'static.json': self.STATIC_RULES,
+        })
+        self.assertEqual(self.answers(extension), {
+            'error': False,
+            'order': [2, 1],
+            'priority': None,
+            'mainFrame': [],
+            'appendRefused': True,
+            # The new URL starts with what the filter doesn't match, so it is no URL.
+            'redirect': 'from-a',
+            'excluded': [1],
+            'disabledRegex': [3],
+        })
+
+
+class FirefoxLoginHeadersTest(FirefoxTest):
+    """onBeforeSendHeaders comes again for the request with an add-on's login,
+    as in Firefox. The headers have gone by then, so an answer that changes
+    them changes nothing, and must not crash the browser."""
+
+    def test_headers_after_login(self):
+        login = 'Basic ' + base64.b64encode(b'user:pass').decode()
+
+        def page(headers):
+            if headers.get('Authorization') == login:
+                return 200, {'Content-Type': 'text/html'}, b'<!doctype html><p>logged in'
+            return 401, {'WWW-Authenticate': 'Basic realm="add-on"'}, b''
+
+        server = Server({'/login': page})
+        self.addCleanup(server.stop)
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', 'http://127.0.0.1/*']},
+            background=JS(r"""function() {
+    const filter = {urls: ["http://127.0.0.1/login"]};
+    let count = 0;
+    browser.webRequest.onBeforeSendHeaders.addListener(({requestHeaders}) => {
+      count += 1;
+      return {requestHeaders: [...requestHeaders, {name: "X-Count", value: `${count}`}]};
+    }, filter, ["blocking", "requestHeaders"]);
+    browser.webRequest.onAuthRequired.addListener(
+      () => ({authCredentials: {username: "user", password: "pass"}}), filter, ["blocking"]);
+    browser.webRequest.onCompleted.addListener(
+      () => browser.test.sendMessage("completed", count), filter);
+    browser.test.sendMessage("ready");
+  }"""))
+        extension.startup()
+        extension.await_message('ready')
+        tab = self.browser.new_tab(server.url('/login'))
+        self.addCleanup(self.browser.close_target, tab)
+        self.assertEqual(extension.await_message('completed'), 2)
+        wait_for(lambda: tab.eval('document.body?.innerText') == 'logged in', what='the page')
+        extension.unload()
+
+
+
+class FirefoxLateRequestDetailsTest(FirefoxTest):
+    """An add-on that listens to a request's end alone gets originUrl and the
+    rest too: they are made for the first event that one of its listeners
+    matches (dubna#427)."""
+    hosts = ('example.com',)
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'},
+                  b'<!doctype html><link rel="icon" href="data:,"><p>page'),
+        '/data': (200, {'Content-Type': 'text/plain'}, b'data'),
+    }
+
+    def test_details_at_the_end(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', '*://example.com/*']},
+            background=JS(r"""function() {
+    browser.webRequest.onCompleted.addListener(
+      details => browser.test.sendMessage("completed", details),
+      {urls: ["*://example.com/data"], types: ["xmlhttprequest"]});
+  }"""))
+        extension.startup()
+        tab = self.open_tab('http://example.com/page')
+        self.addCleanup(self.browser.close_target, tab)
+        tab.eval('fetch("/data").then(response => response.text())')
+        details = extension.await_message('completed')
+        page = 'http://example.com/page'
+        self.assertEqual((details['originUrl'], details['documentUrl']), (page, page))
+        self.assertEqual((details['type'], details['cookieStoreId'], details['incognito'],
+                          details['thirdParty'], details['frameAncestors']),
+                         ('xmlhttprequest', 'firefox-default', False, False, []))
+        self.assertGreater(details['requestSize'], 0)
+        self.assertGreater(details['responseSize'], 0)
+        extension.unload()
+
+
+class FirefoxTabPlacesTest(FirefoxTest):
+    """What the ports of Firefox's tab, group and split view tests don't check
+    (dubna#428). A tab manager's calls must not show a tab for a moment: a
+    copy in the background and a tab or group that goes to another window
+    leave the active tab as it is, and tell the add-on so. Chrome extensions
+    keep Chromium's events."""
+
+    hosts = ('mochi.test',)
+    routes = {f'/{name}.html': (200, {'Content-Type': 'text/html'},
+                                f'<!DOCTYPE html><title>{name}</title>'.encode())
+              for name in ('first', 'second')}
+    # What the checks below share: the events in the order in which they come.
+    EVENTS = """
+      const events = [];
+      const note = (api, name, describe) => browser[api][name].addListener(
+          (...args) => events.push([`${api}.${name}`, ...describe(...args)]));
+      note("tabs", "onActivated", ({tabId, windowId}) => [tabId, windowId]);
+      note("tabs", "onCreated", ({id, index, active}) => [id, index, active]);
+      note("tabs", "onDetached", id => [id]);
+      note("tabs", "onAttached", (id, {newPosition}) => [id, newPosition]);
+      note("tabGroups", "onCreated", ({id}) => [id]);
+      note("tabGroups", "onRemoved", ({id}) => [id]);
+      note("tabGroups", "onMoved", ({id}) => [id]);
+      note("tabGroups", "onUpdated", ({id}) => [id]);
+      const activeTab = async windowId =>
+          (await browser.tabs.query({windowId, active: true}))[0].id;
+      // Late events get some time to come.
+      const eventsSoFar = async () => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return events.splice(0);
+      };
+    """
+
+    def run_steps(self, steps, **options):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']}, **options,
+            background=JS('async function () {' + self.EVENTS + steps
+                          + 'browser.test.sendMessage("done"); }'))
+        extension.startup()
+        extension.await_message('done')
+        extension.unload()
+
+    def test_duplicate_in_the_background(self):
+        self.run_steps("""
+          const {id: windowId, tabs: [first]} = await browser.windows.create(
+              {url: "http://mochi.test:8888/first.html"});
+          const last = await browser.tabs.create({windowId, active: false});
+          await eventsSoFar();
+          const copy = await browser.tabs.duplicate(first.id, {active: false});
+          browser.test.assertEq(1, copy.index, "next to its original");
+          browser.test.assertFalse(copy.active, "in the background");
+          browser.test.assertDeepEq([["tabs.onCreated", copy.id, 1, false]],
+                                    await eventsSoFar(), "one event, and no activation");
+          browser.test.assertEq(first.id, await activeTab(windowId), "the active tab stays");
+          browser.test.assertEq(2, (await browser.tabs.get(last.id)).index, "the last tab");
+          let tab;
+          for (let i = 0; i < 100 && tab?.title !== "first"; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            tab = await browser.tabs.get(copy.id);
+          }
+          browser.test.assertEq("first", tab.title, "the copy loads in the background");
+          await browser.windows.remove(windowId);
+        """)
+
+    def test_group_moves_between_private_windows(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({incognito: true});
+          const {id: to} = await browser.windows.create({incognito: true});
+          const {id} = await browser.tabs.create({windowId: from, active: false});
+          const groupId = await browser.tabs.group(
+              {tabIds: id, createProperties: {windowId: from}});
+          await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+          browser.test.assertEq(to, (await browser.tabs.get(id)).windowId, "in the other window");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """, incognito_override='spanning')
+
+    def test_pinned_tab_keeps_its_pin_in_another_window(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({});
+          const {id: to, tabs: [other]} = await browser.windows.create({});
+          const {id} = await browser.tabs.create({windowId: from, pinned: true, active: false});
+          await eventsSoFar();
+          const [moved] = await browser.tabs.move(id, {windowId: to, index: 0});
+          browser.test.assertDeepEq([true, 0, to], [moved.pinned, moved.index, moved.windowId],
+                                    "pinned in the other window");
+          browser.test.assertDeepEq([["tabs.onDetached", id], ["tabs.onAttached", id, 0]],
+                                    await eventsSoFar(), "no activation");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_move_into_the_middle_of_a_group_of_another_window(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({});
+          const {id: to, tabs: [other]} = await browser.windows.create({});
+          const tabIds = [];
+          for (let i = 0; i < 2; i++) {
+            tabIds.push((await browser.tabs.create({windowId: to, active: false})).id);
+          }
+          const groupId = await browser.tabs.group({tabIds, createProperties: {windowId: to}});
+          const {id} = await browser.tabs.create({windowId: from, active: false});
+          await eventsSoFar();
+          const [moved] = await browser.tabs.move(id, {windowId: to, index: 2});
+          browser.test.assertDeepEq([2, groupId], [moved.index, moved.groupId], "in the group");
+          browser.test.assertDeepEq([["tabs.onDetached", id], ["tabs.onAttached", id, 2]],
+                                    await eventsSoFar(), "no activation, and no group event");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_refused_update_changes_nothing(self):
+        self.run_steps("""
+          const {id: windowId, tabs: [first]} = await browser.windows.create({});
+          const {id} = await browser.tabs.create({windowId, active: false});
+          await eventsSoFar();
+          for (const wrong of [{openerTabId: 1000000000}, {openerTabId: id},
+                               {successorTabId: 1000000000}, {url: "about:addons"}]) {
+            await browser.test.assertRejects(
+                browser.tabs.update(id, {active: true, pinned: true, ...wrong}), /./,
+                `refuses ${JSON.stringify(wrong)}`);
+            browser.test.assertDeepEq([], await eventsSoFar(), "nothing happened");
+            browser.test.assertEq(first.id, await activeTab(windowId), "the active tab stays");
+            browser.test.assertFalse((await browser.tabs.get(id)).pinned, "not pinned");
+          }
+          await browser.windows.remove(windowId);
+        """)
+
+    # A group with the active tab of its window goes to another window.
+    MOVE_GROUP = """
+      const {id: from, tabs: [stays]} = await browser.windows.create({});
+      const {id: to, tabs: [other]} = await browser.windows.create({});
+      const {id} = await browser.tabs.create({windowId: from});
+      const groupId = await browser.tabs.group({tabIds: [id], createProperties: {windowId: from}});
+      await eventsSoFar();
+      await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+      const found = await eventsSoFar();
+      const groupEvents = found.filter(([name]) => name.startsWith("tabGroups."));
+    """
+
+    def test_group_with_the_active_tab_moves_to_another_window(self):
+        self.run_steps(self.MOVE_GROUP + """
+          browser.test.assertDeepEq([["tabGroups.onMoved", groupId]], groupEvents,
+                                    "the group lives on");
+          browser.test.assertDeepEq(
+              [["tabs.onActivated", stays.id, from]],
+              found.filter(([name]) => name === "tabs.onActivated"),
+              "only the old window has another active tab");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_chrome_extension_keeps_chromiums_group_events(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS
+                                + self.MOVE_GROUP + """
+              const names = groupEvents.map(([name]) => name);
+              await browser.windows.remove(from);
+              await browser.windows.remove(to);
+              chrome.test.sendMessage("names", names);
+            }"""),
+        })
+        extension.startup()
+        self.assertEqual(extension.await_message('names'),
+                         ['tabGroups.onRemoved', 'tabGroups.onCreated', 'tabGroups.onUpdated'])
+        extension.unload()
+
+    def test_chrome_extension_sees_chromiums_events_of_an_add_ons_move(self):
+        listener = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS + """
+              chrome.test.onMessage.addListener(async () => {
+                const names = (await eventsSoFar()).map(([name]) => name)
+                    .filter(name => name.startsWith("tabGroups."));
+                // Without the events of the group's creation.
+                chrome.test.sendMessage(
+                    "names", names.slice(names.indexOf("tabGroups.onRemoved")));
+              });
+              chrome.test.sendMessage("listening");
+            }"""),
+        })
+        listener.startup()
+        listener.await_message('listening')
+        add_on = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + self.MOVE_GROUP + """
+              browser.test.onMessage.addListener(async () => {
+                await browser.windows.remove(from);
+                await browser.windows.remove(to);
+                browser.test.sendMessage("closed");
+              });
+              browser.test.sendMessage("moved");
+            }"""))
+        add_on.startup()
+        add_on.await_message('moved')
+        listener.send_message('names')
+        self.assertEqual(listener.await_message('names'),
+                         ['tabGroups.onRemoved', 'tabGroups.onCreated', 'tabGroups.onUpdated'])
+        add_on.send_message('close')
+        add_on.await_message('closed')
+        add_on.unload()
+        listener.unload()
+
+    # A group of two tabs, the left one active, goes to another window (dubna#437).
+    MOVE_TWO_TABS = """
+      const {id: from, tabs: [stays]} = await browser.windows.create({});
+      const {id: to} = await browser.windows.create({});
+      const {id: left} = await browser.tabs.create({windowId: from});
+      const {id: right} = await browser.tabs.create({windowId: from, active: false});
+      const groupId = await browser.tabs.group(
+          {tabIds: [left, right], createProperties: {windowId: from}});
+      await eventsSoFar();
+      await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+      const moved = await eventsSoFar();
+    """
+
+    def test_group_of_two_tabs_moves_tab_by_tab(self):
+        self.run_steps(self.MOVE_TWO_TABS + """
+          browser.test.assertDeepEq([
+            ["tabs.onDetached", right],
+            ["tabs.onAttached", right, 0],
+            ["tabs.onDetached", left],
+            ["tabs.onAttached", left, 0],
+            ["tabGroups.onMoved", groupId],
+            ["tabs.onActivated", stays.id, from],
+          ], moved, "the active tab moves last, then the old window has another active tab");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_chrome_extension_sees_chromiums_order_of_an_add_ons_calls(self):
+        listener = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS + """
+              chrome.test.onMessage.addListener(async () =>
+                  chrome.test.sendMessage("events", await eventsSoFar()));
+              chrome.test.sendMessage("listening");
+            }"""),
+        })
+        listener.startup()
+        listener.await_message('listening')
+        add_on = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + self.MOVE_TWO_TABS + """
+              browser.test.onMessage.addListener(async msg => {
+                if (msg === "regroup") {
+                  const group = {tabIds: right, createProperties: {windowId: to}};
+                  const first = await browser.tabs.group(group);
+                  const second = await browser.tabs.group(group);
+                  browser.test.sendMessage("regrouped", [first, second]);
+                } else {
+                  await browser.windows.remove(from);
+                  await browser.windows.remove(to);
+                  browser.test.sendMessage("closed");
+                }
+              });
+              browser.test.sendMessage("moved", {left, right, stays: stays.id, from});
+            }"""))
+        add_on.startup()
+        ids = add_on.await_message('moved')
+        listener.send_message('events')
+        events = [event for event in listener.await_message('events')
+                  if event[0].startswith('tabs.')]
+        # Without the events of the two windows and their tabs.
+        first = next(i for i, event in enumerate(events) if event[0] == 'tabs.onDetached')
+        self.assertEqual(events[first:], [
+            ['tabs.onDetached', ids['right']],
+            ['tabs.onDetached', ids['left']],
+            ['tabs.onActivated', ids['stays'], ids['from']],
+            ['tabs.onAttached', ids['left'], 0],
+            ['tabs.onAttached', ids['right'], 1]])
+
+        add_on.send_message('regroup')
+        old, new = add_on.await_message('regrouped')
+        listener.send_message('events')
+        self.assertEqual([event for event in listener.await_message('events')
+                          if event[0] in ('tabGroups.onCreated', 'tabGroups.onRemoved')],
+                         [['tabGroups.onCreated', old],
+                          ['tabGroups.onRemoved', old],
+                          ['tabGroups.onCreated', new]])
+        add_on.send_message('close')
+        add_on.await_message('closed')
+        add_on.unload()
+        listener.unload()
+
+
+class FirefoxBackgroundWaitTest(FirefoxTest):
+    """A message or port to a persistent background page waits until the page
+    has loaded, as in Firefox: Chromium drops it. As in Firefox the wait ends
+    at the page's DOMContentLoaded, also for an event page (dubna#437)."""
+
+    slow_image = threading.Event()
+
+    def image(headers):
+        def body():
+            FirefoxBackgroundWaitTest.slow_image.wait(120)
+            yield b''
+        return 200, {'Cache-Control': 'no-cache', 'Content-Type': 'image/png'}, body()
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>example</title>'),
+              '/slow.png': image}
+
+    def test_image_that_never_loads(self):
+        self.addCleanup(self.slow_image.set)
+        for persistent in (True, False):
+            with self.subTest(persistent=persistent):
+                extension = self.load_extension(
+                    manifest={'background': {'scripts': ['background.js'],
+                                             'persistent': persistent}},
+                    files={
+                        'background.js': JS(r"""function() {
+    const image = new Image();
+    image.src = "http://example.com/slow.png";
+    browser.runtime.onMessage.addListener(
+        async message => `${message} ${document.readyState}`);
+    // startup() waits for this report, which comes with the load event: here
+    // that event waits for the image.
+    __fxtestReady();
+    browser.test.sendMessage("listening");
+  }"""),
+                        'page.html': '<!doctype html><script src="page.js"></script>',
+                        'page.js': JS(r"""async function() {
+    browser.test.sendMessage("answer", await browser.runtime.sendMessage("message").catch(String));
+  }"""),
+                    })
+                extension.startup()
+                extension.await_message('listening')
+                page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+                # Not "complete": the background page still waits for its image.
+                self.assertEqual(extension.await_message('answer'), 'message interactive')
+                self.browser.close_target(page)
+                extension.unload()
+
+    def test_slow_background(self):
+        # The content script runs in the open tab as soon as the add-on loads.
+        tab = self.open_tab('http://example.com/')
+        self.addCleanup(self.browser.close_target, tab)
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'],
+                                           'js': ['content.js']}]},
+            background=JS(r"""function() {
+    const end = Date.now() + 3000;
+    while (Date.now() < end) {}
+    browser.runtime.onMessage.addListener(async message => `${message} pong`);
+    browser.runtime.onConnect.addListener(port => {
+      port.onMessage.addListener(message => port.postMessage(`${message} pong`));
+    });
+    browser.test.sendMessage("listening", Date.now());
+  }"""),
+            files={'content.js': JS(r"""async function() {
+    const sent = Date.now();
+    const ported = new Promise(resolve => {
+      const port = browser.runtime.connect();
+      port.onMessage.addListener(resolve);
+      port.onDisconnect.addListener(() => resolve("disconnected"));
+      port.postMessage("port");
+    });
+    const answer = await browser.runtime.sendMessage("message").catch(String);
+    browser.test.sendMessage("answers", {sent, answers: [answer, await ported]});
+  }""")})
+        extension.startup()
+        found = extension.await_message('answers')
+        self.assertEqual(found['answers'], ['message pong', 'port pong'])
+        self.assertLess(found['sent'], extension.await_message('listening'))
+        extension.unload()
+
+
+class FirefoxAboutBlankScriptTest(FirefoxTest):
+    """A content script in a new tab's about:blank finds a finished document, whatever its run_at
+    is, and imports a web-accessible module of its add-on, as in Firefox 162."""
+
+    def test_document_and_import(self):
+        scripts = [{'matches': ['http://*/*', 'https://*/*'], 'match_about_blank': True,
+                    'js': [f'{run_at}.js'], 'run_at': run_at}
+                   for run_at in ('document_start', 'document_end', 'document_idle')]
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'content_scripts': scripts,
+                      'host_permissions': ['<all_urls>'],
+                      'web_accessible_resources': [
+                          {'resources': ['module.js'], 'matches': ['<all_urls>']},
+                          {'resources': ['one-site.js'], 'matches': ['https://one.example/*']}]},
+            files={
+                'module.js': 'export const x = 1;',
+                'one-site.js': 'export const x = 1;',
+                **{script['js'][0]: JS(r"""async function() {
+    let loaded = 0;
+    document.addEventListener("DOMContentLoaded", () => { loaded++; });
+    const head = document.getElementsByTagName("head").length;
+    const module = await import(browser.runtime.getURL("module.js"));
+    const other = await import(browser.runtime.getURL("one-site.js")).then(
+      () => "loaded", () => "refused");
+    await new Promise(done => setTimeout(done, 200));
+    browser.test.sendMessage("RUN_AT", {head, loaded, x: module.x, other});
+  }""".replace('RUN_AT', script['run_at'])) for script in scripts}})
+        extension.startup()
+        self.open_tab('about:blank')
+        for script in scripts:
+            self.assertEqual(extension.await_message(script['run_at']),
+                             {'head': 1, 'loaded': 0, 'x': 1, 'other': 'refused'},
+                             script['run_at'])
+
+
+class FirefoxSenderWindowTest(FirefoxTest):
+    """The popup of an add-on in a private window sends a message to two other
+    add-ons: only the one that the user allowed in private windows learns the
+    window's ID. The popup is a page of the normal profile, so the message
+    reaches both."""
+
+    def receiver(self, gecko_id, incognito_override=None):
+        extension = self.load_extension(
+            manifest={'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            incognito_override=incognito_override,
+            background=JS(r"""function() {
+    browser.runtime.onMessageExternal.addListener((message, sender) => {
+      browser.test.sendMessage("sender", {
+        windowId: "windowId" in sender ? sender.windowId : null,
+        tab: "tab" in sender,
+      });
+    });
+  }"""))
+        extension.startup()
+        return extension
+
+    def test_private_window(self):
+        allowed = self.receiver('allowed@tests.oganesson', incognito_override='spanning')
+        denied = self.receiver('denied@tests.oganesson')
+        window = head.window_of(self, head.open_private_window(self))
+        sender = self.load_extension(
+            manifest={'browser_action': {'default_popup': 'popup.html'}},
+            incognito_override='spanning',
+            background='',
+            files={
+                'popup.html': '<!doctype html><script src="popup.js"></script>',
+                'popup.js': JS(r"""async function() {
+    for (const id of ["allowed@tests.oganesson", "denied@tests.oganesson"]) {
+      await browser.runtime.sendMessage(id, "hello").catch(() => {});
+    }
+    browser.test.sendMessage("sent");
+  }"""),
+            })
+        sender.startup()
+        background = self.browser.extension_background(sender.id)
+        private_id = background.eval('browser.windows.getAll().then('
+                                     'all => all.find(({incognito}) => incognito).id)')
+        background.close()
+        head_browserAction.open_browser_action_in(self, sender, private_id)
+        sender.await_message('sent')
+        self.assertEqual(allowed.await_message('sender'), {'windowId': private_id, 'tab': False})
+        self.assertEqual(denied.await_message('sender'), {'windowId': None, 'tab': False})
+        head_browserAction.close_browser_action(self, sender)
+        head.close_window(self, window)
+        for extension in (sender, allowed, denied):
+            extension.unload()
+
+
+
+class FirefoxSendResponseTest(FirefoxTest):
+    """Each runtime.onMessage listener has its own sendResponse(), which
+    answers later only when its listener returned true."""
+
+    def answer(self, listeners):
+        extension = self.load_extension(
+            background=JS(listeners),
+            files={
+                'page.html': '<!doctype html><script src="page.js"></script>',
+                'page.js': JS(r"""async function() {
+    browser.test.sendMessage("answer", await browser.runtime.sendMessage("hello") ?? null);
+  }"""),
+            })
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        answer = extension.await_message('answer')
+        self.browser.close_target(page)
+        extension.unload()
+        return answer
+
+    def test_late_answer_of_another_listener(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      setTimeout(() => sendResponse("returned nothing"), 0);
+    });
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      setTimeout(() => sendResponse("returned true"), 200);
+      return true;
+    });
+  }"""), 'returned true')
+
+    def test_promise_answers(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
+      sendResponse("sendResponse");
+      return "promise";
+    });
+  }"""), 'promise')
+
+    def test_answer_before_the_return(self):
+        self.assertEqual(self.answer(r"""function() {
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      sendResponse("first");
+      sendResponse("second");
+    });
+  }"""), 'first')
 
 
 if __name__ == '__main__':

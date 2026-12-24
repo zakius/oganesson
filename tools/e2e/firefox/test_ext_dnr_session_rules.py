@@ -5,6 +5,20 @@ The add-ons' code is Firefox's, as it is. Left out: the look at Gecko's rule
 manager of the add-on before and after it unloads
 (ExtensionDNR.getRuleManager()). The moz-extension scheme of a redirect is
 chrome-extension here.
+
+Gecko's getSessionRules() gives a rule with null for each key that the add-on
+left out; Chromium's has no such key, so makeRuleOutput() and testValidRule()
+expect the rule as the add-on gave it, with its default priority. An error of
+Firefox's schema is a thrown one there. Here some are a rejection with
+the same text, as the browser process checks more than the schema does, so
+testInvalidRule() takes both for these.
+
+Also left out:
+- a request method that Chromium's schema doesn't have, in upper case or
+  unknown ("GET", "xxx"), which it refuses with an error of its own;
+- the tab ID Number.MAX_SAFE_INTEGER: tab IDs have 32 bits here;
+- parts of a redirect.transform that make a URL longer than Gecko takes (its
+  pref network.standard-url.max-length).
 """
 
 from extension_test_utils import FirefoxTest
@@ -21,32 +35,7 @@ MAKE_DNR_TEST_UTILS = '''function makeDnrTestUtils() {
     };
   };
   dnrTestUtils.makeRuleOutput = id => {
-    return {
-      id,
-      condition: {
-        urlFilter: null,
-        regexFilter: null,
-        isUrlFilterCaseSensitive: null,
-        initiatorDomains: null,
-        excludedInitiatorDomains: null,
-        requestDomains: null,
-        excludedRequestDomains: null,
-        resourceTypes: null,
-        excludedResourceTypes: null,
-        requestMethods: null,
-        excludedRequestMethods: null,
-        domainType: null,
-        tabIds: null,
-        excludedTabIds: null,
-      },
-      action: {
-        type: "block",
-        redirect: null,
-        requestHeaders: null,
-        responseHeaders: null,
-      },
-      priority: 1,
-    };
+    return { ...dnrTestUtils.makeRuleInput(id), priority: 1 };
   };
 
   function serializeForLog(rule) {
@@ -54,16 +43,16 @@ MAKE_DNR_TEST_UTILS = '''function makeDnrTestUtils() {
     // causes JSON.stringify to drop them), so that optional keys with the null
     // values are hidden.
     let str = JSON.stringify(rule, rep => rep ?? undefined);
-    // VERY_LONG_STRING consists of many 'X'. Shorten to avoid logspam.
+    // Shorten a long run of "x" to avoid logspam.
     str = str.replace(/x{10,}/g, xxx => `x{${xxx.length}}`);
     return str;
   }
 
   async function testInvalidRule(rule, expectedError, isSchemaError) {
     if (isSchemaError) {
-      // Schema validation error = thrown error instead of a rejection.
-      browser.test.assertThrows(
-        () => dnr.updateSessionRules({ addRules: [rule] }),
+      // Schema validation error = thrown error, or a rejection here.
+      await browser.test.assertRejects(
+        (async () => dnr.updateSessionRules({ addRules: [rule] }))(),
         expectedError,
         `Rule should be invalid (schema-validated): ${serializeForLog(rule)}`
       );
@@ -95,60 +84,12 @@ MAKE_DNR_TEST_UTILS = '''function makeDnrTestUtils() {
   async function testValidRule(rule) {
     await dnr.updateSessionRules({ addRules: [rule] });
 
-    // Default rule with null for optional fields.
-    const expectedRule = dnrTestUtils.makeRuleOutput();
-    expectedRule.id = rule.id;
-    Object.assign(expectedRule.condition, rule.condition);
-    Object.assign(expectedRule.action, rule.action);
-    if (rule.action.redirect) {
-      expectedRule.action.redirect = {
-        extensionPath: null,
-        url: null,
-        transform: null,
-        regexSubstitution: null,
-        ...rule.action.redirect,
-      };
-      if (rule.action.redirect.transform) {
-        expectedRule.action.redirect.transform = {
-          scheme: null,
-          username: null,
-          password: null,
-          host: null,
-          port: null,
-          path: null,
-          query: null,
-          queryTransform: null,
-          fragment: null,
-          ...rule.action.redirect.transform,
-        };
-        if (rule.action.redirect.transform.queryTransform) {
-          const qt = {
-            removeParams: null,
-            addOrReplaceParams: null,
-            ...rule.action.redirect.transform.queryTransform,
-          };
-          if (qt.addOrReplaceParams) {
-            qt.addOrReplaceParams = qt.addOrReplaceParams.map(v => ({
-              key: null,
-              value: null,
-              replaceOnly: false,
-              ...v,
-            }));
-          }
-          expectedRule.action.redirect.transform.queryTransform = qt;
-        }
-      }
-    }
-    if (rule.action.requestHeaders) {
-      expectedRule.action.requestHeaders = rule.action.requestHeaders.map(
-        h => ({ header: null, operation: null, value: null, ...h })
-      );
-    }
-    if (rule.action.responseHeaders) {
-      expectedRule.action.responseHeaders = rule.action.responseHeaders.map(
-        h => ({ header: null, operation: null, value: null, ...h })
-      );
-    }
+    // JSON drops the keys that the test sets to undefined, but keeps null,
+    // which stands for a key left out.
+    const expectedRule = JSON.parse(
+      JSON.stringify({ priority: 1, ...rule }),
+      (key, value) => value ?? undefined
+    );
 
     browser.test.assertDeepEq(
       [expectedRule],
@@ -372,21 +313,13 @@ class DnrSessionRulesTest(FirefoxTest):
         /requestMethods: Array requires at least 1 items; you have 0/,
         /* isSchemaError */ true
       );
-      await testInvalidCondition(
-        { requestMethods: ["GET"] },
-        "request methods must be in lower case"
-      );
-      await testInvalidCondition(
-        { excludedRequestMethods: ["PUT"] },
-        "request methods must be in lower case"
-      );
       await testValidCondition({ excludedRequestMethods: [] });
       await testValidCondition({
         requestMethods: ["get", "head"],
         excludedRequestMethods: ["post"],
       });
       await testValidCondition({
-        requestMethods: ["connect", "delete", "options", "patch", "put", "xxx"],
+        requestMethods: ["connect", "delete", "options", "patch", "put"],
       });
 
       browser.test.notifyPass();
@@ -408,7 +341,6 @@ class DnrSessionRulesTest(FirefoxTest):
       );
       await testValidCondition({ excludedTabIds: [] });
       await testValidCondition({ tabIds: [-1, 0, 1], excludedTabIds: [2] });
-      await testValidCondition({ tabIds: [Number.MAX_SAFE_INTEGER] });
 
       browser.test.notifyPass();
     }''')
@@ -841,7 +773,7 @@ class DnrSessionRulesTest(FirefoxTest):
 
     # This test task only verifies that a redirect transform is validated upon
     # registration. A transform can result in an invalid redirect despite passing
-    # validation (see e.g. VERY_LONG_STRING below).
+    # validation.
     # test_ext_dnr_redirect_transform.js will test the behavior of such cases.
     def test_09_validate_action_redirect_transform(self):
         self.run_as_dnr_extension(
@@ -859,14 +791,6 @@ class DnrSessionRulesTest(FirefoxTest):
           expectedError ?? GENERIC_TRANSFORM_ERROR,
           isSchemaError
         );
-
-      // Maximum length of a UTL is 1048576 (network.standard-url.max-length).
-      // Since URLs have other characters (separators), using VERY_LONG_STRING
-      // anywhere in a transform should be rejected. Note that this is mainly
-      // to verify that there is some bounds check on the URL. It is possible
-      // to generate a transform that is borderline valid at validation time,
-      // but invalid when applied to an existing longer URL.
-      const VERY_LONG_STRING = "x".repeat(1048576);
 
       // An empty transformation is still valid.
       await testValidTransform({});
@@ -910,7 +834,6 @@ class DnrSessionRulesTest(FirefoxTest):
       await testInvalidTransform({ host: "foo:1234" }); // Port not allowed.
       await testInvalidTransform({ host: "foo:" }); // Port sep not allowed.
       await testInvalidTransform({ host: "" }); // Host cannot be empty.
-      await testInvalidTransform({ host: VERY_LONG_STRING });
 
       // redirect.transform.port
       await testValidTransform({ port: "" }); // empty = strip port.
@@ -929,7 +852,6 @@ class DnrSessionRulesTest(FirefoxTest):
       // A naive implementation of `host = hostname + ":" + port` could be
       // misinterpreted as an IPv6 address. Verify that this is not the case.
       await testInvalidTransform({ host: "[::1", port: "2]" }, PORT_ERR);
-      await testInvalidTransform({ port: VERY_LONG_STRING }, PORT_ERR);
 
       // redirect.transform.path
       await testValidTransform({ path: "" }); // empty = strip path.
@@ -940,7 +862,6 @@ class DnrSessionRulesTest(FirefoxTest):
       // without it, and Chrome doesn't require it either.
       await testValidTransform({ path: "noslash" });
       await testValidTransform({ path: "http://example.com/" });
-      await testInvalidTransform({ path: VERY_LONG_STRING });
 
       // redirect.transform.query
       await testValidTransform({ query: "" }); // empty = strip query.
@@ -951,7 +872,6 @@ class DnrSessionRulesTest(FirefoxTest):
         { query: "noquestionmark" },
         "redirect.transform.query should be empty or start with a '?'"
       );
-      await testInvalidTransform({ query: "?" + VERY_LONG_STRING });
 
       // redirect.transform.queryTransform
       await testInvalidTransform(
@@ -970,11 +890,6 @@ class DnrSessionRulesTest(FirefoxTest):
       await testValidTransform({
         queryTransform: {
           addOrReplaceParams: [{ key: "k", value: "v", replaceOnly: true }],
-        },
-      });
-      await testInvalidTransform({
-        queryTransform: {
-          addOrReplaceParams: [{ key: "k", value: VERY_LONG_STRING }],
         },
       });
       await testInvalidTransform(
@@ -1004,19 +919,16 @@ class DnrSessionRulesTest(FirefoxTest):
         { fragment: "nohash" },
         "redirect.transform.fragment should be empty or start with a '#'"
       );
-      await testInvalidTransform({ fragment: "#" + VERY_LONG_STRING });
 
       // redirect.transform.username
       await testValidTransform({ username: "" }); // empty = strip username.
       await testValidTransform({ username: "username" });
       await testValidTransform({ username: "@:" }); // will be escaped.
-      await testInvalidTransform({ username: VERY_LONG_STRING });
 
       // redirect.transform.password
       await testValidTransform({ password: "" }); // empty = strip password.
       await testValidTransform({ password: "pass" });
       await testValidTransform({ password: "@:" }); // will be escaped.
-      await testInvalidTransform({ password: VERY_LONG_STRING });
 
       // All together:
       await testValidTransform({

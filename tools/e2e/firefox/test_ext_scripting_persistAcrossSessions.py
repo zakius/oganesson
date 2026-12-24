@@ -13,8 +13,8 @@ what is registered, through the add-ons. Left out: every look into Gecko's
 store of the scripts (assertNumScriptsInStore()) and its startup cache flag;
 and the tasks that only test those: test_scriptingstore_rkv_recovery_rename,
 test_persisted_scripts_cleared_on_addon_updates and
-content_scripts_persist_across_restart_race, whose add-on registers a file
-that it doesn't have, which this browser refuses.
+content_scripts_persist_across_restart_race, which looks at Gecko's object of
+the add-on.
 
 Left out too: test_reload_extension. Firefox's add-on is an installed one,
 which keeps its scripts when it reloads. The test's is unpacked here, and a

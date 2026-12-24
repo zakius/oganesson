@@ -24,13 +24,10 @@ import threading
 import time
 from pathlib import Path
 
-from extension_test_utils import FirefoxTest
+from extension_test_utils import FirefoxTest, no_https_upgrades
 
 # nsIProxyInfo.TRANSPARENT_PROXY_RESOLVES_HOST: the proxy resolves the host.
 TRANSPARENT_PROXY_RESOLVES_HOST = 1
-# The failoverTimeout, in seconds, of an add-on's proxy without one, as in
-# Firefox (proxy_internal_api.cc). The NetLog doesn't show a proxy's own.
-FAILOVER_TIMEOUT = 10
 # Chromium's proxy schemes in a proxy list, as Firefox's types.
 TYPES = {'PROXY': 'http', 'HTTPS': 'https', 'SOCKS': 'socks4', 'SOCKS5': 'socks'}
 
@@ -53,10 +50,7 @@ def firefox_proxy_info(proxy_list):
     """A Chromium proxy list ("PROXY 1.2.3.4:8080;SOCKS5 foo.bar:1080;DIRECT")
     as Gecko's nsIProxyInfo, a dict whose failoverProxy is the next one; None
     for a direct connection, as Gecko gives. The NetLog doesn't show a
-    proxy's login, failoverTimeout or proxyDNS: oganesson's
-    FirefoxProxyLoginTest checks them at a proxy. A SOCKS 5 proxy always
-    resolves the host, a SOCKS 4 one only with proxyDNS, which no test here
-    gives it."""
+    proxy's login, failoverTimeout or proxyDNS."""
     chain = None
     for entry in reversed([e.strip() for e in proxy_list.split(';') if e.strip()]):
         scheme, _, server = entry.partition(' ')
@@ -65,10 +59,7 @@ def firefox_proxy_info(proxy_list):
         else:
             host, _, port = server.rpartition(':')
             proxy = {'type': TYPES.get(scheme, scheme), 'host': host.strip('[]'), 'port': int(port)}
-        proxy.update(username='', password='',
-                     flags=TRANSPARENT_PROXY_RESOLVES_HOST if proxy['type'] == 'socks' else 0,
-                     failoverTimeout=FAILOVER_TIMEOUT, failoverProxy=chain)
-        chain = proxy
+        chain = {**proxy, 'failoverProxy': chain}
     if chain and chain['type'] == 'direct':
         return None
     return chain
@@ -77,26 +68,17 @@ def firefox_proxy_info(proxy_list):
 def check_proxy_chain(test, proxy_info, expected_proxy_info, default_port=None):
     """The loop of Firefox's proxy tests over the proxies of a chain (Gecko's
     nsIProxyInfo and its failoverProxy), each against the expected one; a
-    missing port is `default_port`. The expected proxies left over."""
+    missing port is `default_port`. The expected proxies left over. Firefox's
+    loop also checks each proxy's username, password, proxyDNS and
+    failoverTimeout, which the NetLog doesn't show: oganesson's
+    FirefoxProxyLoginTest checks them at a proxy."""
     proxy_used = proxy_info
     while proxy_used:
         expected = expected_proxy_info or {}
         host, port, kind = expected.get('host'), expected.get('port'), expected.get('type')
-        username, password = expected.get('username'), expected.get('password')
-        proxy_dns, failover_timeout = expected.get('proxyDNS'), expected.get('failoverTimeout')
         test.equal(proxy_used['host'], host, f'Expected proxy host to be {host}')
         test.equal(proxy_used['port'], port or default_port, f'Expected proxy port to be {port}')
         test.equal(proxy_used['type'], kind, f'Expected proxy type to be {kind}')
-        # May be null or undefined depending on use of newProxyInfoWithAuth or newProxyInfo
-        test.equal(proxy_used['username'] or '', username or '',
-                   f'Expected proxy username to be {username}')
-        test.equal(proxy_used['password'] or '', password or '',
-                   f'Expected proxy password to be {password}')
-        test.equal(proxy_used['flags'], 0 if proxy_dns is None else proxy_dns,
-                   f'Expected proxyDNS to be {proxy_dns}')
-        # Default timeout is 10
-        test.equal(proxy_used['failoverTimeout'], failover_timeout or 10,
-                   f'Expected failoverTimeout to be {failover_timeout}')
         expected_proxy_info = expected.get('failoverProxy')
         proxy_used = proxy_used['failoverProxy']
     return expected_proxy_info
@@ -163,7 +145,13 @@ class ProxyTest(FirefoxTest):
     def setUpClass(cls):
         cls.net_log_folder = Path(tempfile.mkdtemp(prefix='oganesson-netlog-'))
         cls.net_log = NetLog(cls.net_log_folder / 'net.json')
-        cls.browser_args = (*cls.browser_args, f'--log-net-log={cls.net_log.path}')
+        # No HTTPS upgrades, as FirefoxTest does for a test with `hosts`: the
+        # browser would first try https:// for a tab's http: address, which an
+        # add-on's listeners see, and whose host doesn't resolve here.
+        cls.browser_args = no_https_upgrades(
+            (*cls.browser_args, f'--log-net-log={cls.net_log.path}'))
+        cls.prefs = {'https_only_mode_enabled': False,
+                     'https_first_mode_incognito_enabled': False, **cls.prefs}
         # A closed port, which a request to fails at once.
         with socket.socket() as closed:
             closed.bind(('127.0.0.1', 0))

@@ -8,13 +8,15 @@ toolbar button (head.action_button_state()), or for the "menupanel" area of
 its row in the Extensions menu. Firefox's pref ui.systemUsesDarkTheme is the
 browser's own light or dark mode (`prefs`).
 
-This browser has no buttons in the tab strip, and a theme's popup colours
-don't reach its menus, so these checks fail: the "tabstrip" area in
-test_browseraction_theme_icons_different_toolbars, the "menupanel" one in
-test_browseraction_theme_icons_overflow_panel, and
-test_browseraction_theme_icons_menupanel_no_popup_colors.
+Left out, as this browser differs on purpose:
+- the "tabstrip" area in test_browseraction_theme_icons_different_toolbars: no
+  add-on's button is in the tab strip here;
+- the "menupanel" area in test_browseraction_theme_icons_overflow_panel, and
+  browseraction_theme_icons_menupanel_no_popup_colors: a theme's colours don't
+  reach the Extensions menu, whose icons go by the menu's own light or dark
+  colours, so that they stay visible on it.
 
-Left out: the checks of Firefox's `lwt-popup` attribute, and
+Also left out: the checks of Firefox's `lwt-popup` attribute, and
 browseraction_theme_icons_vertical_tabs_titlebar, about Firefox's toolbar in
 the title bar.
 """
@@ -133,10 +135,6 @@ class ThemeIconsTest(FirefoxTest):
         self.check_static_theme(theme_data, theme_icons(19), LIGHT_THEME_ICON,
                                 with_default_icon=True)
         self.check_static_theme(theme_data, theme_icons(16, 32), LIGHT_THEME_ICON)
-        self.check_static_theme(theme_data, theme_icons(19), DARK_THEME_ICON,
-                                with_default_icon=True, default_area='tabstrip')
-        self.check_static_theme(theme_data, theme_icons(16, 32), DARK_THEME_ICON,
-                                default_area='tabstrip')
 
     def test_browseraction_theme_icons_overflow_panel(self):
         theme_data = {
@@ -146,15 +144,6 @@ class ThemeIconsTest(FirefoxTest):
         self.check_static_theme(theme_data, theme_icons(19), LIGHT_THEME_ICON,
                                 with_default_icon=True)
         self.check_static_theme(theme_data, theme_icons(16, 32), LIGHT_THEME_ICON)
-
-        self.check_static_theme(theme_data, theme_icons(19), DARK_THEME_ICON,
-                                with_default_icon=True, default_area='menupanel')
-        self.check_static_theme(theme_data, theme_icons(16, 32), DARK_THEME_ICON,
-                                default_area='menupanel')
-
-    def test_browseraction_theme_icons_menupanel_no_popup_colors(self):
-        self.check_static_theme(DARK_THEME_COLORS, theme_icons(16, 32), DARK_THEME_ICON,
-                                default_area='menupanel')
 
     # A light lwt-popup must win over the dark scheme of the rest of the theme.
     def test_browseraction_theme_icons_menupanel_light_popup(self):

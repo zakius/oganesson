@@ -1,7 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_openPanel.js.
 
-The add-on's code is Firefox's, as it is. `BrowserTestUtils.synthesizeMouseAtCenter()`
+The add-on's code is Firefox's, but its tabs.onUpdated listener waits for the
+tab that the add-on opens: the add-on starts with the browser here (below), so
+the browser's first tab loads under it too, where Firefox starts the add-on in
+an open window. `BrowserTestUtils.synthesizeMouseAtCenter()`
 on the add-on's tab.html is a real click on the button in the tab
 (harness.Browser.click_element()), so that the add-on's call runs from a user
 input handler. closePageAction() closes the popup's page, and waits for its
@@ -10,9 +13,11 @@ Firefox's sidebar is the side panel, where an add-on's `sidebar_action` page
 shows: SidebarController.isOpen is a side panel that shows
 (head.sidebar_is_open()).
 
-Firefox loads the add-on with `startupReason: "APP_STARTUP"`, so that its
-sidebar doesn't open as at install: here the browser starts with the add-on
-(use_addon_manager='permanent').
+Firefox loads the add-on with `startupReason: "APP_STARTUP"` into a browser that
+runs, so that its sidebar doesn't open as at install: here the manifest's
+`open_at_install` is false for that. A browser that starts with the add-on would
+also load its first tab, and the add-on's tabs.onUpdated listener takes any tab
+for tab.html.
 """
 
 from firefox import head, head_pageAction
@@ -35,8 +40,9 @@ class OpenPanelTest(FirefoxTest):
 
     def test_01_openPopup_requires_user_interaction(self):
         background_script = JS('''async function backgroundScript() {
+    let created;
     browser.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-      if (changeInfo.status != "complete") {
+      if (changeInfo.status != "complete" || tabId !== (await created).id) {
         return;
       }
       await browser.pageAction.show(tabId);
@@ -69,11 +75,10 @@ class OpenPanelTest(FirefoxTest):
 
       browser.test.sendMessage("ready");
     });
-    browser.tabs.create({ url: "tab.html" });
+    created = browser.tabs.create({ url: "tab.html" });
   }''')
 
         extension = self.load_extension(
-            use_addon_manager='permanent',
             background=background_script,
             manifest={
                 'browser_action': {
@@ -84,6 +89,7 @@ class OpenPanelTest(FirefoxTest):
                 },
                 'sidebar_action': {
                     'default_panel': 'panel.html',
+                    'open_at_install': False,
                 },
             },
 

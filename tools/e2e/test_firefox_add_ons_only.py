@@ -26,10 +26,10 @@ PERMISSIONS = ['tabs', 'contextMenus', 'cookies', 'bookmarks', 'proxy', 'privacy
                'find', 'https://example.com/*', '<all_urls>',
                'webRequest', 'webRequestBlocking',
                'menus.overrideContext',
-               'tabHide', 'dns', 'downloads', 'captivePortal']
+               'tabHide', 'dns', 'downloads', 'captivePortal', 'declarativeNetRequest']
 MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1.0',
             'background': {'scripts': ['probe.js']}, 'browser_action': {},
-            'permissions': PERMISSIONS, 'commands': {},
+            'user_scripts': {}, 'permissions': PERMISSIONS, 'commands': {},
             'content_scripts': [{'matches': ['https://127.0.0.1/page.html'],
                                  'js': ['content.js']}],
             # sidebarAction is there for an add-on with a sidebar_action.
@@ -45,7 +45,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'contextMenus.ContextType.PASSWORD', 'contextMenus.ViewType',
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
-           'contentScripts', 'storage.session', 'scripting', 'browserSettings',
+           'contentScripts', 'userScripts', 'storage.session', 'scripting', 'browserSettings',
            'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
            'commands.openShortcutSettings', 'tabs.moveInSuccession',
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
@@ -57,7 +57,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.websites.firstPartyIsolate', 'privacy.websites.resistFingerprinting',
            'privacy.websites.trackingProtectionMode',
            'tabs.hide', 'tabs.show', 'dns.dohSettings',
-           'sidebarAction', 'captivePortal']
+           'sidebarAction', 'captivePortal',
+           'declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -66,6 +67,8 @@ CALLS = {
         "chrome.contextMenus.create({id: 'b', title: 'b', contexts: ['password']})",
     'browserAction.setTitle null': 'chrome.browserAction.setTitle({title: null})',
     'browserAction.setTitle windowId': "chrome.browserAction.setTitle({title: 'x', windowId: -2})",
+    'runtime.setUninstallURL null': 'chrome.runtime.setUninstallURL(null)',
+    'extension.getViews sidebar': "chrome.extension.getViews({type: 'sidebar'})",
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
     'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',

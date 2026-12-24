@@ -167,6 +167,10 @@ class RequestPermissionsTest(FirefoxTest):
         extension.await_message('optional-origins:requested')
 
         self.browser.wait_view('MdTextButton', Text='Allow')
+        if domains > 1:
+            # The prompt shows the first few of a long list, and a link to all.
+            self.browser.click_view(self.browser.wait_view('Link', Text='Show all'))
+            self.browser.wait_view('Link', Text='Show less')
         text = '\n'.join(view['Text'] or '' for view in self.browser.views('Label'))
         shown = [i for i in range(10) if f'examplehost{i}.com' in text]
         self.is_(shown, list(range(domains)), 'Got the expected domains listed in the prompt')

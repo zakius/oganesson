@@ -198,10 +198,20 @@ def run_tests(test, manifest, files, get_tests):
 
 def popup_targets(test, extension):
     """The add-on's popup pages open in the browser: its DevTools targets
-    other than its background."""
+    other than its background, its sidebars and its pages in tabs."""
     prefix = f'chrome-extension://{extension.id}/'
+    sidebar = (extension.manifest.get('sidebar_action') or {}).get('default_panel')
+
+    def in_tab(target):
+        try:
+            test.browser.browser_call('Browser.getWindowForTarget', targetId=target['id'])
+        except RuntimeError:
+            return False
+        return True
     return [t for t in test.browser.targets() if t['url'].startswith(prefix)
-            and t['type'] not in ('background_page', 'service_worker')]
+            and t['type'] not in ('background_page', 'service_worker')
+            and (not sidebar or t['url'] != prefix + sidebar.lstrip('/'))
+            and not in_tab(t)]
 
 
 def popup_view(test):

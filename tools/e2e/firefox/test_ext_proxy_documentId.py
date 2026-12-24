@@ -1,5 +1,8 @@
 """Port of Firefox's
-toolkit/components/extensions/test/xpcshell/test_ext_proxy_documentId.js."""
+toolkit/components/extensions/test/xpcshell/test_ext_proxy_documentId.js.
+
+Firefox's content page requests no favicon, a tab does: the page declares an
+empty one, so that the add-on sees only the page's own requests."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -9,7 +12,7 @@ HTML = {'Content-Type': 'text/html'}
 class ProxyDocumentIdTest(FirefoxTest):
     hosts = ('example.com',)
     routes = {
-        '/page': (200, HTML, b"""<!DOCTYPE html><html><body>
+        '/page': (200, HTML, b"""<!DOCTYPE html><html><link rel="icon" href="data:,"><body>
     <img src="/img?resource">
     <img src="/img?resource2">
     <iframe src="/frame"></iframe>

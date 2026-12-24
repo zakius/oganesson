@@ -12,20 +12,34 @@ form:
   third-party cookies, which this browser blocks by default.
 - network.cookie.cookieBehavior 5 (dFPI), which partitions every cookie of a
   frame of another site: this browser partitions only a cookie that asks for it
-  (CHIPS). So in these tasks the frame's cookies are "Secure; Partitioned", and
-  its host counts as secure (--unsafely-treat-insecure-origin-as-secure).
-  Firefox's test turns CHIPS off (optInPartitioning) only because its server has
-  no HTTPS.
-- privacy.firstparty.isolate and privacy.dynamic_firstparty.use_site off have
-  no equal in this browser: their tasks run without them.
+  (CHIPS), and takes one only over https:. So in these tasks the frame is an
+  https: one and its cookies are "Secure; Partitioned" (partition_frame()). The
+  add-on's http: URLs for them reach a Secure cookie, since the host counts as
+  secure (--unsafely-treat-insecure-origin-as-secure). Firefox's test turns
+  CHIPS off (optInPartitioning) only because its server has no HTTPS.
+
+Left out, as this browser has no equal:
+
+- First-party isolation (privacy.firstparty.isolate): test_firstPartyIsolate,
+  the end of test_dfpi_invalid_partitionKey, which turns it on, and in
+  test_getAll_partitionKey the cookie with a firstPartyDomain, which
+  cookies.set() refuses here.
+- privacy.dynamic_firstparty.use_site off, with which a partition has no
+  scheme: test_dfpi_with_non_default_use_site and
+  test_dfpi_with_ip_and_port_and_non_default_use_site.
 
 Each test that fails would leave its cookies to the next one's checks. So the
 cookies go after each test, and the last one, which checks in Firefox that the
 tasks left none, checks it for every test."""
 
 import json
+import shutil
+import tempfile
+from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
+from harness import Server
+from test_browser_traffic import certificate
 
 FIRST_DOMAIN = 'first.example.com'
 FIRST_DOMAIN_ETLD_PLUS_1 = 'example.com'
@@ -40,15 +54,13 @@ def framed(attributes=''):
                                          f'edit_me=frame; SameSite=none{attributes}']}, b'')
 
 
-FRAMED = framed()
-FRAMED_PARTITIONED = framed('; Secure; Partitioned')
+def top(frame):
+    return (200, {**HTML, 'Set-Cookie': ['delete_me=top; SameSite=none',
+                                         'edit_me=top; SameSite=none']},
+            f'<!DOCTYPE html><iframe src="{frame}"></iframe>'.encode())
 
-ROUTES = {
-    '/top': (200, {**HTML, 'Set-Cookie': ['delete_me=top; SameSite=none',
-                                          'edit_me=top; SameSite=none']},
-             b'<!DOCTYPE html><iframe src="//third.example.net/framed"></iframe>'),
-    '/framed': FRAMED,
-}
+
+ROUTES = {'/top': top('//third.example.net/framed'), '/framed': framed()}
 
 # Background script of the extension that drives the test.
 # It first waits for the content scripts in /top and /framed to connect,
@@ -284,30 +296,6 @@ INVALID_PARTITION_KEY = JS(r'''async function background() {
     "partitionKey and firstPartyDomain cannot both be non-empty"
   );
 
-  // On Nightly, dFPI is enabled by default. We have to disable it first,
-  // before we can enable FPI. Otherwise we would get error:
-  // Can't enable firstPartyIsolate when cookieBehavior is 'partition_foreign'
-  await browser.privacy.websites.cookieConfig.set({
-    value: { behavior: "reject_trackers" },
-  });
-  await browser.privacy.websites.firstPartyIsolate.set({
-    value: true,
-  });
-
-  // FPI and dFPI are mutually exclusive. FPI is documented to require the
-  // firstPartyDomain attribute, let's verify that, despite it being
-  // technically possible to support both attributes.
-  for (let cookiesMethod of [get, getAll, remove, set]) {
-    await browser.test.assertRejects(
-      cookiesMethod({ partitionKey: { topLevelSite: url } }),
-      /First-Party Isolation is enabled, but the required 'firstPartyDomain' attribute was not set./,
-      `cookies.${cookiesMethod.name} requires firstPartyDomain when FPI is enabled`
-    );
-  }
-
-  // The pref changes above (to dFPI/FPI) via the browser.privacy API  will
-  // be undone when the extension unloads.
-
   browser.test.sendMessage("test_done");
 }''')
 
@@ -448,11 +436,9 @@ GET_ALL = JS(r'''async function background() {
   const url = "http://third.example.net";
   const name = "test_url_is_identical_to_partitionKey";
   const partitionKey = { topLevelSite: "http://example.com" };
-  const firstPartyDomain = "example.net";
 
   // Create non-partitioned cookie, create partitioned cookie.
   await browser.cookies.set({ url, name, value: "no_partition" });
-  await browser.cookies.set({ url, name, value: "fpd", firstPartyDomain });
   await browser.cookies.set({ url, name, partitionKey, value: "party" });
   // partitionKey + firstPartyDomain was tested in dfpi_invalid_partitionKey
 
@@ -486,25 +472,7 @@ GET_ALL = JS(r'''async function background() {
     "getAll() with partitionKey set to cookie URL does not match anything"
   );
 
-  browser.test.assertEq(
-    "",
-    await getAllValues({ partitionKey, firstPartyDomain }),
-    "getAll() with non-empty partitionKey and firstPartyDomain does not match anything"
-  );
-  browser.test.assertEq(
-    "fpd",
-    await getAllValues({ partitionKey: {}, firstPartyDomain }),
-    "getAll() with empty partitionKey and firstPartyDomain matches fpd"
-  );
-
-  browser.test.assertEq(
-    "fpd,no_partition,party",
-    await getAllValues({ partitionKey: {}, firstPartyDomain: null }),
-    "getAll() with empty partitionKey and firstPartyDomain:null matches everything"
-  );
-
   await browser.cookies.remove({ url, name });
-  await browser.cookies.remove({ url, name, firstPartyDomain });
   await browser.cookies.remove({ url, name, partitionKey });
 
   browser.test.sendMessage("test_done");
@@ -706,18 +674,30 @@ def partitioned(top_level_site):
 
 
 class CookiesPartitionKeyTest(FirefoxTest):
-    hosts = (FIRST_DOMAIN, FIRST_DOMAIN_ETLD_PLUS_MANY, THIRD_PARTY_DOMAIN)
+    hosts = (FIRST_DOMAIN, FIRST_DOMAIN_ETLD_PLUS_MANY)
     routes = dict(ROUTES)
     prefs = {'profile': {'cookie_controls_mode': 0,
                          'default_content_setting_values': {'legacy_cookie_access': 1}}}  # Allow.
-    browser_args = (*FirefoxTest.browser_args,
+    browser_args = (*FirefoxTest.browser_args, '--ignore-certificate-errors',
                     f'--unsafely-treat-insecure-origin-as-secure=http://{THIRD_PARTY_DOMAIN}')
     # The cookies that each test left.
     left = []
 
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(tempfile.mkdtemp(prefix='oganesson-cookies-'))
+        cls.addClassCleanup(shutil.rmtree, folder, ignore_errors=True)
+        http = Server(cls.routes)
+        cls.addClassCleanup(http.stop)
+        https = Server(cls.routes, tls=certificate(folder, THIRD_PARTY_DOMAIN))
+        cls.addClassCleanup(https.stop)
+        cls.host_rules = (f'MAP {THIRD_PARTY_DOMAIN}:80 127.0.0.1:{http.port}',
+                          f'MAP {THIRD_PARTY_DOMAIN}:443 127.0.0.1:{https.port}')
+        super().setUpClass()
+
     def setUp(self):
         super().setUp()
-        self.routes['/framed'] = FRAMED
+        self.routes.update(ROUTES)
         # After tearDown(), which unloads a failed test's add-on.
         self.addCleanup(self.clear_cookies)
 
@@ -727,6 +707,11 @@ class CookiesPartitionKeyTest(FirefoxTest):
                               'value': cookie['value'], 'host': cookie['domain'],
                               'partitionKey': cookie.get('partitionKey')})
         self.browser.browser_call('Storage.clearCookies')
+
+    def partition_frame(self):
+        """cookieBehavior 5: the frame's cookies are partitioned."""
+        self.routes['/top'] = top('https://third.example.net/framed')
+        self.routes['/framed'] = framed('; Secure; Partitioned')
 
     def check_cookies_api(self, test_cases, top_domain=FIRST_DOMAIN):
         """testCookiesAPI(): the primary purpose of this test is to verify that
@@ -754,9 +739,9 @@ class CookiesPartitionKeyTest(FirefoxTest):
         self.browser.close_target(page)
         extension.unload()
 
-    def run_background(self, background, permissions, **kwargs):
+    def run_background(self, background, permissions):
         extension = self.load_extension(background=background,
-                                        manifest={'permissions': permissions}, **kwargs)
+                                        manifest={'permissions': permissions})
         extension.startup()
         extension.await_message('test_done')
         extension.unload()
@@ -778,25 +763,8 @@ class CookiesPartitionKeyTest(FirefoxTest):
             },
         ])
 
-    def test_02_firstPartyIsolate(self):
-        expected = {'firstPartyDomain': FIRST_DOMAIN_ETLD_PLUS_1, 'partitionKey': None}
-        self.check_cookies_api([
-            {
-                'description': 'first-party cookies with FPI',
-                'domain': FIRST_DOMAIN,
-                'detailsIn': {'firstPartyDomain': FIRST_DOMAIN_ETLD_PLUS_1},
-                'expectedOut': expected,
-            },
-            {
-                'description': 'third-party cookies with FPI',
-                'domain': THIRD_PARTY_DOMAIN,
-                'detailsIn': {'firstPartyDomain': FIRST_DOMAIN_ETLD_PLUS_1},
-                'expectedOut': expected,
-            },
-        ])
-
-    def test_03_dfpi(self):
-        self.routes['/framed'] = FRAMED_PARTITIONED
+    def test_02_dfpi(self):
+        self.partition_frame()
         site = f'http://{FIRST_DOMAIN_ETLD_PLUS_1}'
         self.check_cookies_api([
             {
@@ -815,8 +783,8 @@ class CookiesPartitionKeyTest(FirefoxTest):
             },
         ])
 
-    def test_04_dfpi_with_ip_and_port(self):
-        self.routes['/framed'] = FRAMED_PARTITIONED
+    def test_03_dfpi_with_ip_and_port(self):
+        self.partition_frame()
         local_ip_and_port = f'127.0.0.1:{self.server.port}'
         self.check_cookies_api([
             {
@@ -833,8 +801,8 @@ class CookiesPartitionKeyTest(FirefoxTest):
             },
         ], top_domain=local_ip_and_port)
 
-    def test_05_dfpi_with_nested_subdomains(self):
-        self.routes['/framed'] = FRAMED_PARTITIONED
+    def test_04_dfpi_with_nested_subdomains(self):
+        self.partition_frame()
         self.check_cookies_api([
             {
                 'description': 'first-party cookies with DFPI at eTLD+many',
@@ -853,76 +821,32 @@ class CookiesPartitionKeyTest(FirefoxTest):
             },
         ], top_domain=FIRST_DOMAIN_ETLD_PLUS_MANY)
 
-    def test_06_dfpi_with_non_default_use_site(self):
-        self.routes['/framed'] = FRAMED_PARTITIONED
-        site = f'https://{FIRST_DOMAIN_ETLD_PLUS_1}'
-        self.check_cookies_api([
-            {
-                'description': 'first-party cookies with dFPI and use_site=false',
-                'domain': FIRST_DOMAIN,
-                'detailsIn': {'partitionKey': None},
-                'expectedOut': UNPARTITIONED,
-            },
-            {
-                'description': 'third-party cookies with dFPI and use_site=false',
-                'domain': THIRD_PARTY_DOMAIN,
-                'detailsIn': {'partitionKey': {'topLevelSite': site}},
-                # When use_site=false, the scheme is not stored, and the
-                # implementation just prepends "https" as a dummy scheme.
-                'expectedOut': partitioned(site),
-            },
-        ])
+    def test_05_dfpi_invalid_partitionKey(self):
+        self.run_background(INVALID_PARTITION_KEY, ['cookies', '*://example.com/*'])
 
-    def test_07_dfpi_with_ip_and_port_and_non_default_use_site(self):
-        self.routes['/framed'] = FRAMED_PARTITIONED
-        self.check_cookies_api([
-            {
-                'description': 'first-party cookies for IP:port with dFPI+use_site=false',
-                'domain': '127.0.0.1',
-                'detailsIn': {'partitionKey': None},
-                'expectedOut': UNPARTITIONED,
-            },
-            {
-                'description': 'third-party cookies for IP:port with dFPI+use_site=false',
-                'domain': THIRD_PARTY_DOMAIN,
-                # When use_site=false, the scheme is not stored in the internal
-                # representation of the partitionKey. So even though the web
-                # page creates the cookie at HTTP, the cookies are still
-                # detected when "https" is used.
-                'detailsIn': {'partitionKey': {'topLevelSite': 'https://127.0.0.1'}},
-                # When use_site=false, the scheme and port are not stored.
-                # "https" is used as a dummy scheme, and the port is not used.
-                'expectedOut': partitioned('https://127.0.0.1'),
-            },
-        ], top_domain=f'127.0.0.1:{self.server.port}')
-
-    def test_08_dfpi_invalid_partitionKey(self):
-        self.run_background(INVALID_PARTITION_KEY, ['cookies', '*://example.com/*', 'privacy'],
-                            use_addon_manager='temporary')
-
-    def test_09_dfpi_moz_extension(self):
+    def test_06_dfpi_moz_extension(self):
         self.run_background(MOZ_EXTENSION, ['cookies', '*://example.com/*'])
 
-    def test_10_dfpi_about_scheme_as_partitionKey(self):
+    def test_07_dfpi_about_scheme_as_partitionKey(self):
         self.run_background(ABOUT_SCHEME, ['cookies', '*://example.com/*'])
 
     # Same-site frames are expected to be unpartitioned.
     # The cookies API can receive partitionKey and url that are same-site. While
     # such cookies won't be sent to websites in practice, we do want to verify
     # that the behavior is predictable.
-    def test_11_url_is_same_site_as_partitionKey(self):
+    def test_08_url_is_same_site_as_partitionKey(self):
         # This loads a page with a frame at third.example.net (=
         # THIRD_PARTY_DOMAIN).
         page = self.open_tab(f'http://{THIRD_PARTY_DOMAIN}/top')
         self.browser.close_target(page)
         self.run_background(SAME_SITE, ['cookies', '*://third.example.net/'])
 
-    def test_12_getAll_partitionKey(self):
+    def test_09_getAll_partitionKey(self):
         self.run_background(GET_ALL, ['cookies', '*://third.example.net/'])
 
-    def test_13_getAll_partitionKey_hasCrossSiteAncestor(self):
+    def test_10_getAll_partitionKey_hasCrossSiteAncestor(self):
         self.run_background(HAS_CROSS_SITE_ANCESTOR, [
             'cookies', '*://first.example.com/', '*://third.example.net/'])
 
-    def test_14_no_unexpected_cookies_at_end_of_test(self):
+    def test_11_no_unexpected_cookies_at_end_of_test(self):
         self.is_(json.dumps(self.left), '[]', 'Test should not leave any cookies')

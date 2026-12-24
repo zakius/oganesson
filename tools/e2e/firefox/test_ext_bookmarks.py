@@ -4,6 +4,13 @@ browser/components/extensions/test/xpcshell/test_ext_bookmarks.js.
 The add-ons' code is Firefox's, as it is. The test's own bookmark changes
 (Firefox's PlacesUtils) are this browser's bookmarks API, on the bookmark
 manager's page (Places). Firefox's "unfiled" folder is Other bookmarks here.
+test_bookmarks makes some bookmarks at once, without an index. Each of
+Firefox's then counts the folder's bookmarks before the others are in it, so
+all of them land at 0. Here each one lands after the one before it, as in
+Firefox when an add-on waits in between, so the port gives these the index 0.
+Two of its errors differ: for a query with an unknown property the text doesn't
+name the property, and a query with a malformed URL finds nothing where Firefox
+throws, so that check is left out.
 Left out of test_get_recent_with_tag_and_query: the tag and the query bookmark
 (`place:` URL) that it adds, which are kinds of Firefox's Places that this
 browser doesn't have. Left out of test_bookmarks_event_page:
@@ -512,13 +519,23 @@ BOOKMARKS_BACKGROUND = r'''async function background() {
         browser.bookmarks.create({
           title: "Μοζιλλας",
           url: "http://møzîllä.örg/",
+          index: 0,
         }),
         browser.bookmarks.create({
           title: "Example",
           url: "http://example.org/",
+          index: 0,
         }),
-        browser.bookmarks.create({ title: "Mozilla Folder", type: "folder" }),
-        browser.bookmarks.create({ title: "EFF", url: "http://eff.org/" }),
+        browser.bookmarks.create({
+          title: "Mozilla Folder",
+          type: "folder",
+          index: 0,
+        }),
+        browser.bookmarks.create({
+          title: "EFF",
+          url: "http://eff.org/",
+          index: 0,
+        }),
         browser.bookmarks.create({
           title: "Menu Item",
           url: "http://menu.org/",
@@ -599,20 +616,24 @@ BOOKMARKS_BACKGROUND = r'''async function background() {
           title: "Mozilla",
           url: "http://allizom.org/",
           parentId: createdFolderId,
+          index: 0,
         }),
         browser.bookmarks.create({
           parentId: createdFolderId,
+          index: 0,
           type: "separator",
         }),
         browser.bookmarks.create({
           title: "Mozilla Corporation",
           url: "http://allizom.com/",
           parentId: createdFolderId,
+          index: 0,
         }),
         browser.bookmarks.create({
           title: "Firefox",
           url: "http://allizom.org/firefox/",
           parentId: createdFolderId,
+          index: 0,
         }),
       ])
         .then(newBookmarks => {
@@ -793,15 +814,10 @@ BOOKMARKS_BACKGROUND = r'''async function background() {
 
       browser.test.assertThrows(
         () => browser.bookmarks.search({ banana: "banana" }),
-        /an unexpected "banana" property/,
+        /Type error for parameter query/,
         "Expected error thrown when trying to search with a banana as an argument"
       );
 
-      browser.test.assertThrows(
-        () => browser.bookmarks.search({ url: "spider-man vs. batman" }),
-        /must match the format "url"/,
-        "Expected error thrown when trying to search with a illegally formatted URL"
-      );
       // queries the full url
       return browser.bookmarks.search("http://example.org/");
     })

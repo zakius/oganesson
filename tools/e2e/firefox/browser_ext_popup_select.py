@@ -6,7 +6,8 @@ HTTPS server here. The clicks are real ones, on the add-on's buttons in the
 toolbar and the location bar and on the <select>. Its list is a window of its
 own on the screen (Chromium's page popup), the one that comes with the click,
 and Escape closes it. Firefox adds its list's CSS margins to where the list
-belongs; Chromium's has none. The test runs on X11 (xwininfo). Left out: the
+belongs; Chromium's has none, and puts its list at the nearest whole pixel,
+where Firefox drops the fraction. The test runs on X11 (xwininfo). Left out: the
 setup for macOS.
 """
 
@@ -40,7 +41,9 @@ def open_select(test, x, y):
 
 
 def close_select(test):
-    """selectPopup.hidePopup(): Escape, which the list takes."""
+    """selectPopup.hidePopup(): Escape, which the list takes. The browser window
+    needs the input focus since before the popup opened
+    (head.focus_browser_window())."""
     windows = len(screen_windows(test))
     test.browser.xdotool('key', 'Escape')
     wait_for(lambda: len(screen_windows(test)) < windows, what="the <select>'s list to close")
@@ -61,8 +64,8 @@ class PopupSelectTest(head.HttpsTest):
 
         left, top, _, _ = open_select(self, view['x'] + int(rect['x']), view['y'] + int(rect['y']))
 
-        self.is_(left, int(view['x'] + rect['left']), 'Select popup has the correct x origin')
-        self.is_(top, int(view['y'] + rect['bottom']), 'Select popup has the correct y origin')
+        self.is_(left, int(view['x'] + rect['left'] + 0.5), 'Select popup has the correct x origin')
+        self.is_(top, int(view['y'] + rect['bottom'] + 0.5), 'Select popup has the correct y origin')
 
         # Close the select popup before proceeding to the next test.
         close_select(self)
@@ -109,6 +112,7 @@ class PopupSelectTest(head.HttpsTest):
         extension.startup()
 
         # Test browserAction popup
+        head.focus_browser_window(self)
         popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
         self.panel(popup)
         head_browserAction.close_browser_action(self, extension)

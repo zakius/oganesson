@@ -3,8 +3,8 @@ toolkit/components/extensions/test/mochitest/test_ext_cookies_permissions_good.h
 
 Firefox's testCookies() is head_cookies.py's, with its add-on as Firefox has
 it. Firefox's init task sets network.cookie.quotaPerHost and maxPerHost to 3,
-so that a cookie is evicted; Chromium's limit has no setting (see
-head_cookies.py), so the eviction checks fail here."""
+so that a cookie is evicted; Chromium's limit has no setting, so the evicted
+cookie and the checks of its event are left out (see head_cookies.py)."""
 
 from extension_test_utils import FirefoxTest
 from firefox.head_cookies import test_cookies

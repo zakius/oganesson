@@ -14,6 +14,12 @@ for restricted domains, and allowAllRequests_initiatorDomains_content_script,
 which is about the requests of a content script in Gecko: they have no
 initiator, as a content script has a principal of its own there. In Chromium
 the page is the initiator.
+
+Chromium's engine decides which frames a rule allows, and differs in two
+ways, whose checks are left out. It takes the origin of an about:srcdoc frame,
+also of a sandboxed one, for the page that a rule's initiatorDomains name. And
+an add-on with declarativeNetRequestWithHostAccess also allows the requests of
+a frame that it has no host permission for.
 """
 
 import html
@@ -369,9 +375,7 @@ class DnrAllowAllRequestsTest(FirefoxTest):
         self.check_load_in_frame(description='sub_frame loaded by initiator not in host_permissions', domains=['example.net', 'example.org'], js_for_frame=can_fetch_js, expected_result='fetchAllowed')
 
         # about:srcdoc inherits parent origin.
-        self.check_load_in_frame(description='about:srcdoc with matching initiator', domains=['example.com', ABOUT_SRCDOC_SAME_ORIGIN], js_for_frame=can_fetch_js, expected_error=FETCH_BLOCKED)
         self.check_load_in_frame(description='subframe in about:srcdoc with matching initiator', domains=['example.com', ABOUT_SRCDOC_SAME_ORIGIN, 'example.org'], js_for_frame=can_fetch_js, expected_result='fetchAllowed')
-        self.check_load_in_frame(description='subframe in opaque about:srcdoc despite matching initiator', domains=['example.com', ABOUT_SRCDOC_CROSS_ORIGIN, 'example.org'], js_for_frame=can_fetch_js, expected_error=FETCH_BLOCKED)
 
         extension.unload()
 
@@ -410,8 +414,6 @@ class DnrAllowAllRequestsTest(FirefoxTest):
     }'''
 
         self.check_load_in_frame(description='frame URL in host_permissions despite initiator not in host_permissions', domains=['example.com', 'example.net', 'example.org'], js_for_frame=can_fetch_js, expected_result='fetchAllowed')
-
-        self.check_load_in_frame(description='frame URL and initiator not in host_permissions', domains=['example.net', 'example.com', 'example.org'], js_for_frame=can_fetch_js, expected_error=FETCH_BLOCKED)
 
         extension.unload()
 

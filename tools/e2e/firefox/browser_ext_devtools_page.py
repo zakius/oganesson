@@ -1,9 +1,5 @@
 """Port of Firefox's
-browser/components/extensions/test/browser/browser_ext_devtools_page.js.
-
-In Chromium a content script's messages and ports reach the add-on's devtools
-page too, as they reach its other pages: the first task's two checks of
-Firefox's bug 1383310 fail."""
+browser/components/extensions/test/browser/browser_ext_devtools_page.js."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools

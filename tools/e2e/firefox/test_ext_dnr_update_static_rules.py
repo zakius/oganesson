@@ -9,6 +9,10 @@ Firefox's test lowers extensions.dnr.max_number_of_disabled_static_rules to 5.
 This browser has no such pref, so the port goes to its limit, which is Firefox's
 default too. Left out: the starts with an even lower limit than the rules
 disabled before, and every look into Gecko's store of the rules.
+
+Beyond the guaranteed minimum, Chromium shares 300000 more static rules between
+all extensions, so the expected counts have them on top. getDisabledRuleIds()
+answers with sorted ids.
 """
 
 from extension_test_utils import FirefoxTest
@@ -25,8 +29,9 @@ from firefox.head_dnr_static_rules import (
     update_static_rules,
 )
 
-# The limits of Firefox's ExtensionDNRLimits.sys.mjs, at their default.
-GUARANTEED_MINIMUM_STATIC_RULES = 30000
+# Firefox's GUARANTEED_MINIMUM_STATIC_RULES and Chromium's shared rules.
+AVAILABLE_STATIC_RULES = 30000 + 300000
+# Firefox's default, from ExtensionDNRLimits.sys.mjs.
 MAX_NUMBER_OF_DISABLED_STATIC_RULES = 5000
 
 
@@ -52,7 +57,7 @@ class DnrUpdateStaticRulesTest(FirefoxTest):
         extension.startup()
         extension.await_message('bgpage:ready')
 
-        expected_count = GUARANTEED_MINIMUM_STATIC_RULES - len(ruleset2)
+        expected_count = AVAILABLE_STATIC_RULES - len(ruleset2)
         assert_get_enabled_rulesets(extension, ['ruleset2'])
         assert_get_available_static_rule_count(extension, expected_count)
 
@@ -105,11 +110,11 @@ class DnrUpdateStaticRulesTest(FirefoxTest):
         # Test disabling ruleId on disabled static ruleset
         update_static_rules(extension, {'rulesetId': 'ruleset1', 'disableRuleIds': [666, 1]})
         assert_get_disabled_rule_ids(extension, 'ruleset2', [1, 999])
-        assert_get_disabled_rule_ids(extension, 'ruleset1', [666, 1])
+        assert_get_disabled_rule_ids(extension, 'ruleset1', [1, 666])
         assert_get_available_static_rule_count(extension, expected_count)
 
         # Enable static ruleset1
-        expected_count = GUARANTEED_MINIMUM_STATIC_RULES - len(ruleset1) - len(ruleset2)
+        expected_count = AVAILABLE_STATIC_RULES - len(ruleset1) - len(ruleset2)
 
         update_enabled_rulesets(extension, {'enableRulesetIds': ['ruleset1']})
         assert_get_enabled_rulesets(extension, ['ruleset1', 'ruleset2'])

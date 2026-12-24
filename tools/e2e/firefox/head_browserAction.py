@@ -301,3 +301,19 @@ def test_popup_size(test, standards_mode, arrow_side='top'):
     close_browser_action(test, extension)
 
     extension.unload()
+
+
+def open_browser_action_in(test, extension, window_id):
+    """focusWindow() and clickBrowserAction(extension, win): the add-on, which
+    has a background, focuses its browser window `window_id` and opens its
+    popup there."""
+    api = 'browserAction' if extension.manifest['manifest_version'] == 2 else 'action'
+    background = test.browser.extension_background(extension.id)
+    try:
+        background.eval(f'browser.windows.update({window_id}, {{focused: true}})')
+        wait_for(lambda: background.eval(
+            f'browser.windows.get({window_id}).then(({{focused}}) => focused)', gesture=False),
+                 what='the window to have the focus')
+        background.eval(f'browser.{api}.openPopup({{windowId: {window_id}}})')
+    finally:
+        background.close()

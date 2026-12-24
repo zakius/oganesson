@@ -235,7 +235,7 @@ class MenusReplaceMenuTest(head.ContextMenuTest):
         shown = labels(menu)
         self.assertEqual(shown[:len(OWN_ITEMS_NOLINK)], OWN_ITEMS_NOLINK,
                          'Expected extension menu items at the start.')
-        self.check_defaults(shown, 'Save as...')
+        self.check_defaults(shown, 'Save as…')
         head.close_context_menu(self)
 
         # Unloading the extension will automatically close the extension's tab.html

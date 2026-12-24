@@ -15,6 +15,7 @@ import base64
 import json
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
@@ -874,8 +875,14 @@ def click_page_action(test, extension):
 
 def tab_location(page):
     """The tab's location as the browser has it (gBrowser's currentURI): its
-    current history entry's URL."""
-    history = page.call('Page.getNavigationHistory')
+    current history entry's URL. None while the tab changes to a page of
+    another process, which DevTools has no history for yet."""
+    try:
+        history = page.call('Page.getNavigationHistory')
+    except RuntimeError as error:
+        if 'Not attached to an active page' not in str(error):
+            raise
+        return None
     return history['entries'][history['currentIndex']]['url']
 
 
@@ -1196,3 +1203,38 @@ class HttpsTest(FirefoxTest):
     def tearDownClass(cls):
         super().tearDownClass()
         cls.https.stop()
+
+
+def focus_browser_window(test):
+    """The browser window gets the X11 input focus, which a window manager
+    gives a window that the user clicks. Call it before a popup opens: a window
+    that gets the focus later closes its popup, and until then a key pressed
+    with xdotool alone reaches nothing."""
+    test.browser.key('Shift_L')
+
+
+def answer_popup_dialog(test, extension, text, done):
+    """The user clicks the button `text` in the dialog that the add-on's popup
+    shows, until the add-on sends the message `done`. The dialog ignores a click
+    in its first half second, and one that soon after another (Chromium's
+    InputEventActivationProtector)."""
+    last_click = 0
+
+    def buttons():
+        return [view for view in test.browser.views('MdTextButton', Text=text) if view.visible]
+
+    def answered():
+        nonlocal last_click
+        if any(message[0] == done for message in extension.messages):
+            return True
+        if time.monotonic() - last_click > 1 and (shown := buttons()):
+            test.browser.click_view(shown[0])
+            last_click = time.monotonic()
+        return False
+    try:
+        test.wait_reports(answered, f'the message {done!r}')
+    except AssertionError as error:
+        popup = any(view.visible for view in test.browser.views('ExtensionPopup'))
+        raise AssertionError(f'{error}; the popup is {"open" if popup else "closed"}, and '
+                             f'{len(buttons())} {text!r} buttons show') from None
+    extension.await_message(done)

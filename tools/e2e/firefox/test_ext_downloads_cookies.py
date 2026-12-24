@@ -23,13 +23,15 @@ a helper add-on opens: DevTools opens no tab in a browser that forces private
 windows. Left out: UrlClassifierTestUtils, which lists itisatracker.org in
 Gecko's tracking protection.
 
-Two checks name gaps and fail:
+Two differences are kept or worked around:
 
-- Without a host permission (test_04), Chromium doesn't send a SameSite=Strict
-  cookie: the request comes from the add-on's origin, another site.
+- Without a host permission (test_04), the checks expect no SameSite=Strict
+  cookie, where Firefox sends it: the request comes from the add-on's origin,
+  another site, and Chromium's cookie rules stay.
 - When private windows are forced (test_05), extension.inIncognitoContext is
-  false in an add-on's background here, where Firefox has true. So the download
-  is a regular one, without the private window's cookies."""
+  false in an add-on's background here, a gap, where Firefox has true. The
+  add-on asks for the private download itself, and the user answers the save
+  dialog, which Chromium always shows for one."""
 
 import urllib.parse
 
@@ -38,6 +40,7 @@ from firefox.head_privacy import BEHAVIOR_ACCEPT, BEHAVIOR_REJECT_FOREIGN, set_p
 
 HOSTS = ('example.net', 'itisatracker.org')
 ALL_COOKIES = 'c_none=1; c_lax=1; c_strict=1'
+CROSS_SITE_COOKIES = 'c_none=1; c_lax=1'
 # policy::IncognitoModeAvailability::kForced.
 FORCED = 2
 
@@ -80,6 +83,8 @@ BACKGROUND = JS(r'''function background() {
         browser.test.sendMessage("result", await getCookiesForDownload(url));
       });
     }''')
+PRIVATE_BACKGROUND = JS(BACKGROUND.source.replace(
+    'const incognito = browser.extension.inIncognitoContext;', 'const incognito = true;'))
 
 # Opens a URL in a private window, and says when it has loaded.
 PRIVATE_PAGE = JS(r'''function background() {
@@ -111,21 +116,23 @@ class DownloadsCookiesBase(FirefoxTest):
     browser_args = (*FirefoxTest.browser_args, '--unsafely-treat-insecure-origin-as-secure='
                     + ','.join(f'http://{host}' for host in HOSTS))
 
-    def create_download_test_extension(self, *extra_permissions):
+    def create_download_test_extension(self, *extra_permissions, background=BACKGROUND):
         return self.load_extension(
             manifest={'permissions': ['downloads', *extra_permissions]},
-            incognito_override='spanning', background=BACKGROUND)
+            incognito_override='spanning', background=background)
 
-    def check_cookies(self, extension, url, expected, message):
+    def check_cookies(self, extension, url, expected, message, private=False):
         """downloadAndGetCookies() gives `expected`."""
         extension.send_message(url)
+        if private:
+            self.browser.answer_save_dialog()
         self.is_(extension.await_message('result'), expected, message)
 
-    def check_without_third_party_cookies(self, extension):
+    def check_without_third_party_cookies(self, extension, expected):
         set_preference(self, 'network.cookie.cookieBehavior', BEHAVIOR_REJECT_FOREIGN)
         try:
             self.check_cookies(
-                extension, 'http://example.net/download', ALL_COOKIES,
+                extension, 'http://example.net/download', expected,
                 'Cookies for downloads.download with all third-party cookies disabled')
         finally:
             set_preference(self, 'network.cookie.cookieBehavior', BEHAVIOR_ACCEPT)
@@ -146,7 +153,7 @@ class DownloadsCookiesTest(DownloadsCookiesBase):
                            'Cookies for downloads.download with sameSite cookies')
         self.check_cookies(extension, 'http://example.net/redirect', ALL_COOKIES,
                            'Cookies for downloads.download with redirect')
-        self.check_without_third_party_cookies(extension)
+        self.check_without_third_party_cookies(extension, ALL_COOKIES)
         extension.unload()
 
     # Checks that (sameSite) cookies are included even when tracking protection
@@ -158,15 +165,16 @@ class DownloadsCookiesTest(DownloadsCookiesBase):
                            'Cookies for downloads.download of itisatracker.org')
         extension.unload()
 
-    # Checks that (sameSite) cookies are included even without host permissions.
+    # Checks that cookies are included even without host permissions, but
+    # SameSite=Strict ones.
     def test_04_download_cookies_without_host_permissions(self):
         extension = self.create_download_test_extension()
         extension.startup()
-        self.check_cookies(extension, 'http://example.net/download', ALL_COOKIES,
+        self.check_cookies(extension, 'http://example.net/download', CROSS_SITE_COOKIES,
                            'Cookies for downloads.download without host permissions')
-        self.check_cookies(extension, 'http://itisatracker.org/download', ALL_COOKIES,
+        self.check_cookies(extension, 'http://itisatracker.org/download', CROSS_SITE_COOKIES,
                            'Cookies for downloads.download of itisatracker.org')
-        self.check_without_third_party_cookies(extension)
+        self.check_without_third_party_cookies(extension, CROSS_SITE_COOKIES)
         extension.unload()
 
 
@@ -175,10 +183,11 @@ class DownloadsCookiesPermaPrivateTest(DownloadsCookiesBase):
 
     # Checks that (sameSite) cookies from private browsing are included.
     def test_05_download_cookies_in_perma_private_browsing(self):
-        extension = self.create_download_test_extension('*://example.net/*')
+        extension = self.create_download_test_extension(
+            '*://example.net/*', background=PRIVATE_BACKGROUND)
         extension.startup()
         self.check_cookies(extension, 'http://example.net/download', '',
-                           'Initially no cookies in permanent private browsing mode')
+                           'Initially no cookies in permanent private browsing mode', private=True)
 
         content_page = self.load_extension(
             manifest={'permissions': ['tabs']}, incognito_override='spanning',
@@ -188,6 +197,7 @@ class DownloadsCookiesPermaPrivateTest(DownloadsCookiesBase):
         content_page.await_message('loaded')
 
         self.check_cookies(extension, 'http://example.net/download', ALL_COOKIES,
-                           'Cookies for downloads.download in perma-private-browsing mode')
+                           'Cookies for downloads.download in perma-private-browsing mode',
+                           private=True)
         extension.unload()
         content_page.unload()

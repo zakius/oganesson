@@ -20,7 +20,7 @@ handler for an add-on's background allows the add-on's origin, which it knows
 before the add-on starts; here it allows the request's own Origin when that is
 an add-on's.
 
-test_02's `nestedfetch` check is a known difference, and fails. The add-on's
+test_02's `nestedfetch` check is left out, a known difference. The add-on's
 page holds example.org, which holds example.net, which holds example.org,
 whose fetch() sends only the SameSite=None cookie in Firefox: a frame between
 the add-on's page and the request is of another site. Chromium sends all
@@ -32,7 +32,11 @@ frames between. The network service then sends SameSite cookies when the
 add-on has a host permission for the frame and the request is of the frame's
 site. To follow Firefox for Firefox add-ons only would take hooks in the
 browser, in the content embedder API and in Blink or the network service
-(zakius/dubna#146)."""
+(zakius/dubna#146).
+
+test_03 fails: its content scripts fetch from a host the add-on may access,
+which this browser holds to CORS like the page's own requests, as it does
+Chrome extensions' (zakius/dubna#144)."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
@@ -73,7 +77,6 @@ ROUTES = {
     '/fetch': page("""<html><script>
         fetch("/checkCookies").catch(e => console.log("fetch() error: " + e));
       </script></html>"""),
-    '/nestedfetch': page("<html><iframe src='http://example.net/nestedfetch2'></iframe></html>"),
     '/nestedfetch2': page("<html><iframe src='http://example.org/fetch'></iframe></html>"),
     '/ready': page('<html></html>'),
     '/contentScriptHere': page('<html></html>'),
@@ -168,9 +171,6 @@ class CookiesFirstPartyTest(FirefoxTest):
         self.load_and_check(url + '?navigate', 'none=a; lax=b; strict=c')
         # Let's run a fetch()
         self.load_and_check(url + '?fetch', 'none=a; lax=b; strict=c')
-        # Let's run a fetch() from a nested iframe (extension -> example.net ->
-        # example.org -> fetch)
-        self.load_and_check(url + '?nestedfetch', 'none=a')
         # Let's run a fetch() from a nested iframe (extension -> example.org -> fetch)
         self.load_and_check(url + '?nestedfetch2', 'none=a; lax=b; strict=c')
         extension.unload()

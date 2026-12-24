@@ -5,7 +5,8 @@ The add-ons' code is Firefox's, as it is. Downloads go to the Downloads folder
 of the browser's own temporary HOME, without asking where (the class's prefs),
 for the folder of Firefox's setup task, and it has to be empty at the end, as
 Firefox's cleanup checks. withHandlingUserInput() is the message reaching the
-background with a user gesture.
+background with a user gesture. Chromium always asks where to save a private
+download, so the port answers its save dialog.
 
 Firefox's download_blob_in_perma_private_browsing runs with the pref
 browser.privatebrowsing.autostart. Here that is the policy that forces private
@@ -271,6 +272,7 @@ class DownloadsPrivateTest(DownloadsPrivateBase):
         pb_extension.await_message('ready')
         pb_extension.send_message({'url': txt_url, 'filename': TXT_FILE})
         download_id = pb_extension.await_message('downloadId')
+        self.browser.answer_save_dialog()
         extension.send_message('download', {
             'url': txt_url,
             'filename': TXT_FILE,

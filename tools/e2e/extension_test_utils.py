@@ -32,10 +32,10 @@ A test class's `hosts` and `routes` stand for Firefox's test servers, and
 The add-on's pages, background and content scripts get Firefox's `browser.test`
 (`assertEq`, `assertTrue`, `assertFalse`, `assertDeepEq`, `assertThrows`,
 `assertRejects`, `sendMessage`, `onMessage`, `notifyPass`, `notifyFail`,
-`succeed`, `fail`, `log`, `withHandlingUserInput`), from TEST_API, which
-follows Firefox's ext-test.js; so do the scripts it registers
-(`contentScripts.register`, `scripting.registerContentScripts`) and those it
-injects with `tabs.executeScript`.
+`succeed`, `fail`, `log`), from TEST_API, which follows Firefox's ext-test.js;
+so do the scripts it registers (`contentScripts.register`,
+`scripting.registerContentScripts`), its user scripts' `api_script` and those
+it injects with `tabs.executeScript`.
 It reports to the test through console messages, which the browser's log
 keeps (a private window's, which it doesn't, through DevTools: watch()), and
 `extension.send_message()` reaches its background, pages and content scripts
@@ -249,7 +249,8 @@ TEST_API = r'''(() => {
   // Scripts that the add-on registers get browser.test too, as in Firefox:
   // this file first, unless they run in the page's own world, where Firefox
   // gives none. The add-on doesn't see the file in what it reads back.
-  const isOurs = entry => entry === "/%FILE%" || entry?.file === "/%FILE%";
+  // getRegisteredContentScripts() gives the path without its slash.
+  const isOurs = entry => String(entry?.file ?? entry).replace(/^\//, "") === "%FILE%";
   const withTestApi = (api, method, entry) => {
     const original = api && api[method];
     if (!original) {
@@ -286,8 +287,16 @@ TEST_API = r'''(() => {
           ours[key] = details[key];
         }
       }
-      const run = () => executeScript.apply(this, args);
-      return executeScript.call(this, ...(withTab ? [args[0]] : []), ours).then(run, run);
+      const inject = tab => {
+        const run = () => executeScript.call(this, ...tab, ...args.slice(withTab ? 1 : 0));
+        return executeScript.call(this, ...tab, ours).then(run, run);
+      };
+      if (withTab && args[0] != null) {
+        return inject([args[0]]);
+      }
+      // The tab that is active now, not once this file has run.
+      return browser.tabs.query({active: true, currentWindow: true}).then(
+        ([tab]) => inject(tab ? [tab.id] : []));
     };
   }
   // And with scripting.executeScript(): first of the add-on's files, or in a
@@ -330,6 +339,11 @@ TEST_API = TEST_API.replace('%FILE%', TEST_API_FILE)
 # the default (dubna's firefox_event_page.h), and stops 5 seconds later. A
 # shorter time would stop the page before a slow run's message reaches it.
 EVENT_PAGE_ARGS = ('--firefox-event-page-idle-time=10000',)
+# A test class's browser_args for add-ons that place their windows: the
+# harness starts the browser with --window-size and --window-position, which
+# Chromium gives every new window, over the bounds that windows.create() asks
+# for. The last switch counts, and an empty one sets nothing.
+FREE_WINDOWS_ARGS = ('--window-size=', '--window-position=')
 # Firefox's ExtensionTestUtils.normalizeManifest() takes the manifest over
 # this one (ExtensionXPCShellUtils.sys.mjs).
 BASE_MANIFEST = {
@@ -402,7 +416,8 @@ def generate_files(manifest, background, files):
     if (manifest.get('background') or {}).get('scripts'):
         manifest['background']['scripts'].insert(0, TEST_API_FILE)
     for script in manifest.get('content_scripts', []):
-        if script.get('js'):
+        # As in Firefox, browser.test isn't in the page's own world.
+        if script.get('js') and script.get('world') != 'MAIN':
             script['js'].insert(0, TEST_API_FILE)
     files['manifest.json'] = json.dumps(manifest)
     for name in list(files):
@@ -425,6 +440,11 @@ class Extension:
         self.files = generate_files(manifest, background, files)
         self.manifest = json.loads(self.files['manifest.json'])
         self.files[TEST_API_FILE] = TEST_API.replace('%TOKEN%', self.token)
+        # Manifest V2's user_scripts key takes one file, so its script has the
+        # test API in it.
+        api_script = (self.manifest.get('user_scripts') or {}).get('api_script')
+        if api_script:
+            self.files[api_script] = self.files[TEST_API_FILE] + self.files[api_script]
         self.id = None
         self.messages = []
         self.handlers = {}
@@ -657,8 +677,11 @@ class Extension:
         """Waits until the background's reports so far are in the log: the
         page reports once more, and its reports come in order."""
         prefix = f'chrome-extension://{self.id}/'
-        target = next((t for t in self.test.browser.targets() if t['url'].startswith(prefix)
-                       and t['type'] in ('background_page', 'service_worker')), None)
+        # Without a background, a service worker is one that the add-on's own page
+        # registered, which has no test API.
+        target = self.has_background() and next(
+            (t for t in self.test.browser.targets() if t['url'].startswith(prefix)
+             and t['type'] in ('background_page', 'service_worker')), None)
         self.flushed = False
         if target:
             page = Page(target)
@@ -692,7 +715,8 @@ class Extension:
         elif self.permanent:
             # DevTools removes only the add-ons that it loaded: the user
             # removes this one, and confirms.
-            self.test.permanent.remove(self.folder)
+            if self.folder:  # None for one installed from a .xpi (head_updates.py).
+                self.test.permanent.remove(self.folder)
             page = self.test.open_tab('chrome://extensions')
             browser = self.test.browser
             target = json.dumps(self.id)
@@ -870,7 +894,11 @@ class FirefoxTest(BrowserTest):
         path = self.browser.profile / 'Default/Preferences'
         prefs = json.loads(path.read_text())
         for folder in self.permanent:
-            prefs['extensions']['settings'][extension_id(folder)]['location'] = 4
+            settings = prefs['extensions']['settings'][extension_id(folder)]
+            settings['location'] = 4
+            # Extension::INSTALLED_VIA_CDP: the browser's start removes an add-on
+            # that DevTools loaded.
+            settings['creation_flags'] = settings.get('creation_flags', 0) & ~(1 << 15)
         path.write_text(json.dumps(prefs))
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]

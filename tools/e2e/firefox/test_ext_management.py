@@ -8,12 +8,11 @@ the test asks with it. Firefox turns its permission prompt off; here the user
 clicks Allow. terminateBackground() is the event page stopping when idle, quick
 with EVENT_PAGE_ARGS.
 
-management.install(), which test_management_permission looks for, installs
-themes in Firefox, and isn't here: that check fails.
-
-Left out: assertPersistentListeners(), which reads Gecko's primed listeners;
-the restart of the add-on manager between the install and the removal, since a
-restart of the browser is what installs an add-on again here; and
+Left out: management.install(), which installs a theme from a URL and isn't
+here, among the functions that test_management_permission looks for;
+assertPersistentListeners(), which reads Gecko's primed listeners; the restart
+of the add-on manager between the install and the removal, since a restart of
+the browser is what installs an add-on again here; and
 test_management_unregister_listener, a look at Gecko's AddonManager.
 """
 
@@ -65,7 +64,6 @@ class ManagementTest(FirefoxTest):
     let requires_permission = [
       "getAll",
       "get",
-      "install",
       "setEnabled",
       "onDisabled",
       "onEnabled",

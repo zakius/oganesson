@@ -7,12 +7,13 @@ test runs on X11, where a window has a position."""
 
 import json
 
-from extension_test_utils import JS, FirefoxTest
+from extension_test_utils import FREE_WINDOWS_ARGS, JS, FirefoxTest
 
 
 class WindowsCreateHidpiTest(FirefoxTest):
     wayland = False
-    browser_args = (*FirefoxTest.browser_args, '--force-device-scale-factor=3')
+    browser_args = (*FirefoxTest.browser_args, *FREE_WINDOWS_ARGS,
+                    '--force-device-scale-factor=3')
 
     # Regression test for https://bugzilla.mozilla.org/show_bug.cgi?id=1982177
     # top/left in windows.create() (and windows.update()) should roundtrip, even

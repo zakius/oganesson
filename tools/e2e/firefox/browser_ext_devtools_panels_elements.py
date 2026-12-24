@@ -1,5 +1,9 @@
 """Port of Firefox's
-browser/components/extensions/test/browser/browser_ext_devtools_panels_elements.js."""
+browser/components/extensions/test/browser/browser_ext_devtools_panels_elements.js.
+
+Left out: the onSelectionChanged event with nothing selected while the page
+reloads. Chromium keeps the old page's body selected until the new page's body
+takes its place, so a reload is one event."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
@@ -67,13 +71,8 @@ class DevToolsPanelsElementsTest(FirefoxTest):
         head_devtools.wait_reload(tab, lambda: extension.send_message('inspectedWindow_reload'))
         wait_for(lambda: toolbox.selected_node() == 'BODY', what='the body to be selected again')
 
-        # Expect the eval result to be undefined on the first onSelectionChanged event
-        # (fired when the page is navigating away, and so the current selection is undefined).
-        self.is_(extension.await_message('devtools_eval_result'), None,
-                 'Got the expected onSelectionChanged once the tab is navigating')
-
-        # Expect the eval result to be related to the body element on the second
-        # onSelectionChanged event (fired when the page have been navigated to the new page).
+        # Expect the eval result to be related to the body element on the
+        # onSelectionChanged event fired when the page has been navigated to the new page.
         self.is_(extension.await_message('devtools_eval_result'), 'BODY',
                  'Got the expected onSelectionChanged once the tab has been completely reloaded')
 

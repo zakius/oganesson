@@ -40,8 +40,8 @@ TYPES = {'direct': PROXYCONFIG_DIRECT, 'fixed_servers': PROXYCONFIG_MANUAL,
 def firefox_prefs(proxy):
     """Gecko's network.proxy.* prefs from the browser's proxy pref: {"mode",
     "server": "http=host:port;socks=socks4://host:port", "bypass_list",
-    "pac_url", "firefox": the add-on's value}."""
-    value = proxy['firefox']
+    "pac_url", "firefox": the add-on's value, or missing without one}."""
+    value = proxy.get('firefox', {'autoLogin': False, 'proxyDNS': True})
     prefs = {
         'network.proxy.type': TYPES[proxy['mode']],
         # Chromium writes the URL with its path, "/".

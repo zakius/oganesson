@@ -17,6 +17,7 @@ chrome://policy/test sets while the browser runs.
 
 import json
 import re
+import time
 
 from firefox import head
 from harness import Page, wait_for
@@ -163,6 +164,19 @@ def open_toolbox_for_tab(test, tab, panel=BLANK_PANEL):
                                                       panelId=panel)['targetId'])
     toolbox.select(panel)
     return toolbox
+
+
+def devtools_pages(test, extension):
+    """The targets of the add-on's devtools_page.html, one in each toolbox
+    that runs it."""
+    return [t for t in test.browser.targets() if t['type'] == 'iframe'
+            and t['url'] == f'chrome-extension://{extension.id}/devtools_page.html']
+
+
+def check_no_devtools_page(test, extension):
+    """Checks that the toolbox doesn't load the add-on's devtools page."""
+    time.sleep(2)
+    test.is_(devtools_pages(test, extension), [], 'No devtools page of the add-on')
 
 
 def navigate_to_with_devtools_open(test, toolbox, tab, url):

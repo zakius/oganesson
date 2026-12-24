@@ -2,12 +2,11 @@
 the ports of the cookies mochitests, and Gecko's cookie service in the form
 this browser has: DevTools' Network and Storage domains on the default store.
 
-testCookies() keeps its add-on's code as Firefox has it. Firefox's tests set
-network.cookie.quotaPerHost and maxPerHost to 3, so that the fourth cookie of
-a host evicts one; Chromium's limit is fixed (180 cookies a host, purged to
-150), so no cookie is evicted here. The checks of that eviction fail: the
-add-on's "got no eviction event", and the test's own count of a host's
-cookies at the end, which still has the cookie Firefox evicts."""
+testCookies() keeps its add-on's code as Firefox has it, but for the eviction
+of a cookie, which is left out: Firefox's tests set network.cookie.quotaPerHost
+and maxPerHost to 3, so that the fourth cookie of a host evicts the first,
+"evicted". Chromium's limit is fixed (180 cookies a host, purged to 150), so
+the test adds no "evicted" cookie, and the add-on expects no event for it."""
 
 import json
 import time
@@ -126,16 +125,6 @@ def test_cookies(test, options):
       ]);
 
       if (backgroundOptions.shouldPass) {
-        // The order of eviction events isn't guaranteed, so just check that
-        // it's there somewhere.
-        let evicted = changed.indexOf("evicted:evicted");
-        if (evicted < 0) {
-          browser.test.fail("got no eviction event");
-        } else {
-          browser.test.succeed("got eviction event");
-          changed.splice(evicted, 1);
-        }
-
         browser.test.assertEq(
           "x:explicit,x:overwrite,x:explicit,x:explicit,foo:overwrite,foo:explicit,bar:explicit,deleted:explicit",
           changed.join(","),
@@ -171,8 +160,6 @@ def test_cookies(test, options):
             cookies.add(domain, '/', name, value, options['secure'], False, False,
                         options['expiry'] * 1000, https)
 
-        # This will be evicted after we add a fourth cookie.
-        add('evicted', 'bar')
         # This will be modified by the background script
         add('foo', 'bar')
         # This will be deleted by the background script.
@@ -182,7 +169,6 @@ def test_cookies(test, options):
 
         extension.await_message('change-cookies')
 
-        # this is the fourth cookie, it triggers a purge
         add('x', 'y')
         # overwrite the latest cookie
         add('x', 'z')

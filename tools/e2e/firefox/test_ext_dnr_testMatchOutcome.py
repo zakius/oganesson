@@ -5,6 +5,14 @@ The add-ons' code is Firefox's, as it is. Firefox's test turns off its test-
 only mode that makes an error of each warning of an API call
 (failOnSchemaWarnings(false)); this browser has none. Its URLs of add-ons are
 chrome-extension: ones.
+
+Rules are matched by Chromium's engine, which differs here:
+- upgradeScheme matches only what it can upgrade, so the dummy request is an
+  http: one, and test_08's add-on has access to that host with both schemes.
+- requestDomains sees a host without its final dot: "a.com" matches "a.com.".
+- a domain filter that starts with a dot matches the subdomains.
+- a tab's id is a 32-bit number and never below -1. Firefox's test also asks for
+  a tab with the id -2.
 """
 
 from extension_test_utils import FirefoxTest
@@ -29,7 +37,7 @@ MAKE_DNR_TEST_UTILS = '''function makeDnrTestUtils() {
   }
   function makeDummyRequest() {
     // A value that matches the condition from makeDummyRule().
-    return { url: "https://example.com/some-dummy-url", type: "main_frame" };
+    return { url: "http://example.com/some-dummy-url", type: "main_frame" };
   }
   function makeDummyRule(id, actionType) {
     return {
@@ -456,7 +464,7 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
                     'declarativeNetRequestFeedback',
                 ],
                 # Origin used by makeDummyRequest() & makeDummyRule():
-                'host_permissions': ['https://example.com/'],
+                'host_permissions': ['*://example.com/'],
             },
             background='''async dnrTestUtils => {
       const { testCanUseAction, testCanMatchAnyBlock } = dnrTestUtils;
@@ -635,8 +643,8 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
           {
             id: 7,
             condition: {
-              // A canonical domain does not start with a ".". Domains filters
-              // starting with a "." are therefore not matching anything.
+              // A canonical domain does not start with a ".". In this browser
+              // such a filter matches the subdomains only.
               requestDomains: [".a.com"],
             },
             action,
@@ -653,7 +661,7 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
       );
       await testMatchesRequest(
         { url: "http://sub.a.com/", type },
-        [1],
+        [1, 7],
         "sub.a.com: url is subdomain of a.com"
       );
       await testMatchesRequest(
@@ -668,8 +676,8 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
       );
       await testMatchesRequest(
         { url: "http://a.com./a.com?a.com#a.com", type },
-        [2],
-        "a.com.: url's domain (ending with dot) does not match a.com"
+        [1],
+        "a.com.: url's domain (ending with dot) matches a.com"
       );
 
       // Tests related to www.b.com:
@@ -1284,20 +1292,21 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
 
       // "modifyHeaders" is the only action that allows multiple rule matches.
       const action = makeDummyAction("modifyHeaders");
+      const MAX_TAB_ID = 2 ** 31 - 1;
 
       await dnr.updateSessionRules({
         addRules: [
           {
             id: 1,
             condition: {
-              excludedTabIds: [-1, Number.MAX_SAFE_INTEGER],
+              excludedTabIds: [-1, MAX_TAB_ID],
             },
             action,
           },
           {
             id: 2,
             condition: {
-              tabIds: [1, Number.MAX_SAFE_INTEGER],
+              tabIds: [1, MAX_TAB_ID],
             },
             action,
           },
@@ -1320,15 +1329,11 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
         {
           url,
           type,
-          tabId: Number.MAX_SAFE_INTEGER,
+          tabId: MAX_TAB_ID,
         },
         [2],
-        `tabId high number (MAX_SAFE_INTEGER=${Number.MAX_SAFE_INTEGER})`
+        `tabId high number (MAX_TAB_ID=${MAX_TAB_ID})`
       );
-
-      // tabId -2 is invalid and not encountered in practice, but technically
-      // it matches the first rule.
-      await testMatchesRequest({ url, type, tabId: -2 }, [1], "bad tabId -2");
 
       browser.test.notifyPass();
     }''')

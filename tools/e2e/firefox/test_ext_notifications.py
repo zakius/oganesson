@@ -61,6 +61,8 @@ class NotificationsTest(FirefoxTest):
       type: "basic",
       title: "Testing Notification",
       message: "Carry on",
+      // The popup would close by itself before the port's clicks.
+      requireInteraction: true,
     };
 
     let createdId = "98";

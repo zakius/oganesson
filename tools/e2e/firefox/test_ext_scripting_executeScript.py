@@ -4,6 +4,9 @@ toolkit/components/extensions/test/mochitest/test_ext_scripting_executeScript.ht
 The add-ons' code is Firefox's, as it is. mochitest's pages and hosts are
 local servers here, and the test's own page, which most tests run scripts in,
 is a frame of the runner's page, as in Firefox (head_mochitest.py).
+
+The error of an eval() that the page's CSP blocks has the engine's own words,
+so of these the test looks only for the CSP.
 """
 
 from extension_test_utils import JS
@@ -1024,7 +1027,7 @@ class ScriptingExecuteScriptTest(MochitestTest):
             },
           },
           expectedErrors: [
-            { type: "Error", stringRepr: "EvalError: call to eval() blocked by CSP" },
+            { type: "Error", stringRepr: /^EvalError: .*Content Security Policy/ },
           ],
         },
         {
@@ -1182,6 +1185,13 @@ class ScriptingExecuteScriptTest(MochitestTest):
             Object.prototype.toString.call(error),
             `${title} - expected instance of ${type} - ${frameId}`
           );
+          if (stringRepr instanceof RegExp) {
+            browser.test.assertTrue(
+              stringRepr.test(String(error)),
+              `${title} - got expected errors - ${frameId}: ${error}`
+            );
+            continue;
+          }
           browser.test.assertEq(
             stringRepr,
             String(error),

@@ -226,8 +226,9 @@ def main():
     if args.only:
         only = set(args.only.split(','))
         ported = [t for t in ported if t['port'] in only]
-        if len(ported) != len(only):
-            sys.exit(f"not ported: {only - {t['port'] for t in ported}}")
+        # One port may stand for two of Firefox's files.
+        if unknown := only - {t['port'] for t in ported}:
+            sys.exit(f"not ported: {unknown}")
     missing = [t['port'] for t in ported if not (HERE / t['port']).is_file()]
     if missing:
         sys.exit(f'ports missing from {HERE}: {missing}')

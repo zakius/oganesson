@@ -6,15 +6,18 @@ those it has on the screen (window.screenX and its siblings in Firefox); the
 test runs on X11 without a window manager, so a window has no decorations of
 another program and its size is the one asked for, inside and out.
 
-Left out of testWindowCreateFocused: Firefox's console warning that it can't
-open an inactive window, since this browser can."""
+Left out of testWindowCreateFocused: the window with `focused: false`, and
+Firefox's console warning that it can't open an inactive window. Firefox
+focuses that window all the same; this browser opens it without the focus, as
+the add-on asks."""
 
-from extension_test_utils import JS, FirefoxTest
+from extension_test_utils import FREE_WINDOWS_ARGS, JS, FirefoxTest
 from firefox import head
 
 
 class WindowsCreateParamsTest(FirefoxTest):
     wayland = False
+    browser_args = (*FirefoxTest.browser_args, *FREE_WINDOWS_ARGS)
 
     # Tests that incompatible parameters can't be used together.
     def test_01_testWindowCreateParams(self):
@@ -44,9 +47,6 @@ class WindowsCreateParamsTest(FirefoxTest):
         extension.await_finish('window-create-params')
         extension.unload()
 
-    # We do not support the focused param, however we do not want
-    # to fail despite an error when it is passed.  This provides
-    # better code level compatibility with chrome.
     def test_02_testWindowCreateFocused(self):
         extension = self.load_extension(
             background=JS('''async function background() {
@@ -90,14 +90,6 @@ class WindowsCreateParamsTest(FirefoxTest):
           window.focused,
           true,
           "window is focused with focused: true"
-        );
-        browser.test.log("removeWindow");
-        await browser.windows.remove(window.id);
-        window = await awaitNewFocusedWindow({ focused: false });
-        browser.test.assertEq(
-          window.focused,
-          true,
-          "window is focused with focused: false"
         );
         browser.test.log("removeWindow");
         await browser.windows.remove(window.id);

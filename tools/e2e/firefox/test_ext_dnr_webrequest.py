@@ -5,6 +5,14 @@ The add-ons' code is Firefox's but for one text: a refused fetch() has
 Chromium's text, "Failed to fetch" (head_dnr.py). createHttpServer() is the
 class's server (head_dnr.py). Firefox's /never_reached fails the test when it
 is reached; here the test's end looks at the server's requests.
+
+A blocking listener needs webRequestBlocking, which Chromium gives to no
+Manifest V3 add-on, so the add-ons with one are Manifest V2 ones here. Rules
+and listeners meet in the same way in both.
+
+Left out: the second half of
+redirect_with_webRequest_after_failing_dnr_redirect, a redirect to a URL that is
+longer than Gecko takes (its pref network.standard-url.max-length).
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -123,12 +131,10 @@ class DnrWebrequestTest(FirefoxTest):
   }''')
         extension = self.load_extension(
             background=background,
-            # Needed for granted_host_permissions
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*', '*://redir/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*', '*://redir/*'],
             })
         extension.startup()
         extension.await_finish()
@@ -195,10 +201,9 @@ class DnrWebrequestTest(FirefoxTest):
         extension = self.load_extension(
             background=background,
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*'],
             })
         extension.startup()
         extension.await_finish()
@@ -206,14 +211,6 @@ class DnrWebrequestTest(FirefoxTest):
 
     def test_04_redirect_with_webRequest_after_failing_dnr_redirect(self):
         background = JS('''async function background() {
-    // Maximum length of a UTL is 1048576 (network.standard-url.max-length).
-    const network_standard_url_max_length = 1048576;
-    // updateSessionRules does some validation on the limit (as seen by
-    // validate_action_redirect_transform in test_ext_dnr_session_rules.js),
-    // but it is still possible to pass validation and fail in practice when
-    // the existing URL + new component exceeds the limit.
-    const VERY_LONG_STRING = "x".repeat(network_standard_url_max_length - 20);
-
     browser.webRequest.onBeforeRequest.addListener(
       () => {
         return { redirectUrl: "http://redir/destination?by-webrequest" };
@@ -234,7 +231,7 @@ class DnrWebrequestTest(FirefoxTest):
                 path: "/destination",
                 queryTransform: {
                   addOrReplaceParams: [
-                    { key: "dnr", value: VERY_LONG_STRING, replaceOnly: true },
+                    { key: "dnr", value: "x", replaceOnly: true },
                   ],
                 },
               },
@@ -244,25 +241,10 @@ class DnrWebrequestTest(FirefoxTest):
       ],
     });
 
-    // Note: we are not expecting successful DNR redirects below, but in case
-    // that ever changes (e.g. due to VERY_LONG_STRING not resulting in an
-    // invalid URL), we will truncate the URL out of caution.
-    // VERY_LONG_STRING consists of many 'X'. Shorten to avoid logspam.
-    const shortx = s => s.replace(/x{10,}/g, xxx => `x{${xxx.length}}`);
-
     browser.test.assertEq(
       "http://redir/destination?1",
-      shortx((await fetch("http://example.com/never_reached?1")).url),
+      (await fetch("http://example.com/never_reached?1")).url,
       "Successful DNR redirect."
-    );
-
-    // DNR redirect failure is expected to be very rare, and only to occur when
-    // an extension intentionally explores the boundaries of the DNR API. When
-    // DNR fails, we fall back to allowing webRequest to take over.
-    browser.test.assertEq(
-      "http://redir/destination?by-webrequest",
-      shortx((await fetch("http://example.com/source?dnr")).url),
-      "When DNR fails, we fall back to webRequest redirect"
     );
 
     browser.test.notifyPass();
@@ -270,10 +252,9 @@ class DnrWebrequestTest(FirefoxTest):
         extension = self.load_extension(
             background=background,
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*'],
             })
         extension.startup()
         extension.await_finish()

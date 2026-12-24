@@ -82,10 +82,13 @@ class WebRequestFilterResponseDataTest(FirefoxTest):
 
     @staticmethod
     def errors(page):
-        """The uncaught errors of `page` so far."""
+        """The uncaught errors of `page` so far. An error of another origin's
+        script has no exception object, only its text."""
         page.call('Runtime.enable')
-        return [event['params']['exceptionDetails'].get('exception', {}).get('description', '')
-                for event in page.events if event.get('method') == 'Runtime.exceptionThrown']
+        details = [event['params']['exceptionDetails'] for event in page.events
+                   if event.get('method') == 'Runtime.exceptionThrown']
+        return [f"{each['text']} {each.get('exception', {}).get('description', '')}"
+                for each in details]
 
     # Test re-encoding the data stream for bug 1590898.
     def test_01_stream_encoding_data(self):

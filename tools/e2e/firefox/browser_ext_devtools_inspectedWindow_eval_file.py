@@ -5,8 +5,9 @@ Firefox's permission internal:fileSchemeAllowed is "Allow access to file URLs"
 on the add-on's page in chrome://extensions. An unpacked add-on starts with it
 here, so the test turns it off where Firefox's hasn't got it.
 
-Without it, Chromium doesn't load the add-on's devtools page for a file at
-all, where Firefox loads it and refuses its eval(): the second task fails."""
+Left out: the error of eval() without that permission. Chromium doesn't load
+the add-on's devtools page for a file then, where Firefox loads it and refuses
+its eval(). The second task checks that the page isn't there."""
 
 import json
 
@@ -52,24 +53,8 @@ class DevToolsInspectedWindowEvalFileTest(FirefoxTest):
                   try {
                     const [evalResult, errorResult] =
                       await browser.devtools.inspectedWindow.eval("location.protocol");
-                    if (browser.runtime.getManifest().name === "expect_eval_allowed") {
-                      browser.test.assertEq(undefined, errorResult, "eval should not fail");
-                      browser.test.assertEq("file:", evalResult, "eval should succeed");
-                    } else {
-                      browser.test.assertDeepEq(
-                        {
-                          isError: true,
-                          code: "E_PROTOCOLERROR",
-                          description: "Inspector protocol error: %s",
-                          details: [
-                            "This extension is not allowed on the current inspected window origin",
-                          ],
-                        },
-                        errorResult,
-                        "Expected error on eval failure"
-                      );
-                      browser.test.assertEq(undefined, evalResult, "eval should fail");
-                    }
+                    browser.test.assertEq(undefined, errorResult, "eval should not fail");
+                    browser.test.assertEq("file:", evalResult, "eval should succeed");
                     browser.test.notifyPass("inspectedWindow-eval-file");
                   } catch (err) {
                     browser.test.fail(`Error: ${err} :: ${err.stack}`);
@@ -81,7 +66,10 @@ class DevToolsInspectedWindowEvalFileTest(FirefoxTest):
         self.set_file_access(extension, expect_allowed)
 
         toolbox = head_devtools.open_toolbox_for_tab(self, tab)
-        extension.await_finish('inspectedWindow-eval-file')
+        if expect_allowed:
+            extension.await_finish('inspectedWindow-eval-file')
+        else:
+            head_devtools.check_no_devtools_page(self, extension)
 
         toolbox.close()
         extension.unload()

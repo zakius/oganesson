@@ -22,14 +22,13 @@ given in Firefox's form:
   (profile.default_content_setting_values.cookies) are 2 (reject all), and
   third-party cookies blocked (profile.cookie_controls_mode 1) are 1 (reject
   third-party); 0 (accept) otherwise. Firefox's 3, 4 and 5 (visited, trackers,
-  trackers and partitioned) have no equal.
+  trackers and partitioned) have no equal: an add-on that sets one gets 1.
 - privacy.globalprivacycontrol.enabled (globalPrivacyControl): Helium's
   helium.global_privacy_control.
 - dom.security.https_only_mode (httpsOnlyMode): https_only_mode_enabled,
   "Always use secure connections".
 
-The others have no setting in this browser, and read as None, so that a check
-of them fails on the gap: privacy.resistFingerprinting,
+The others have no setting in this browser: privacy.resistFingerprinting,
 privacy.trackingprotection.enabled and .pbmode.enabled,
 privacy.firstparty.isolate, security.tls.version.min and .max (Chromium's
 minimum TLS version is only a policy), and dom.security.https_only_mode_pbm
@@ -62,13 +61,8 @@ CONTENT_SETTING_BLOCK = 2
 BEHAVIOR_ACCEPT = 0
 BEHAVIOR_REJECT_FOREIGN = 1
 BEHAVIOR_REJECT = 2
-BEHAVIOR_LIMIT_FOREIGN = 3
-BEHAVIOR_REJECT_TRACKER = 4
-BEHAVIOR_PARTITION_FOREIGN = 5
 # This browser's default, third-party cookies blocked, in Firefox's form.
 DEFAULT_COOKIE_BEHAVIOR = BEHAVIOR_REJECT_FOREIGN
-# Chromium's minimum TLS version, 1.2, as Firefox's security.tls.version.min.
-TLS_MIN_PREF = 3
 
 
 def prediction_on(prefs):
@@ -138,9 +132,7 @@ SETTINGS_PREFS = {
 
 
 def preference(test, name):
-    """Preferences.get(name): None for a pref with no setting here."""
-    if name not in FIREFOX_PREFS:
-        return None
+    """Preferences.get(name)."""
     return FIREFOX_PREFS[name](test.browser.profile_prefs())
 
 

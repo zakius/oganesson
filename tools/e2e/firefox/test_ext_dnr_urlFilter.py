@@ -2,7 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_dnr_urlFilter.js.
 
 The add-ons' code is Firefox's, as it is. Firefox skips
-extreme_urlFilter_patterns on its coverage builds only.
+extreme_urlFilter_patterns on its coverage builds only. This browser's URL
+parser escapes a "|" in a path, so the test URLs have it escaped.
 """
 
 from extension_test_utils import FirefoxTest
@@ -91,7 +92,8 @@ class DnrUrlFilterTest(FirefoxTest):
                 **(manifest or {}),
             })
         extension.startup()
-        extension.await_finish()
+        # chrome_parity alone updates the rules 224 times.
+        extension.await_finish(timeout=90)
         extension.unload()
 
     # This test checks various urlFilters with a possibly ambiguous interpretation.
@@ -124,7 +126,7 @@ class DnrUrlFilterTest(FirefoxTest):
       await testMatchesUrlFilter({
         urlFilter: "|||",
         urls: [],
-        urlsNonMatching: ["http://a./|||"],
+        urlsNonMatching: ["http://a./%7C%7C%7C"],
       });
 
       // Repeated separator: ^^^^ matches separator chars (=everything except
@@ -181,7 +183,7 @@ class DnrUrlFilterTest(FirefoxTest):
       await testMatchesUrlFilter({
         urlFilter: "||^",
         urls: ["http://a./"], // FQDN: "/" after "." matches "^".
-        urlsNonMatching: ["http://a/", "http://a/||"],
+        urlsNonMatching: ["http://a/", "http://a/%7C%7C"],
       });
 
       browser.test.notifyPass();

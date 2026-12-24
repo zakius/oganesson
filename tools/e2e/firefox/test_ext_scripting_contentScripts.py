@@ -6,6 +6,10 @@ local servers here (head_mochitest.py).
 
 Firefox's test raises the background's idle timeout only on slow sanitizer
 builds.
+
+A top-level about:blank gets the scripts of an add-on that may script every web
+page, as Chromium wants for scripts that an API registered. Firefox looks only
+at the script's `matches`, so test_10's add-on also asks for "*://*/*" here.
 """
 
 import json
@@ -790,6 +794,7 @@ class ScriptingContentScriptsTest(MochitestTest):
         # This is the default behavior, but fix pref value in case that is not the
         # case. The flipped-pref case is tested later in this test.
         extension = self.make_extension(
+            manifest={'host_permissions': ['*://*/*']},
             background=JS('''async function background() {
       await browser.scripting.registerContentScripts([
         {

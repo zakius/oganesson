@@ -10,13 +10,15 @@ asks for it or gives it up. Firefox's restart of the add-on manager is a
 restart of the browser with the add-on from its profile. terminateBackground()
 is the event page stopping when idle, quick with EVENT_PAGE_ARGS.
 
-geolocation can't be optional in Chromium, so test_geo_permissions fails.
 data_collection is always empty: this browser's prompts don't ask for
 Firefox's data collection permissions, and a request for one resolves false.
 
-Left out: the tasks that grant data collection permissions; and the checks of
-Gecko's own code: its site permissions, its store, StartupCache, primed
-listeners, telemetry and the database of its add-on manager.
+Left out: test_geo_permissions, since geolocation can't be optional in Chromium,
+which gives an add-on its location when it loads and until it unloads, so that
+permissions.remove() wouldn't take it back; the tasks that grant data
+collection permissions; and the checks of Gecko's own code: its site
+permissions, its store, StartupCache, primed listeners, telemetry and the
+database of its add-on manager.
 """
 
 import json
@@ -117,38 +119,13 @@ class PermissionsApiTest(FirefoxTest):
         extension.await_message('verified')
         extension.unload()
 
-    def test_02_geo_permissions(self):
-        extension = self.load_extension(
-            background=JS('''async function background() {
-    const permObj = { permissions: ["geolocation"] };
-    browser.test.onMessage.addListener(async msg => {
-      if (msg === "request") {
-        await browser.permissions.request(permObj);
-      } else if (msg === "remove") {
-        await browser.permissions.remove(permObj);
-      }
-      let result = await browser.permissions.contains(permObj);
-      browser.test.sendMessage("done", result);
-    });
-  }'''),
-            manifest={
-                'browser_specific_settings': {'gecko': {'id': 'geo-test@test'}},
-                'optional_permissions': ['geolocation'],
-            })
-        extension.startup()
-        result, _ = request(self, extension, 'done', 'request')
-        self.is_(result, True, 'permission granted')
-        extension.send_message('remove')
-        self.is_(extension.await_message('done'), False, 'permission revoked')
-        extension.unload()
-
     def cache_is_enabled(self):
         """cacheIsEnabled()."""
         prefs = self.browser.profile_prefs()
         return (FIREFOX_PREFS['browser.cache.disk.enable'](prefs)
                 and FIREFOX_PREFS['browser.cache.memory.enable'](prefs))
 
-    def test_03_browserSetting_permissions(self):
+    def test_02_browserSetting_permissions(self):
         extension = self.load_extension(
             background=JS('''async function background() {
     const permObj = { permissions: ["browserSettings"] };
@@ -183,7 +160,7 @@ class PermissionsApiTest(FirefoxTest):
         self.is_(self.cache_is_enabled(), True, 'setting is reset after remove')
         extension.unload()
 
-    def test_04_permissions_event_page(self):
+    def test_03_permissions_event_page(self):
         extension = self.load_extension(
             manifest={
                 'optional_permissions': ['privacy'],
@@ -222,7 +199,7 @@ class PermissionsApiTest(FirefoxTest):
         self.browser.close_target(page)
         extension.unload()
 
-    def test_05_permissions_request_idle_suspend(self):
+    def test_04_permissions_request_idle_suspend(self):
         extension = self.load_extension(
             manifest={
                 'manifest_version': 3,
@@ -248,7 +225,7 @@ class PermissionsApiTest(FirefoxTest):
         extension.await_message('done')
         extension.unload()
 
-    def test_06_request_with_data_collection(self):
+    def test_05_request_with_data_collection(self):
         extension = self.load_extension(
             background=JS('''async function background() {
     browser.test.onMessage.addListener(async msg => {

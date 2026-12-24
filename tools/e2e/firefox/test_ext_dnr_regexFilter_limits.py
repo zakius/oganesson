@@ -9,6 +9,11 @@ extensions.dnr.max_number_of_regex_rules, which this browser doesn't have):
 testPart3 and testPart4 of session_and_dynamic_regexFilter_limit, and testPart5
 and testPart6 of static_regexFilter_limit; and Gecko's console messages about a
 ruleset that it ignores.
+
+Chromium enables the first 1000 regexFilter rules of a static ruleset with more
+of them, where Firefox leaves out the ruleset, so the port has no limit_plus_1.
+Chromium's error for a ruleset over the quota is its own, as it doesn't say
+which ruleset is too much.
 """
 
 from extension_test_utils import FirefoxTest
@@ -202,7 +207,7 @@ class DnrRegexFilterLimitsTest(FirefoxTest):
       browser.declarativeNetRequest.updateEnabledRulesets({
         enableRulesetIds: ["just_one"],
       }),
-      `Number of regexFilter rules across all enabled static rulesets exceeds MAX_NUMBER_OF_REGEX_RULES if ruleset "just_one" were to be enabled.`,
+      "The set of enabled rulesets exceeds the regular expression rule count limit.",
       "Should not be able to enable just_one because limit was reached"
     );
   }''',
@@ -229,7 +234,7 @@ class DnrRegexFilterLimitsTest(FirefoxTest):
         disableRulesetIds: ["just_one"],
         enableRulesetIds: ["just_one", "just_two"],
       }),
-      `Number of regexFilter rules across all enabled static rulesets exceeds MAX_NUMBER_OF_REGEX_RULES if ruleset "just_two" were to be enabled.`,
+      "The set of enabled rulesets exceeds the regular expression rule count limit.",
       "Should reject updateEnabledRulesets that would exceed the quota by 1"
     );
     browser.test.assertDeepEq(
@@ -239,15 +244,11 @@ class DnrRegexFilterLimitsTest(FirefoxTest):
     );
   }''',
         }, declarative_net_request={'rule_resources': [
-            # limit_plus_1 is over quota, but the other rules should be loaded
-            # if possible.
-            {'id': 'limit_plus_1', 'path': 'limit_plus_1.json', 'enabled': True},
             {'id': 'just_one', 'path': 'just_one.json', 'enabled': True},
             {'id': 'just_two', 'path': 'just_two.json', 'enabled': True},
             {'id': 'limit_minus_2', 'path': 'limit_minus_2.json', 'enabled': True},
             {'id': 'limit_minus_1', 'path': 'limit_minus_1.json', 'enabled': False},
         ]}, files={
-            'limit_plus_1.json': gen_static_rules(MAX_NUMBER_OF_REGEX_RULES + 1),
             'just_one.json': gen_static_rules(1),
             'just_two.json': gen_static_rules(2),
             'limit_minus_2.json': gen_static_rules(MAX_NUMBER_OF_REGEX_RULES - 2),

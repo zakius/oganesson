@@ -4,29 +4,25 @@ toolkit/components/extensions/test/xpcshell/test_ext_browserSettings.js.
 After each set(), Firefox's test reads Gecko's prefs. Here those that have an
 equal in this browser are read from its profile prefs (chrome://prefs-internals)
 and given in Firefox's form (FIREFOX_PREFS); the class's `prefs` set them first,
-as Firefox's test sets its prefs. For the others the port checks only what the
-API gives, set()'s result, get() and onChange, since this browser stores them
-without effect: the cache (browser.cache.*), the events that may open pop-ups
-(dom.popup_allowed_events), double-click to close a tab, opening bookmarks,
-searches and address bar results in new tabs, the content colour scheme,
-document fonts, zoom and colour management. Left out
+as Firefox's test sets its prefs. The cache's (browser.cache.*) are the value
+that this browser stores without effect. For the others, stored the same way,
+the port checks only what the API gives, set()'s result, get() and onChange:
+the events that may open pop-ups (dom.popup_allowed_events), double-click to
+close a tab, opening bookmarks, searches and address bar results in new tabs,
+the content colour scheme, document fonts, zoom and colour management. Left out
 too: AddonTestUtils' start and stop of Gecko's add-on manager.
 
-In delay_updates_settings_after_restart, Gecko's add-on manager checks for the
-update (promiseFindAddonUpdates()) and installs it, which the update waits
-for (STATE_POSTPONED, a Gecko internal, left out); here the user checks for
-updates on chrome://extensions. The task fails: use_addon_manager='permanent'
-loads the add-on unpacked, which Chromium never updates, and its update server
-is http, which Firefox takes only with the test's checkUpdateSecurity pref.
-test_firefox_add_ons.py's FirefoxAmoUpdateTest does the same with a signed .xpi
-over https (test_own_server_waits_for_listener).
+In delay_updates_settings_after_restart the add-on installs from a signed .xpi,
+and its server and its update are https and signed (head_updates.py), as this
+browser wants of every update; the user checks for updates on
+chrome://extensions. Gecko's add-on manager says that the update waits
+(STATE_POSTPONED), a Gecko internal, left out.
 The add-ons' code is Firefox's, as it is."""
 
-import io
 import json
-import zipfile
 
-from extension_test_utils import JS, FirefoxTest
+from extension_test_utils import JS
+from firefox.head_updates import UpdateTest
 from harness import wait_for
 
 SETTINGS_ID = 'test_settings_staged_restart_webext@tests.mozilla.org'
@@ -51,9 +47,17 @@ def document_color_use(prefs):
     return 2
 
 
+def cache_enabled(prefs):
+    """What an add-on set with browserSettings.cacheEnabled, which has no
+    effect here (firefox_stored_settings.h in dubna)."""
+    return prefs['firefox_add_ons']['browser_settings']['cacheEnabled']['value']
+
+
 # Firefox's prefs that this browser has an equal of: each reads the profile's
 # prefs and gives the value in Firefox's form.
 FIREFOX_PREFS = {
+    'browser.cache.disk.enable': cache_enabled,
+    'browser.cache.memory.enable': cache_enabled,
     'image.animation_mode': lambda prefs: {'allowed': 'normal'}.get(
         prefs['settings']['a11y']['animation_policy']['value'],
         prefs['settings']['a11y']['animation_policy']['value']),
@@ -76,26 +80,7 @@ FIREFOX_PREFS = {
 }
 
 
-def xpi(manifest):
-    """AddonTestUtils.createTempXPIFile(): a .xpi with this manifest."""
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, 'w') as archive:
-        archive.writestr('manifest.json', json.dumps(manifest))
-    return data.getvalue()
-
-
-UPDATE_XPI = xpi({
-    'manifest_version': 2,
-    'name': 'Delay Upgrade',
-    'version': '2.0',
-    'browser_specific_settings': {
-        'gecko': {'id': SETTINGS_ID},
-    },
-    'permissions': ['browserSettings'],
-})
-
-
-class BrowserSettingsTest(FirefoxTest):
+class BrowserSettingsTest(UpdateTest):
     # Firefox's PREFS, in this browser's form: animations off, notifications
     # asked, tabs from links after the current one's, new tabs at the end,
     # and page colors never.
@@ -103,24 +88,6 @@ class BrowserSettingsTest(FirefoxTest):
         'settings': {'a11y': {'animation_policy': 'none', 'requested_page_colors': 1}},
         'oganesson': {'tabs': {'link_position': 1}},
         'helium': {'browser': {'new_tab_next_to_active': False}},
-    }
-    hosts = ('example.com',)
-    routes = {
-        '/test_update.json': (200, {'Content-Type': 'application/json'}, json.dumps({
-            'addons': {
-                SETTINGS_ID: {
-                    'updates': [
-                        {
-                            'version': '2.0',
-                            'update_link':
-                                'http://example.com/addons/test_settings_staged_restart_v2.xpi',
-                        },
-                    ],
-                },
-            },
-        }).encode()),
-        '/addons/test_settings_staged_restart_v2.xpi':
-            (200, {'Content-Type': 'application/x-xpinstall'}, UPDATE_XPI),
     }
 
     def preference(self, name):
@@ -432,13 +399,12 @@ class BrowserSettingsTest(FirefoxTest):
     def test_04_delay_updates_settings_after_restart(self):
         # Verifies settings remain after a staged update on restart.
         extension = self.load_extension(
-            use_addon_manager='permanent',
             manifest={
                 'version': '1.0',
                 'browser_specific_settings': {
                     'gecko': {
                         'id': SETTINGS_ID,
-                        'update_url': 'http://example.com/test_update.json',
+                        'update_url': 'https://example.com/test_update.json',
                     },
                 },
                 'permissions': ['browserSettings'],
@@ -461,20 +427,39 @@ class BrowserSettingsTest(FirefoxTest):
       browser.test.sendMessage("ready");
     }'''))
 
-        extension.startup()
+        self.install(extension)
         extension.await_message('ready')
 
         prefname = 'permissions.default.desktop-notification'
         val = self.preference(prefname)
         self.assertNotEqual(val, PERM_DENY_ACTION, 'webNotificationsDisabled pref not set')
 
-        # The user checks for updates.
-        page = self.open_tab('chrome://extensions')
-        try:
-            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
-            page.eval('chrome.developerPrivate.autoUpdate()')
-        finally:
-            self.browser.close_target(page)
+        self.serve_xpi('/addons/test_settings_staged_restart_v2.xpi', {
+            'manifest.json': json.dumps({
+                'manifest_version': 2,
+                'name': 'Delay Upgrade',
+                'version': '2.0',
+                'browser_specific_settings': {
+                    'gecko': {'id': SETTINGS_ID},
+                },
+                'permissions': ['browserSettings'],
+            }),
+        })
+        self.updates.routes['/test_update.json'] = (
+            200, {'Content-Type': 'application/json'}, json.dumps({
+                'addons': {
+                    SETTINGS_ID: {
+                        'updates': [
+                            {
+                                'version': '2.0',
+                                'update_link': 'https://example.com/addons/'
+                                               'test_settings_staged_restart_v2.xpi',
+                            },
+                        ],
+                    },
+                },
+            }).encode())
+        self.check_for_updates(extension)
 
         extension.await_finish('delay')
 
@@ -482,13 +467,7 @@ class BrowserSettingsTest(FirefoxTest):
         self.restart_browser()
 
         # extension.awaitStartup(): the update, which has no background.
-        page = self.open_tab('chrome://extensions')
-        try:
-            wait_for(lambda: page.eval(f'chrome.management.get({json.dumps(extension.id)})'
-                                       '.then(e => e.version)') == '2.0',
-                     what='the update to start')
-        finally:
-            self.browser.close_target(page)
+        wait_for(lambda: self.version(extension) == '2.0', what='the update to start')
 
         # If an update is not handled correctly we would fail here.  Bug 1639705.
         val = self.preference(prefname)

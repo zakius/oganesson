@@ -229,6 +229,8 @@ class DnsDohSettingsTest(FirefoxTest):
     # test_doh_lookup's DoH server has a certificate of its own, which
     # Firefox's test trusts (http2-ca.pem).
     browser_args = (*FirefoxTest.browser_args, '--ignore-certificate-errors')
+    # chrome://local-state is a debugging page, off by default.
+    local_state = {'internal_only_uis_enabled': True}
 
     def read_local_state(self):
         """The browser's Local State prefs, as chrome://local-state shows

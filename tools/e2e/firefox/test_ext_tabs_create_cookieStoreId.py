@@ -9,7 +9,10 @@ here.
 Firefox's permanent private browsing (the pref
 browser.privatebrowsing.autostart) is the policy that forces private windows
 here: the pref incognito.mode_availability, at 2, in a browser of its own
-(TabsCreateCookieStoreIdPermaPrivateTest). The pref
+(TabsCreateCookieStoreIdPermaPrivateTest). Firefox's test turns the pref on
+under an open normal window; with the policy every window is private from the
+start, so tabs.create() gives the error of a container in a private window,
+which Firefox's code (getUserContextIdForCookieStoreId()) also checks first. The pref
 privacy.userContext.enabled, which turns Firefox's containers on, has no
 equal: this browser's containers are always on. So userContext_disabled,
 which turns them off, is left out."""
@@ -174,7 +177,7 @@ class TabsCreateCookieStoreIdPermaPrivateTest(FirefoxTest):
             background=JS(r'''async function background() {
       await browser.test.assertRejects(
         browser.tabs.create({ cookieStoreId: "firefox-container-1" }),
-        /Contextual identities are unavailable in permanent private browsing mode/,
+        /Illegal to set non-private cookieStoreId in a private window/,
         "cookieStoreId cannot be a container tab ID in perma-private browsing mode"
       );
 

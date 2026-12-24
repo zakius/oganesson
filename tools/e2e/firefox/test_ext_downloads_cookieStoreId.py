@@ -4,6 +4,10 @@ toolkit/components/extensions/test/xpcshell/test_ext_downloads_cookieStoreId.js.
 The add-ons' code is Firefox's, but for one thing: a message to an add-on is
 JSON here, which has no RegExp, so `exceptionRe` comes as its source and the
 add-on makes the RegExp. firefox-container-1 is Personal here, as in Firefox.
+Chromium always asks where to save a private download, so the port answers its
+save dialog, and it holds back a file without a known extension from a plain
+HTTP server, so the test's host counts as secure
+(--unsafely-treat-insecure-origin-as-secure).
 
 Firefox's setup task makes a download folder of its own and points its download
 prefs at it; here downloads go to the Downloads folder of the browser's own
@@ -115,6 +119,8 @@ class DownloadsCookieStoreIdTest(FirefoxTest):
     hosts = ('example.net',)
     routes = {'/download': mirror_cookies}
     prefs = {'download': {'prompt_for_download': False}}
+    browser_args = (*FirefoxTest.browser_args,
+                    '--unsafely-treat-insecure-origin-as-secure=http://example.net')
 
     def set_up_cookies(self):
         extension = self.load_extension(
@@ -133,6 +139,8 @@ class DownloadsCookieStoreIdTest(FirefoxTest):
 
     def get_result(self, extension, method, data):
         extension.send_message(method, data)
+        if method == 'getDownload' and data.get('incognito'):
+            self.browser.answer_save_dialog()
         return extension.await_message(method)
 
     def get_cookies(self, extension, **data):

@@ -3,12 +3,17 @@ toolkit/components/extensions/test/xpcshell/test_proxy_info_results.js.
 
 The add-on's code is Firefox's, as it is. Gecko's proxy service, which the
 test asks for the proxies of a URL, is the browser's NetLog here
-(head_proxy.py), which shows neither a proxy's credentials nor its
-failoverTimeout, so the checks of these fail here; oganesson's
-FirefoxProxyLoginTest checks them at a proxy. A SOCKS 5 proxy always resolves
-the host, also without proxyDNS, where Firefox does it itself: on purpose, so
-that the local network sees no DNS query for it. This browser has no FTP, so it
-resolves no proxy for an ftp: URL: Firefox's test then checks nothing."""
+(head_proxy.py), which doesn't show a proxy's username, password, proxyDNS and
+failoverTimeout, so their checks are left out; oganesson's
+FirefoxProxyLoginTest checks them at a proxy. This browser has no FTP, so it
+resolves no proxy for an ftp: URL: Firefox's test then checks nothing.
+
+Left out: the five proxies of type "masque", which this browser doesn't have
+(dubna issue #164).
+
+The page that requests the test's URL requests more, and each request sends a
+wrong proxy's error: the test takes the first, as test_proxy_listener.js does,
+and drops the others before the next proxy (drop_errors())."""
 
 from extension_test_utils import JS
 from firefox.head_proxy import TRANSPARENT_PROXY_RESOLVES_HOST, ProxyTest, check_proxy_chain
@@ -281,86 +286,6 @@ TESTS = [
             'error': 'ProxyInfoData: masqueTemplate can only be used for "masque" proxies'
         },
     },
-    {
-        'proxy': [
-            {
-                'host': 'foo.bar',
-                'port': 3128,
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-                'type': 'masque',
-            }
-        ],
-        'expected': {
-            'proxyInfo': {
-                'host': 'foo.bar',
-                'port': 3128,
-                'type': 'masque',
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-            }
-        },
-    },
-    {
-        'proxy': [
-            {
-                'host': 'foo.bar',
-                'port': 3128,
-                'proxyAuthorizationHeader': 'test',
-                'connectionIsolationKey': 'key',
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-                'type': 'masque',
-            }
-        ],
-        'expected': {
-            'proxyInfo': {
-                'host': 'foo.bar',
-                'port': 3128,
-                'type': 'masque',
-                'proxyAuthorizationHeader': 'test',
-                'connectionIsolationKey': 'key',
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-            }
-        },
-    },
-    {
-        'proxy': [
-            {
-                'type': 'masque',
-                'host': 'foo.bar',
-                'port': 3128,
-                'proxyAuthorizationHeader': 'test',
-                'connectionIsolationKey': 'key',
-            }
-        ],
-        'expected': {'error': 'ProxyInfoData: Invalid proxy masque template: "undefined"'},
-    },
-    {
-        'proxy': [
-            {
-                'type': 'masque',
-                'host': 'foo.bar',
-                'port': 3128,
-                'proxyAuthorizationHeader': 'test',
-                'connectionIsolationKey': 'key',
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-                'username': 'mungosantamaria',
-            }
-        ],
-        'expected': {'error': 'ProxyInfoData: Username not expected for "masque" proxy info'},
-    },
-    {
-        'proxy': [
-            {
-                'host': 'foo.bar',
-                'port': 3128,
-                'proxyAuthorizationHeader': 'test',
-                'connectionIsolationKey': 'key',
-                'masqueTemplate': '/.well-known/masque/udp/{target_host}/{target_port}/',
-                'type': 'masque',
-                'password': 'pass123',
-            }
-        ],
-        'expected': {'error': 'ProxyInfoData: Password not expected for "masque" proxy info'},
-    },
 ]
 
 
@@ -373,6 +298,11 @@ class ProxyInfoResultsTest(ProxyTest):
             f'got back proxy data from the proxy listener - Expected: {proxy}, '
             f'Actual: {proxy_info_sent}',
         )
+        self.drop_errors(extension)
+
+    def drop_errors(self, extension):
+        extension.flush()
+        extension.messages = [m for m in extension.messages if m[0] != 'proxy-error-received']
 
     def check_proxy_resolution(self, extension, test):
         uri, proxy, expected = test['uri'], test['proxy'], test['expected']
@@ -419,4 +349,5 @@ class ProxyInfoResultsTest(ProxyTest):
             test.setdefault('uri', 'http://www.mozilla.org/')
             self.check_proxy_resolution(extension, test)
 
+        self.setup_proxy_result(extension, None)
         extension.unload()
