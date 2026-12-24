@@ -3559,7 +3559,8 @@ class FirefoxUserScriptsTest(BrowserTest):
         cls.unpacked = unpack_xpi(xpi, cls.folder / 'unpacked')
         cls.server = Server({'/page': (200, {'Content-Type': 'text/html'},
                                        b'<!doctype html><body><script>pageGlobal = 1</script>page')})
-        cls.browser_args = (f'--load-extension={cls.unpacked}',)
+        cls.browser_args = (f'--load-extension={cls.unpacked}',
+                            '--enable-unsafe-extension-debugging')
         super().setUpClass()
 
     @classmethod
@@ -3596,6 +3597,15 @@ class FirefoxUserScriptsTest(BrowserTest):
                                  ['yes', 'undefined', 'undefined'])
             finally:
                 self.browser.close_target(tab)
+
+            # Another add-on's start updates the APIs of every context there is.
+            other = self.folder / 'other'
+            other.mkdir()
+            (other / 'manifest.json').write_text(json.dumps(
+                {'manifest_version': 3, 'name': 'Another extension', 'version': '1'}))
+            self.browser.pipe_call('Extensions.loadUnpacked', path=str(other))
+            self.browser.close_target(self.browser.new_tab(self.server.url('/page')))
+            self.assertEqual(background.eval('typeof browser.userScripts?.register'), 'function')
 
             # Firefox's message for an object unregistered twice.
             self.assertEqual(background.eval("""(async () => {
@@ -12002,6 +12012,45 @@ class FirefoxRequestRulesTest(FirefoxTest):
             # The new URL starts with what the filter doesn't match, so it is no URL.
             'redirect': 'from-a',
         })
+
+
+class FirefoxLoginHeadersTest(FirefoxTest):
+    """onBeforeSendHeaders comes again for the request with an add-on's login,
+    as in Firefox. The headers have gone by then, so an answer that changes
+    them changes nothing, and must not crash the browser."""
+
+    def test_headers_after_login(self):
+        login = 'Basic ' + base64.b64encode(b'user:pass').decode()
+
+        def page(headers):
+            if headers.get('Authorization') == login:
+                return 200, {'Content-Type': 'text/html'}, b'<!doctype html><p>logged in'
+            return 401, {'WWW-Authenticate': 'Basic realm="add-on"'}, b''
+
+        server = Server({'/login': page})
+        self.addCleanup(server.stop)
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', 'http://127.0.0.1/*']},
+            background=JS(r"""function() {
+    const filter = {urls: ["http://127.0.0.1/login"]};
+    let count = 0;
+    browser.webRequest.onBeforeSendHeaders.addListener(({requestHeaders}) => {
+      count += 1;
+      return {requestHeaders: [...requestHeaders, {name: "X-Count", value: `${count}`}]};
+    }, filter, ["blocking", "requestHeaders"]);
+    browser.webRequest.onAuthRequired.addListener(
+      () => ({authCredentials: {username: "user", password: "pass"}}), filter, ["blocking"]);
+    browser.webRequest.onCompleted.addListener(
+      () => browser.test.sendMessage("completed", count), filter);
+    browser.test.sendMessage("ready");
+  }"""))
+        extension.startup()
+        extension.await_message('ready')
+        tab = self.browser.new_tab(server.url('/login'))
+        self.addCleanup(self.browser.close_target, tab)
+        self.assertEqual(extension.await_message('completed'), 2)
+        wait_for(lambda: tab.eval('document.body?.innerText') == 'logged in', what='the page')
+        extension.unload()
 
 
 if __name__ == '__main__':
