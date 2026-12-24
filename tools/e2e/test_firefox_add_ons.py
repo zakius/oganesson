@@ -3493,6 +3493,10 @@ USER_SCRIPTS_ADD_ON = {
                             browser.storage.local.get({stored: 1}).then(
                                 value => callback(script.export(value), node));
                         },
+                        // Not strict, so its caller property would name it.
+                        callNow: callback => callback(),
+                        kind: value => Object.prototype.toString.call(value),
+                        keys: value => Object.keys(value).join(),
                     })));
                     evaluate('document.documentElement.dataset.evaluated = "yes"');
                 }),
@@ -3515,6 +3519,20 @@ USER_SCRIPTS_ADD_ON = {
                 escaped: [add, api.getURL, api.later].map(
                     f => f.constructor('return typeof browser')()),
                 page: typeof pageGlobal,
+                // Also not through a frame of the same origin, whose copy of
+                // this world has functions of its own.
+                caller: (() => {
+                    const frame = document.createElement('iframe');
+                    document.documentElement.append(frame);
+                    let caller = 'the function did not run';
+                    frame.contentWindow.keep = value => { caller = value; };
+                    api.callNow(frame.contentWindow.Function(
+                        'keep(arguments.callee.caller)'));
+                    frame.remove();
+                    return caller === null;
+                })(),
+                blob: api.kind(new Blob(['x'])),
+                keys: api.keys(Object.assign(function() {}, {own: 1})),
             };
             api.later((value, node) => {
                 document.documentElement.dataset.result = JSON.stringify({
@@ -3571,6 +3589,7 @@ class FirefoxUserScriptsTest(BrowserTest):
                     'unsafeWindow': True, 'name': 'Test script', 'source': True,
                     'url': f'chrome-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
                     'browser': 'undefined', 'escaped': ['undefined'] * 3, 'page': 'undefined',
+                    'caller': True, 'blob': '[object Blob]', 'keys': 'own',
                     'stored': 1, 'node': True})
                 self.assertEqual(tab.eval('[document.documentElement.dataset.evaluated, '
                                           'typeof add, typeof pagejs]'),
