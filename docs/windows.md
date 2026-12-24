@@ -40,7 +40,7 @@ The version the feed offers is Chromium's (`patches/helium-utils.patch`). A rebu
 | Patches | Helium's own files (`chromium/`), Helium's series, which has the Windows patches, helium-windows' WinSparkle patches (minus `windows/helium-windows-drops.txt`), mine, `late/`, then `windows/late/`. Then domain and name substitution, translations, the version, helium-windows' resources and Helium's. |
 | Toolchain | Chromium's Linux clang, lld and Rust. MSVC's headers and libraries and the Windows SDK come from Microsoft through [msvc-wine](https://github.com/mstorsjo/msvc-wine), whose use accepts Microsoft's license terms. `windows/make_toolchain.py` packs them the way Chromium's build expects, once per toolchain pin. |
 | Arguments | Helium's `flags.gn`, helium-windows' `flags.windows.gn` and `is_official_build=true`, as `build.py` writes them, the updater's (`enable_winsparkle` and the key from `windows/update-key.pem`), and the two below. |
-| Build | Mine first (`dubna/tools/ours.py`), then `build.py`'s targets: `chrome chromedriver setup mini_installer`. |
+| Build | Mine first (`dubna/tools/ours.py`), then `build.py`'s targets without chromedriver: `chrome setup mini_installer`. |
 | Sync | `windows/build-sync-lib.sh`, before `build.py`'s targets, as the installer carries it: the Rust library as `oganesson_sync.dll`, with NSS, NSPR and SQLite from MSYS2's UCRT64 packages next to it. |
 | Packages | `windows/package.sh`. |
 
@@ -50,6 +50,7 @@ Where the cross build differs from `build.py`, and why:
 - Of `downloads.ini`, only WinSparkle is fetched. NSIS and Git for Windows (for its `patch.exe`) are in the image as NSIS and `patch`.
 - MSVC and the SDK: `build.py` takes them from the installed Visual Studio (`DEPOT_TOOLS_WIN_TOOLCHAIN=0`). Here they are a toolchain package at Chromium's pin (`DEPOT_TOOLS_WIN_TOOLCHAIN=1`).
 - `target_os="win"`, which a Windows host doesn't need.
+- `build.py` also builds chromedriver. No package has it and no test runs it, so this build leaves it out.
 - `v8_use_metagen_instance_types=false`: V8's instance types come from Torque. Its metagen step runs libclang in clang-cl mode, which on Linux reads the absolute input path as an option.
 - The MIDL and message compiler outputs that ungoogled-chromium's pruning removes are restored from git: on Windows, `midl.exe` and `mc.exe` make them again.
 - `windows/late/installer-host-7zip.patch`: the installer's payload is packed with the build host's 7-Zip. helium-windows looks for an installed 7-Zip in Windows' registry.
