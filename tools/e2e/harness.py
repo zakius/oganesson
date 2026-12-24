@@ -1301,8 +1301,9 @@ class Server:
 
             def do_GET(self):
                 # T3 Code probes every new local port every 15 s with "GET /"
-                # as "node": only the browser's requests count.
-                if not self.headers.get('User-Agent', '').startswith('Mozilla/'):
+                # as "node": only the browser's requests count, also those whose
+                # user agent an add-on changed.
+                if self.headers.get('User-Agent') == 'node':
                     self.send_error(404)
                     return
                 requests_ref.append(urllib.parse.urlparse(self.path).path)

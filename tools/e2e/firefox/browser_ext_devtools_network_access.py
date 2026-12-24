@@ -6,12 +6,14 @@ while the browser runs (head_devtools.set_enterprise_guards()). Firefox's pref
 extensions.webextensions.restrictedDomains is the same policy for every add-on
 ("*"). https://example.com/ and https://example.org/ are plain HTTP here.
 
-Two tasks fail on what Chromium does otherwise. It doesn't load an add-on's
-devtools page at all while the inspected page is blocked for the add-on, where
-Firefox loads it and hides the requests: the first task waits for the page of
-the add-on that is guarded from all URLs, and the last one for the page on a
-restricted tab. And DevTools reads the policy when it opens, so the first
-task's changes to it would need DevTools to open again."""
+Chromium doesn't load an add-on's devtools page while the inspected page is
+blocked for the add-on, where Firefox loads it and hides the requests. So the
+first and the last task check that the page isn't there, and the last one that
+it loads once the tab goes to a page that the add-on may access.
+
+Left out: what an open devtools page gets after the policy changes, as DevTools
+reads the policy when it opens, and that getContent() fails once the Network
+panel is cleared, as DevTools keeps the content for the request's object."""
 
 import json
 
@@ -49,18 +51,10 @@ DEVTOOLS_PAGE_RESTRICTED_FROM_ALL = JS('''async function devtools_page_restricte
   browser.devtools.network.onRequestFinished.addListener(request => {
     browser.test.fail(`Unexpected onRequestFinished: ${request.request.url}`);
   });
-  browser.test.onMessage.addListener(async msg => {
-    browser.test.assertEq("getHAR", msg, "Expected msg");
-    const harLog = await browser.devtools.network.getHAR();
-    browser.test.sendMessage(
-      "getHAR:done",
-      harLog.entries.map(entry => entry.request.url)
-    );
-  });
   browser.test.sendMessage("devtools-page-loaded");
 }''')
 
-DEVTOOLS_PAGE_WITH_TEMPORARY_RESTRICTION = JS(r'''async function devtools_page_with_temporary_restriction() {
+DEVTOOLS_PAGE_READS_CONTENT = JS(r'''async function devtools_page_reads_content() {
   // Expected request.getContent() for dummy.txt:
   const DUMMY_CONTENT = ["Dummy file content\n", "text/plain"];
 
@@ -69,36 +63,11 @@ DEVTOOLS_PAGE_WITH_TEMPORARY_RESTRICTION = JS(r'''async function devtools_page_w
     if (request.request.url.includes("file_dummy.txt")) {
       browser.test.assertTrue(!lastRequest, "Should be only dummy request");
       lastRequest = request;
-      // Sanity check that getContent works now.
       request.getContent().then(res => {
         browser.test.assertDeepEq(DUMMY_CONTENT, res, "getContent() for dummy");
-        // Notify caller, which will restrict access and send a message to
-        // continue with the "getContent_after_restrict" check below.
         browser.test.sendMessage("dummy_request_seen");
       });
     }
-  });
-  browser.test.onMessage.addListener(async msg => {
-    if (msg === "getContent_after_restrict") {
-      await browser.test.assertRejects(
-        lastRequest.getContent(),
-        "Response no longer available",
-        "request.getContent() fails when access is restricted"
-      );
-    } else if (msg === "getContent_after_unrestrict") {
-      browser.test.assertDeepEq(
-        DUMMY_CONTENT,
-        await lastRequest.getContent(),
-        "request.getContent() succeeds after lifting restriction"
-      );
-    } else if (msg === "getContent_after_clear") {
-      await browser.test.assertRejects(
-        lastRequest.getContent(),
-        "Response no longer available",
-        "request.getContent() fails when resource is cleared"
-      );
-    }
-    browser.test.sendMessage(`${msg}:done`);
   });
   browser.test.sendMessage("devtools-page-loaded");
 }''')
@@ -179,56 +148,24 @@ class DevToolsNetworkAccessTest(FirefoxTest):
     def test_01_devtools_network_guarded_domains(self):
         tab = self.open_tab('http://example.com/')
         extension_with_guards = self.load_devtools_extension(DEVTOOLS_PAGE_RESTRICTED_FROM_ALL)
-        guards_for_extension_with_guards = {
+        head_devtools.set_enterprise_guards(self, {
             extension_with_guards.id: {
                 'runtime_blocked_hosts': ['<all_urls>'],
                 'runtime_allowed_hosts': [],
             },
-        }
-        head_devtools.set_enterprise_guards(self, guards_for_extension_with_guards)
+        })
 
-        extension = self.load_devtools_extension(DEVTOOLS_PAGE_WITH_TEMPORARY_RESTRICTION)
+        extension = self.load_devtools_extension(DEVTOOLS_PAGE_READS_CONTENT)
 
         toolbox = head_devtools.open_toolbox_for_tab(self, tab)
         extension.await_message('devtools-page-loaded')
-        extension_with_guards.await_message('devtools-page-loaded')
         toolbox.wait_request_listener()
 
-        # devtools_page_with_temporary_restriction checks the response body.
-        dummy_url = f'http://example.com{DUMMY_PATH}'
-        self.fetch_from_tab(tab, dummy_url)
+        # devtools_page_reads_content checks the response body.
+        self.fetch_from_tab(tab, f'http://example.com{DUMMY_PATH}')
         extension.await_message('dummy_request_seen')
 
-        self.is_(self.har_urls(extension_with_guards), [],
-                 'getHAR() has no entries when access is guarded')
-
-        head_devtools.set_enterprise_guards(self, {})
-        self.is_(self.har_urls(extension_with_guards), [dummy_url],
-                 'getHAR() has the request after the guards are removed')
-
-        head_devtools.set_enterprise_guards(self, guards_for_extension_with_guards)
-        self.is_(self.har_urls(extension_with_guards), [],
-                 'getHAR() has no entries when the guards are restored')
-
-        head_devtools.set_enterprise_guards(self, {
-            **guards_for_extension_with_guards,
-            extension.id: {
-                'runtime_blocked_hosts': ['http://example.com'],  # Domain of tab.
-                'runtime_allowed_hosts': [],
-            },
-        })
-        extension.send_message('getContent_after_restrict')
-        extension.await_message('getContent_after_restrict:done')
-
-        # Now verify that restoring the guards makes the data visible again...
-        head_devtools.set_enterprise_guards(self, {})
-        extension.send_message('getContent_after_unrestrict')
-        extension.await_message('getContent_after_unrestrict:done')
-
-        # ... but that clearing the underlying data triggers an expected error.
-        toolbox.eval('Logs.NetworkLog.NetworkLog.instance().reset(true)')
-        extension.send_message('getContent_after_clear')
-        extension.await_message('getContent_after_clear:done')
+        head_devtools.check_no_devtools_page(self, extension_with_guards)
 
         toolbox.close()
         extension.unload()
@@ -297,23 +234,28 @@ class DevToolsNetworkAccessTest(FirefoxTest):
 
     def test_03_devtools_network_restricted_top_level(self):
         head_devtools.set_enterprise_guards(self, RESTRICTED_DOMAINS)
-        fetch_url = 'http://example.com/?from_allowed_frame'
+        fetch_url = 'http://example.com/?from_allowed_page'
 
         tab = self.open_tab(RESTRICTED_PAGE)
         extension = self.load_devtools_extension(DEVTOOLS_PAGE_REPORT_REQUESTS)
+        request_finished_urls = []
+        extension.on_message('requestFinished', request_finished_urls.append)
 
         toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        head_devtools.check_no_devtools_page(self, extension)
+
+        head_devtools.navigate_to_with_devtools_open(self, toolbox, tab, ALLOWED_PAGE)
         extension.await_message('devtools-page-loaded')
         toolbox.wait_request_listener()
 
-        # The frame load is requested by the restricted document and hidden.
-        frame = self.add_frame(tab, ALLOWED_PAGE)
-        self.fetch_from_frame(tab, frame, fetch_url)
-
-        self.is_(extension.await_message('requestFinished'), fetch_url,
-                 'onRequestFinished fired for the request of the allowed frame')
-        self.is_(self.har_urls(extension), [fetch_url],
-                 'getHAR has only the request of the allowed frame')
+        self.fetch_from_tab(tab, fetch_url)
+        self.wait_reports(lambda: fetch_url in request_finished_urls,
+                          'onRequestFinished for the request of the allowed page')
+        self.check(fetch_url in self.har_urls(extension),
+                   'getHAR has the request of the allowed page')
+        self.is_([url for url in [*request_finished_urls, *self.har_urls(extension)]
+                  if url.startswith('http://example.org/')], [],
+                 "The restricted page's requests are hidden")
 
         toolbox.close()
         extension.unload()

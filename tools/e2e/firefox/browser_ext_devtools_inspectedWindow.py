@@ -6,12 +6,9 @@ test_devtools_inspectedWindow_eval_target_lifecycle, objects of Gecko's
 DevTools server. The task still checks that ten eval() calls at once all
 answer.
 
-Three checks fail on what Chromium does otherwise: a devtools page has
-runtime.getBackgroundPage(), eval() of a value that can't be serialized gives
-Chromium's details, and an exception's stack names no script of the add-on's.
-An add-on's address starts with chrome-extension: here."""
-
-import re
+Also left out: that the stack of an exception in eval() names the add-on's
+script. Chromium's names none: the page can read such a stack, and an add-on's
+address tells it which add-on the user has."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
@@ -152,10 +149,9 @@ class DevToolsInspectedWindowTest(FirefoxTest):
         self.is_(result, None, 'Got the expected eval result')
         self.is_(error and error.get('isException'), True,
                  'Got the expected exceptionInfo.isException value')
-        expected = r'Error: fake eval exception\n.*chrome-extension://'
         value = error and error.get('value')
-        self.check(re.search(expected, str(value)),
-                   f'Got exceptionInfo.value value {value} matches {expected}')
+        self.check(str(value).startswith('Error: fake eval exception\n'),
+                   f'Got the expected exceptionInfo.value: {value}')
 
         toolbox.close()
         extension.unload()
