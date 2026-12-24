@@ -122,7 +122,7 @@ class PrivacyUpdateTest(UpdateTest):
                  'The installed addon has the expected version.')
 
         extension.ready = False
-        self.check_for_updates()
+        self.check_for_updates(extension)
         # extension.awaitStartup()
         self.wait_reports(lambda: extension.ready, 'the update to start')
 
