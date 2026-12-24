@@ -12011,9 +12011,10 @@ class FirefoxRequestRulesTest(FirefoxTest):
     """A Firefox add-on's declarativeNetRequest rules follow Firefox (dubna#414):
     a wrong rule gets Firefox's error, the first of two equal rules comes first,
     a rule has its default priority, an empty excludedResourceTypes includes
-    main_frame, "append" takes a request header of any name, and a
-    regexSubstitution is the whole new URL. A Chrome extension of the same code
-    keeps Chromium's. The ports of Firefox's test_ext_dnr_*.js cover the rest."""
+    main_frame, "append" takes a request header of any name, a
+    regexSubstitution is the whole new URL, an excluded domain wins over a
+    longer one that isn't, and updateStaticRules() disables a regexFilter rule.
+    A Chrome extension of the same code keeps Chromium's. The ports of Firefox's test_ext_dnr_*.js cover the rest."""
 
     routes = {path: (200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*'}, b'')
               for path in ('/from-a', '/a')}
@@ -12021,12 +12022,16 @@ class FirefoxRequestRulesTest(FirefoxTest):
         'manifest_version': 3,
         'permissions': ['declarativeNetRequest', 'declarativeNetRequestFeedback'],
         'host_permissions': ['<all_urls>'],
+        'declarative_net_request': {
+            'rule_resources': [{'id': 'static', 'enabled': True, 'path': 'static.json'}],
+        },
     }
+    STATIC_RULES = [{'id': 3, 'condition': {'regexFilter': r'//static\.'}, 'action': {'type': 'block'}}]
     BACKGROUND = JS(r"""async function() {
       const {declarativeNetRequest: dnr} = chrome;
       const error = call => Promise.resolve().then(call).then(() => null, e => e.message);
-      const matches = async type => (await dnr.testMatchOutcome(
-          {url: "http://example.com/", type})).matchedRules.map(({ruleId}) => ruleId);
+      const matches = async (type, url = "http://example.com/") => (await dnr.testMatchOutcome(
+          {url, type})).matchedRules.map(({ruleId}) => ruleId);
       const set = (id, condition, action) => dnr.updateSessionRules(
           {removeRuleIds: [1, 2], addRules: [{id, condition, action}]});
       const example = {urlFilter: "example"};
@@ -12050,6 +12055,13 @@ class FirefoxRequestRulesTest(FirefoxTest):
         await set(1, {regexFilter: "/from-(\\w+)", resourceTypes: ["xmlhttprequest"]},
                   {type: "redirect", redirect: {regexSubstitution: `${url}\\1`}});
         answers.redirect = (await fetch(`${url}from-a`)).url.replace(url, "");
+
+        await set(1, {requestDomains: ["www.example.com"],
+                      excludedRequestDomains: ["example.com"]}, {type: "block"});
+        answers.excluded = await matches("image", "http://www.example.com/");
+
+        await dnr.updateStaticRules({rulesetId: "static", disableRuleIds: [3]});
+        answers.disabledRegex = await matches("image", "http://static.example/");
         chrome.test.sendMessage("answers", answers);
       });
       chrome.test.sendMessage("ready");
@@ -12064,7 +12076,8 @@ class FirefoxRequestRulesTest(FirefoxTest):
         return answers
 
     def test_firefox_add_on(self):
-        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND)
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files={'static.json': self.STATIC_RULES})
         self.assertEqual(self.answers(extension), {
             'error': True,
             'order': [1, 2],
@@ -12072,6 +12085,8 @@ class FirefoxRequestRulesTest(FirefoxTest):
             'mainFrame': [1],
             'appendRefused': False,
             'redirect': 'a',
+            'excluded': [],
+            'disabledRegex': [],
         })
 
     def test_chrome_extension(self):
@@ -12079,6 +12094,7 @@ class FirefoxRequestRulesTest(FirefoxTest):
             'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
                               'background': {'service_worker': 'background.js'}},
             'background.js': self.BACKGROUND,
+            'static.json': self.STATIC_RULES,
         })
         self.assertEqual(self.answers(extension), {
             'error': False,
@@ -12088,6 +12104,8 @@ class FirefoxRequestRulesTest(FirefoxTest):
             'appendRefused': True,
             # The new URL starts with what the filter doesn't match, so it is no URL.
             'redirect': 'from-a',
+            'excluded': [1],
+            'disabledRegex': [3],
         })
 
 

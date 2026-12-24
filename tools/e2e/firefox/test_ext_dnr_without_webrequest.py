@@ -12,7 +12,8 @@ file that isn't web-accessible ("may not load or link to").
 Chromium's engine differs in three ways. A rule doesn't reach the requests of a
 sandboxed page of another add-on, which block_in_sandboxed_extension_page
 expects. It doesn't see the preflight of a request either, so
-redirect_request_with_dnr_cors_preflight leaves out its redirect of one. And
+redirect_request_with_dnr_cors_preflight leaves out its redirect of one, and
+the rule for it, whose method "nonsimple" isn't in Chromium's schema. And
 an add-on may fetch its own file after a redirect that isn't in its
 web_accessible_resources, which Firefox's test says of Chrome too, so
 redirect_request_with_dnr_to_extensionPath leaves that fetch to web pages.
@@ -388,19 +389,6 @@ class DnrWithoutWebrequestTest(FirefoxTest):
             },
           },
         },
-        {
-          id: 2,
-          condition: {
-            requestDomains: ["example.net"],
-            excludedRequestMethods: ["nonsimple"], // note: redirects "options"
-          },
-          action: {
-            type: "redirect",
-            redirect: {
-              url: "http://example.com/preflight_count",
-            },
-          },
-        },
       ],
     });
     let req = await fetch("http://redir/never_reached", {
@@ -424,9 +412,9 @@ class DnrWithoutWebrequestTest(FirefoxTest):
             manifest={
                 'manifest_version': 3,
                 'granted_host_permissions': True,
-                # "redir" and "example.net" are needed to allow redirection of these.
+                # "redir" is needed to allow its redirection.
                 # "dummy" is needed to redirect requests initiated from http://dummy.
-                'host_permissions': ['*://redir/*', '*://example.net/*', '*://dummy/*'],
+                'host_permissions': ['*://redir/*', '*://dummy/*'],
                 'permissions': ['declarativeNetRequest'],
             })
         extension.startup()

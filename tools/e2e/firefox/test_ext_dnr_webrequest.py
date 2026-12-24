@@ -6,6 +6,10 @@ Chromium's text, "Failed to fetch" (head_dnr.py). createHttpServer() is the
 class's server (head_dnr.py). Firefox's /never_reached fails the test when it
 is reached; here the test's end looks at the server's requests.
 
+A blocking listener needs webRequestBlocking, which Chromium gives to no
+Manifest V3 add-on, so the add-ons with one are Manifest V2 ones here. Rules
+and listeners meet in the same way in both.
+
 Left out: the second half of
 redirect_with_webRequest_after_failing_dnr_redirect, a redirect to a URL that is
 longer than Gecko takes (its pref network.standard-url.max-length).
@@ -127,12 +131,10 @@ class DnrWebrequestTest(FirefoxTest):
   }''')
         extension = self.load_extension(
             background=background,
-            # Needed for granted_host_permissions
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*', '*://redir/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*', '*://redir/*'],
             })
         extension.startup()
         extension.await_finish()
@@ -199,10 +201,9 @@ class DnrWebrequestTest(FirefoxTest):
         extension = self.load_extension(
             background=background,
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*'],
             })
         extension.startup()
         extension.await_finish()
@@ -251,10 +252,9 @@ class DnrWebrequestTest(FirefoxTest):
         extension = self.load_extension(
             background=background,
             manifest={
-                'manifest_version': 3,
-                'granted_host_permissions': True,
-                'host_permissions': ['*://example.com/*'],
-                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking'],
+                'manifest_version': 2,
+                'permissions': ['declarativeNetRequest', 'webRequest', 'webRequestBlocking',
+                                '*://example.com/*'],
             })
         extension.startup()
         extension.await_finish()
