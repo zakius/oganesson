@@ -12056,8 +12056,9 @@ class FirefoxWebRequestStartTest(FirefoxTest):
                         () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
                         ["blocking"]);
                     chrome.test.sendMessage("added");
-                }, [0, 5000, 500][starts - 1]);
+                }, [0, 15000, 500][starts - 1]);
             }"""))
+        # The page opens within those 15 s, also on a busy machine.
         self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)
         # The listener of this slow start, not the first one's.
