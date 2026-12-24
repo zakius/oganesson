@@ -12198,9 +12198,9 @@ class FirefoxTabPlacesTest(FirefoxTest):
       };
     """
 
-    def run_steps(self, steps):
+    def run_steps(self, steps, **options):
         extension = self.load_extension(
-            manifest={'permissions': ['tabs', 'tabGroups']},
+            manifest={'permissions': ['tabs', 'tabGroups']}, **options,
             background=JS('async function () {' + self.EVENTS + steps
                           + 'browser.test.sendMessage("done"); }'))
         extension.startup()
@@ -12228,6 +12228,19 @@ class FirefoxTabPlacesTest(FirefoxTest):
           browser.test.assertEq("first", tab.title, "the copy loads in the background");
           await browser.windows.remove(windowId);
         """)
+
+    def test_group_moves_between_private_windows(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({incognito: true});
+          const {id: to} = await browser.windows.create({incognito: true});
+          const {id} = await browser.tabs.create({windowId: from, active: false});
+          const groupId = await browser.tabs.group(
+              {tabIds: id, createProperties: {windowId: from}});
+          await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+          browser.test.assertEq(to, (await browser.tabs.get(id)).windowId, "in the other window");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """, incognito_override='spanning')
 
     def test_pinned_tab_keeps_its_pin_in_another_window(self):
         self.run_steps("""
