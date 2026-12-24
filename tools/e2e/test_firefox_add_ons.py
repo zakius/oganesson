@@ -8878,6 +8878,8 @@ class FirefoxStorageCloneTest(FirefoxTest):
         const items = () => ({
           date: new Date(5),
           map: new Map([["k", new Set([1])]]),
+          // AdBlock keeps its toolbar icon so.
+          icon: {1: new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1, 1)},
           bytes: new Uint8Array([1, 2, 255]),
           undef: {a: undefined},
           half: "\ud800",
@@ -8893,6 +8895,7 @@ class FirefoxStorageCloneTest(FirefoxTest):
           undef: Object.keys(found.undef),
           half: found.half.charCodeAt(0),
           numbers: [isNaN(found.numbers[0]), Object.is(found.numbers[1], -0), String(found.numbers[2])],
+          icon: found.icon[1] instanceof ImageData && [...found.icon[1].data],
           lookalike: found.lookalike,
           plain: found.plain,
           settings: found.settings,
@@ -8901,6 +8904,7 @@ class FirefoxStorageCloneTest(FirefoxTest):
     DESCRIBED = {
         'date': 5,
         'map': [1],
+        'icon': [9, 8, 7, 255],
         'bytes': [1, 2, 255],
         'undef': ['a'],
         'half': 0xd800,
