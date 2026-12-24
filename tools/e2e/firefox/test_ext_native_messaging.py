@@ -168,7 +168,9 @@ def chromium_id(gecko_id):
 
 
 class NativeMessagingBase(FirefoxTest):
-    """The tasks' helpers."""
+    """The tasks' helpers, which Firefox's other native messaging tests share."""
+
+    scripts = SCRIPTS
 
     @classmethod
     def setUpClass(cls):
@@ -177,10 +179,10 @@ class NativeMessagingBase(FirefoxTest):
 
     @classmethod
     def setup_hosts(cls):
-        """setupHosts(SCRIPTS), in the profile's folder."""
+        """setupHosts(scripts), in the profile's folder."""
         cls.hosts_dir = cls.browser.profile / TYPE_SLUG
         cls.hosts_dir.mkdir(exist_ok=True)
-        for name, description, body, changes in SCRIPTS:
+        for name, description, body, changes in cls.scripts:
             script = cls.hosts_dir / f'{name}.py'
             script.write_text(f'#!{sys.executable} -u\n{body}')
             script.chmod(0o755)
