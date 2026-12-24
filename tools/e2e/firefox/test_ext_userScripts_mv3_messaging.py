@@ -10,7 +10,6 @@ runs after it until the user script's message starts one.
 
 Left out:
 
-- sender.userScriptWorldId, which Chromium doesn't have.
 - The texts of the errors of runtime.sendMessage() and connect(), which are
   Chromium's, and the errors for an extension ID, options and a message that
   can't be cloned, which Chromium takes or refuses in its own way.
@@ -151,6 +150,14 @@ class UserScriptsMv3MessagingTest(FirefoxTest):
       // and no other extension messaging APIs.
       browser.runtime.onUserScriptMessage.addListener(
         (msg, sender, sendResponse) => {
+          // worldId defaults to "" when not specified in userScripts.register
+          // and userScripts.configureWorld. That default value should appear
+          // here as sender.userScriptWorldId (also an empty string).
+          browser.test.assertEq(
+            "",
+            sender.userScriptWorldId,
+            `Expected userScriptWorldId in onUserScriptMessage for: ${msg}`
+          );
           switch (msg) {
             case "expectPromiseResult":
               return Promise.resolve("Promise");
@@ -217,6 +224,11 @@ class UserScriptsMv3MessagingTest(FirefoxTest):
       let msgCount = 0;
       browser.runtime.onUserScriptMessage.addListener(async (msg, sender) => {
         ++msgCount;
+        browser.test.assertEq(
+          "non_default_worldId",
+          sender.userScriptWorldId,
+          "Expected userScriptWorldId in onUserScriptMessage"
+        );
         if (msgCount === 1) {
           browser.test.assertEq("initial_message", msg, "Initial message");
           browser.test.log("Calling configureWorld with messaging=false");
@@ -306,6 +318,11 @@ class UserScriptsMv3MessagingTest(FirefoxTest):
             '@test_onUserScriptConnect',
             JS(r'''function background() {
       browser.runtime.onUserScriptConnect.addListener(port => {
+        browser.test.assertEq(
+          "connect_world",
+          port.sender.userScriptWorldId,
+          `Expected userScriptWorldId in onUserScriptConnect: ${port.name}`
+        );
         if (port.name === "first_port") {
           port.onMessage.addListener(msg => {
             browser.test.assertDeepEq(
@@ -390,6 +407,11 @@ class UserScriptsMv3MessagingTest(FirefoxTest):
             JS(r'''async function background() {
         browser.runtime.onUserScriptConnect.addListener(port => {
           browser.test.assertEq("", port.name, "Got default port.name");
+          browser.test.assertEq(
+            "",
+            port.sender.userScriptWorldId,
+            "Got default userScriptWorldId"
+          );
           port.onDisconnect.addListener(() => {
             browser.test.assertDeepEq(
               null,

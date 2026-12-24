@@ -5,13 +5,7 @@ The add-ons' code is Firefox's. The user turns on "Allow User Scripts" first
 (head_userScripts.py), so the add-on updates one with its ID, and
 runtime.onInstalled has the reason "update". A restart is one of the browser.
 
-What differs from Firefox's test:
-
-- The errors are Chromium's.
-- A script without a source (`js: []`) is an error in Chromium, so the script
-  with default values has one.
-- update() for a script whose register() hasn't ended fails in Chromium, so the
-  test awaits the register() first.
+What differs from Firefox's test: the errors are Chromium's.
 
 Left out: every look into Gecko, which are the scripts of the content process
 (lookupScriptsInChild()), the blob: URLs of a script's code, and the entries of
@@ -111,8 +105,7 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
       const scriptDefaults = {
         id,
         allFrames: false,
-        // Chromium takes no script without a source.
-        js: [{ code: "// default" }],
+        js: [],
         // matches or includeGlobs must be non-empty, we cannot use [] here.
         matches: ["https://example.com/*"],
         excludeMatches: [],
@@ -287,11 +280,6 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
       let promiseDuplicateBefore = browser.userScripts.register([
         { ...scriptBase, id: "validBefore1" }, // duplicate
       ]);
-      browser.test.assertEq(
-        await promiseValidBefore,
-        undefined,
-        "userScripts.register() succeeded (validBefore1 + validBefore2)"
-      );
       let promiseUpdateNonExistent = browser.userScripts.update([
         { id: "validBefore1", js: [{ code: "// ignore me 1" }] },
         { ...scriptBase, id: "non_existent" },
@@ -317,6 +305,11 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
         "userScripts.register() should reject script with reserved ID"
       );
 
+      browser.test.assertEq(
+        await promiseValidBefore,
+        undefined,
+        "userScripts.register() succeeded (validBefore1 + validBefore2)"
+      );
       await browser.test.assertRejects(
         promiseDuplicateBefore,
         "Duplicate script ID 'validBefore1'",
