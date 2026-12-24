@@ -1238,3 +1238,114 @@ def test_contentscript_storage(test, storage_type):
 
     extension.unload()
     test.browser.close_target(content_page)
+
+
+CHECK_SYNC_GET_BYTES_IN_USE = r'''async function check_storage_sync_getBytesInUse(area, expectQuota) {
+  let impl = browser.storage[area];
+
+  // QUOTA_* constants aren't currently exposed - see bug 1396810.
+  // However, the quotas are still enforced, so test them here.
+  // (Note that an implication of this is that we can't test area other than
+  // 'sync', because its limits are different - so for completeness...)
+  browser.test.assertEq(
+    area,
+    "sync",
+    "Running test on storage.sync API as expected"
+  );
+  const QUOTA_BYTES_PER_ITEM = 8192;
+  const MAX_ITEMS = 512;
+
+  // bytes is counted as "length of key as a string, length of value as
+  // JSON" - ie, quotes not counted in the key, but are in the value.
+  let value = "x".repeat(QUOTA_BYTES_PER_ITEM - 3);
+
+  await impl.set({ x: value }); // Shouldn't reject on either kinto or rust-based storage.sync.
+  browser.test.assertEq(await impl.getBytesInUse(null), QUOTA_BYTES_PER_ITEM);
+  // kinto does implement getBytesInUse() but doesn't enforce a quota.
+  if (expectQuota) {
+    await browser.test.assertRejects(
+      impl.set({ x: value + "x" }),
+      "QuotaExceededError: storage.sync API call exceeded its quota limitations.",
+      "Got a rejection with the expected error message"
+    );
+    // MAX_ITEMS
+    await impl.clear();
+    let ob = {};
+    for (let i = 0; i < MAX_ITEMS; i++) {
+      ob[`key-${i}`] = "x";
+    }
+    await impl.set(ob); // should work.
+    await browser.test.assertRejects(
+      impl.set({ straw: "camel's back" }), // exceeds MAX_ITEMS
+      "QuotaExceededError: storage.sync API call exceeded its quota limitations.",
+      "Got a rejection with the expected error message"
+    );
+    // QUOTA_BYTES is being already tested for the underlying StorageSyncService
+    // so we don't duplicate those tests here.
+  } else {
+    // Exceeding quota should work on the previous kinto-based storage.sync implementation
+    await impl.set({ x: value + "x" }); // exceeds quota but should work.
+    browser.test.assertEq(
+      await impl.getBytesInUse(null),
+      QUOTA_BYTES_PER_ITEM + 1,
+      "Got the expected result from getBytesInUse"
+    );
+  }
+  browser.test.sendMessage("test-complete");
+}'''
+
+SYNC_GET_BYTES_IN_USE_CONTENT_SCRIPT = r'''function contentScript(checkImpl) {
+  browser.test.onMessage.addListener(([area, expectQuota]) => {
+    if (
+      !["local", "sync"].includes(area) ||
+      typeof expectQuota !== "boolean"
+    ) {
+      browser.test.fail(`Unexpected test message: [${area}, ${expectQuota}]`);
+      // Let the test to fail immediately instead of wait for a timeout failure.
+      browser.test.sendMessage("test-complete");
+      return;
+    }
+    checkImpl(area, expectQuota);
+  });
+  browser.test.sendMessage("ready");
+}'''
+
+
+def test_background_storage_area_with_bytes_in_use(test, area, expect_quota):
+    extension = test.load_extension(
+        manifest={
+            'permissions': ['storage'],
+            'browser_specific_settings': {'gecko': {'id': 'test-gbiu@mozilla.org'}},
+        },
+        background=JS(CHECK_SYNC_GET_BYTES_IN_USE, json.dumps(area), json.dumps(expect_quota)))
+    extension.startup()
+    extension.await_message('test-complete')
+    extension.unload()
+
+
+def test_contentscript_storage_sync_getBytesInUse(test, area, expect_quota):
+    """As test_contentscript_storage_area_getBytesInUse(), the test class
+    serves the content page."""
+    content_page = test.open_tab('http://example.com/data/file_sample.html')
+
+    extension = test.load_extension(
+        manifest={
+            'content_scripts': [{
+                'matches': ['http://example.com/data/file_sample.html'],
+                'js': ['content_script.js'],
+                'run_at': 'document_idle',
+            }],
+            'permissions': ['storage'],
+        },
+        files={
+            'content_script.js': JS(SYNC_GET_BYTES_IN_USE_CONTENT_SCRIPT,
+                                    CHECK_SYNC_GET_BYTES_IN_USE),
+        })
+    extension.startup()
+    extension.await_message('ready')
+
+    extension.send_message([area, expect_quota])
+    extension.await_message('test-complete')
+
+    extension.unload()
+    test.browser.close_target(content_page)
