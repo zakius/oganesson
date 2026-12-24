@@ -466,7 +466,9 @@ class WebRequestTest(MochitestTest):
     """A mochitest that loads head_webrequest.js in its own page (`href`), the
     frame of the runner's page in the active tab."""
     href = f'http://mochi.test:8888{DIR}/test.html'
-    body = f'<script>{PAGE_JS}</script>'
+    # It goes once it has run: a page's script that looks for its own tag takes
+    # the last one.
+    body = f'<script>{PAGE_JS}\ndocument.currentScript.remove();</script>'
 
     def in_page(self, script):
         """What `script` gives in the test's own page, after a user's click."""

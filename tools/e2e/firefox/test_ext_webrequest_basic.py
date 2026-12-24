@@ -9,7 +9,8 @@ The add-ons' code is Firefox's, but for where a `redirect` happens
   hides an origin that the add-on has no access to.
 - cached: an image that the page already has comes from the page's own memory
   here, without a request, so test_webRequest_checkCached starts in a new tab,
-  as every test does."""
+  as every test does. It also fills the cache itself, so that it can run
+  alone."""
 
 import json
 import random
@@ -58,8 +59,9 @@ request.open(
 );
 request.send();
 '''),
-        # A header for the test of headers to remove.
-        f'{DIR}/file_script_nonexistent.js': (404, {'Connection': 'close'}, b''),
+        # Headers for the test of headers to change and to remove.
+        f'{DIR}/file_script_nonexistent.js':
+            (404, {'Content-Type': 'text/plain', 'Connection': 'close'}, b''),
         f'{DIR}/file_WebRequest_page3.html': (200, HTML, b'<!DOCTYPE HTML>\n<html></html>\n'),
         f'{DIR}/redirection.sjs': (302, {'Location': './dummy_page.html'}, b''),
         f'{DIR}/return_headers.sjs': return_headers,
@@ -160,6 +162,11 @@ request.send();
         extension.unload()
 
     def test_06_webRequest_checkCached(self):
+        page = self.open_tab(self.href)
+        page.eval('''Promise.all(["file_image_good.png", "file_script_good.js?q=test1"].map(
+            url => fetch(url).then(response => response.blob()))).then(() => 0)''')
+        self.browser.close_target(page)
+
         extension = self.expect({
             'file_image_good.png': {
                 'type': 'image',

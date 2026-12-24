@@ -7,6 +7,9 @@ The content scripts' functions are Firefox's, as they are. Left out:
   the reports of the page's CSP.
 - That upgrade-insecure-requests of the page leaves a Manifest V2 content
   script's fetch and WebSocket alone: Chromium upgrades them in every version.
+
+The add-on that sees the WebSocket's request doesn't cancel it: Chromium gives
+webRequestBlocking to no Manifest V3 add-on. The connection fails by itself.
 """
 
 import json
@@ -91,10 +94,8 @@ WEB_SOCKET_LISTENER = '''function webSocketUpgradeListenerBackground() {
       // Send the protocol back as test result.
       // This will either be "wss:", "ws:"
       browser.test.sendMessage("result", new URL(details.url).protocol);
-      return { cancel: true };
     },
-    { urls: ["wss://example.com/*", "ws://example.com/*"] },
-    ["blocking"]
+    { urls: ["wss://example.com/*", "ws://example.com/*"] }
   );
 }'''
 

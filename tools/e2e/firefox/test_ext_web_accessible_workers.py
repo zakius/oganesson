@@ -12,6 +12,8 @@ What differs from Firefox's test:
 - The frame with the add-on's page is one of its web_accessible_resources: in
   Chromium a content script can't load another page of its add-on.
 - The error of serviceWorker.register() is Chromium's.
+- The page registers a service worker of its own, /service-worker.js: the
+  script of the other workers throws in one, which has no self.postMessage().
 
 Left out: a nested worker in a SharedWorker, which has no Worker in Chromium,
 and the redirects through protocol handlers (ext+foo:, web+bar: and ftp:): the
@@ -64,6 +66,7 @@ class WebAccessibleWorkersTest(MochitestTest):
     routes = {
         '/worker.html': html('<!DOCTYPE html><html><body></body></html>'),
         '/worker-redirected.js': (200, SCRIPT, str(WORKER).encode()),
+        '/service-worker.js': (200, SCRIPT, b'// a service worker'),
         '/test-nested-webworker.js': (200, SCRIPT, NESTED_WORKER.encode()),
     }
 
@@ -182,7 +185,7 @@ class WebAccessibleWorkersTest(MochitestTest):
         page = self.open_tab('https://example.com/worker.html')
         # Sanity check: confirm we got the expected behavior on successfully
         # registered service worker.
-        self.is_(page.eval(f'{register}("https://example.com/worker-redirected.js")'), 'registered',
+        self.is_(page.eval(f'{register}("https://example.com/service-worker.js")'), 'registered',
                  'Got the expected success on serviceWorker.register called with a same-origin url')
         self.check(page.eval(f'{register}("chrome-extension://{extension.id}/worker.js")')
                    in ('SecurityError', 'TypeError'),

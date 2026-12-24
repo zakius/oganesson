@@ -1,10 +1,11 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_webRequest_documentId.js.
 
-The add-ons' code is Firefox's, as it is. Left out: the two tests of workers.
-Firefox gives a request that a worker makes no documentId; Chromium gives a
-dedicated worker's requests, and a shared worker's script, the document that
-made the worker."""
+The add-ons' code is Firefox's, as it is. The pages name an empty icon: the
+request for a favicon would make the add-on answer twice. Left out: the two
+tests of workers. Firefox gives a request that a worker makes no documentId;
+Chromium gives a dedicated worker's requests, and a shared worker's script,
+the document that made the worker."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -14,7 +15,7 @@ HTML = {'Content-Type': 'text/html'}
 class WebRequestDocumentIdTest(FirefoxTest):
     hosts = ('example.com',)
     routes = {
-        '/page': (200, HTML, b'''<!DOCTYPE html><html><body>
+        '/page': (200, HTML, b'''<!DOCTYPE html><html><head><link rel="icon" href="data:,"></head><body>
     <img src="/img?resource">
     <img src="/img?resource2">
     <img src="/redirect-source">
@@ -26,7 +27,7 @@ class WebRequestDocumentIdTest(FirefoxTest):
         '/img': (200, {'Content-Type': 'image/png'}, b''),
         '/redirect-source': (302, {'Location': '/img?redirect-target'}, b''),
         # Navigation trigger test: one frame navigates its sibling and itself.
-        '/nav-trigger-page': (200, HTML, b'''<!DOCTYPE html><html><body>
+        '/nav-trigger-page': (200, HTML, b'''<!DOCTYPE html><html><head><link rel="icon" href="data:,"></head><body>
     <iframe src="/html?nav-target"></iframe>
     <iframe src="/nav-actor"></iframe>
   </body></html>'''),
