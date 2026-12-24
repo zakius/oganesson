@@ -10,6 +10,7 @@ import base64
 import contextlib
 import hashlib
 import http.server
+import itertools
 import json
 import os
 import re
@@ -13032,7 +13033,8 @@ class FirefoxResourceTypesTest(FirefoxTest):
               return result;
             }</script>"""),
         **{f'{path}.{kind}': (200, {'Content-Type': mime, 'Cache-Control': 'no-store'}, body)
-           for path in PATHS for kind, (mime, body) in KINDS.items()},
+           # One loop: a second one doesn't see the class's names.
+           for path, (kind, (mime, body)) in itertools.product(PATHS, KINDS.items())},
     }
     ID = 'resource-types@test-extension'
     MANIFEST = FirefoxRequestMethodsTest.MANIFEST
