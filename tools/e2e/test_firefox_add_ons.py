@@ -2714,6 +2714,18 @@ def frame_pixel(browser):
     return browser.pixel(tab['x'] + tab['width'] + 200, tab['y'] + tab['height'] // 2)
 
 
+def view_shows(browser, view, color):
+    """Whether the screen has `color`, or one close to it as in the edge of a
+    letter, anywhere in `view`."""
+    box = view.bounds
+    pixels = subprocess.run(
+        ['import', '-window', 'root', '-crop',
+         f"{box['width']}x{box['height']}+{box['x']}+{box['y']}", '-depth', '8', 'rgb:-'],
+        env=browser.env(), capture_output=True, check=True).stdout
+    return any(all(abs(a - b) <= 40 for a, b in zip(pixels[i:i + 3], color))
+               for i in range(0, len(pixels), 3))
+
+
 class FirefoxThemeUpdateTest(BrowserTest):
     """theme.update() and theme.reset() of a Firefox add-on: the windows show
     the add-on's colours, dark or light and images, in all windows or one, and the browser's own theme is back after reset(), when the add-on is
@@ -2828,6 +2840,12 @@ class FirefoxThemeUpdateTest(BrowserTest):
             ('the first of two images', {'additional_backgrounds': [large, tile]},
              {'additional_backgrounds_tiling': ['repeat', 'repeat']}, green),
             ('a gradient', {'additional_backgrounds': [gradient]}, {}, green),
+            ('an image as large as the window', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_size': ['100% 100%']}, blue),
+            ('an image that covers the window', {'additional_backgrounds': [tile]},
+             {'additional_backgrounds_size': ['cover']}, blue),
+            ('a small gradient', {'additional_backgrounds': [gradient]},
+             {'additional_backgrounds_size': ['16px 16px']}, frame),
             # Four times as wide as high, so it is as wide as the window.
             ('an SVG with only a viewBox',
              {'theme_frame': svg_url(blue, view_box='0 0 64 16')}, {}, blue),
@@ -2884,12 +2902,62 @@ class FirefoxThemeUpdateTest(BrowserTest):
         # would hide them.
         self.assertEqual(head.window_colors(page, *panels), own_panels)
 
-        update(popup='#f0fff0', popup_text='#203020', sidebar='#fff8f0')
+        update(popup='#f0fff0', popup_text='#203020', sidebar='#fff8f0', sidebar_text='#400040')
         shows(menu_background='#f0fff0', menu_item_foreground='#203020',
-              bubble_background='#f0fff0', side_panel_content_background='#fff8f0')
+              bubble_background='#f0fff0', side_panel_content_background='#fff8f0',
+              side_panel_card_primary_foreground='#400040')
 
         update()
         wait_for(lambda: head.window_colors(page, *panels) == own_panels, what="the browser's panels")
+        self.call('browser.theme.reset()')
+        self.browser.close_target(page)
+
+    def test_field_in_use_and_find_bar(self):
+        """The address bar has a text colour, a background and a border of its
+        own while it is in use, and the find bar has the theme's colours."""
+        white, red = (255, 255, 255), (255, 0, 0)
+        dark, green, blue = (48, 0, 48), (0, 255, 0), (0, 0, 255)
+        toolbar, toolbar_text = (240, 200, 80), (0, 80, 80)
+        page = head.colors_page(self.browser)
+
+        def css(color):
+            return '#%02x%02x%02x' % color
+
+        def wait_shows(cls, *colors):
+            view = self.browser.wait_view(cls)
+            for color in colors:
+                wait_for(lambda color=color: view_shows(self.browser, view, color),
+                         what=f'{color} in the {cls}')
+
+        def hides(cls, *colors):
+            view = self.browser.wait_view(cls)
+            for color in colors:
+                self.assertFalse(view_shows(self.browser, view, color), f'{color} in the {cls}')
+
+        theme = {'colors': {
+            'frame': '#204060', 'toolbar': css(toolbar), 'toolbar_text': css(toolbar_text),
+            'toolbar_field': css(white), 'toolbar_field_text': css(red),
+            'toolbar_field_focus': css(dark), 'toolbar_field_text_focus': css(green),
+            'toolbar_field_border_focus': css(blue)}}
+        self.call(f'browser.theme.update({json.dumps(theme)})')
+        # The page's own address, in the theme's colours.
+        wait_shows('LocationBarView', white, red)
+        hides('LocationBarView', dark, green, blue)
+
+        self.browser.key('ctrl+l')
+        self.browser.key('End')  # Nothing is selected, so the text has its own colour.
+        wait_shows('LocationBarView', dark, green, blue)
+        hides('LocationBarView', red)
+
+        self.browser.click_view(self.browser.wait_view('ContentsWebView'))
+        wait_shows('LocationBarView', white, red)
+        hides('LocationBarView', dark, green, blue)
+
+        self.browser.key('ctrl+f')
+        self.browser.key('q', 'z')
+        wait_shows('FindBarView', toolbar, toolbar_text, white, red)
+        self.browser.key('Escape')
+
         self.call('browser.theme.reset()')
         self.browser.close_target(page)
 

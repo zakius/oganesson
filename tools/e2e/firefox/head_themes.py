@@ -103,3 +103,43 @@ def opacity(page, name):
 def wait_reset(page, own_frame):
     """Waits until the window's frame is the browser's own again."""
     wait_colors(page, 'the theme is gone', frame_active=own_frame)
+
+
+def solid_svg(color, size):
+    """An image in one colour, `size` px wide and high."""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">'
+            f'<rect width="100%" height="100%" fill="rgb{color}"/></svg>')
+
+
+def frame_pixels(browser):
+    """The screen's colours of the frame beside the tabs, where a theme's images
+    show: at the left, in the middle and at the right of the window. An image
+    two fifths as wide as the window reaches one of them at most."""
+    tab = max((view.bounds for view in browser.views('Tab') if view.visible),
+              key=lambda bounds: bounds['x'])
+    y = tab['y'] + tab['height'] // 2
+    width = browser.wait_view('ContentsWebView').bounds['width']
+    return [browser.pixel(x, y)
+            for x in (tab['x'] + tab['width'] + 100, width // 2, width - 250)]
+
+
+def wait_frame_pixels(browser, what, *expected):
+    """Waits until frame_pixels() are `expected`, give or take rounding."""
+    def shows():
+        return all(abs(a - b) <= 8 for color, other in zip(frame_pixels(browser), expected)
+                   for a, b in zip(color, other))
+    try:
+        wait_for(shows)
+    except AssertionError:
+        raise AssertionError(f'{what}: the frame is {frame_pixels(browser)}, '
+                             f'not {expected}') from None
+
+
+def wait_logged(browser, offset, message):
+    """Waits for `message` in the browser's log after `offset` bytes: an add-on's
+    console messages are there, and the warnings of an unpacked theme."""
+    def logged():
+        with open(browser.log_path, errors='replace') as log:
+            log.seek(offset)
+            return message in log.read()
+    wait_for(logged, what=f'"{message}" in the log')
