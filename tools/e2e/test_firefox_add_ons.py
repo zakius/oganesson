@@ -12088,5 +12088,166 @@ class FirefoxLateRequestDetailsTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxTabPlacesTest(FirefoxTest):
+    """What the ports of Firefox's tab, group and split view tests don't check
+    (dubna#428). A tab manager's calls must not show a tab for a moment: a
+    copy in the background and a tab or group that goes to another window
+    leave the active tab as it is, and tell the add-on so. Chrome extensions
+    keep Chromium's events."""
+
+    hosts = ('mochi.test',)
+    routes = {f'/{name}.html': (200, {'Content-Type': 'text/html'},
+                                f'<!DOCTYPE html><title>{name}</title>'.encode())
+              for name in ('first', 'second')}
+    # What the checks below share: the events in the order in which they come.
+    EVENTS = """
+      const events = [];
+      const note = (api, name, describe) => browser[api][name].addListener(
+          (...args) => events.push([`${api}.${name}`, ...describe(...args)]));
+      note("tabs", "onActivated", ({tabId, windowId}) => [tabId, windowId]);
+      note("tabs", "onCreated", ({id, index, active}) => [id, index, active]);
+      note("tabs", "onDetached", id => [id]);
+      note("tabs", "onAttached", (id, {newPosition}) => [id, newPosition]);
+      note("tabGroups", "onCreated", ({id}) => [id]);
+      note("tabGroups", "onRemoved", ({id}) => [id]);
+      note("tabGroups", "onMoved", ({id}) => [id]);
+      note("tabGroups", "onUpdated", ({id}) => [id]);
+      const activeTab = async windowId =>
+          (await browser.tabs.query({windowId, active: true}))[0].id;
+      // Late events get some time to come.
+      const eventsSoFar = async () => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return events.splice(0);
+      };
+    """
+
+    def run_steps(self, steps):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + steps
+                          + 'browser.test.sendMessage("done"); }'))
+        extension.startup()
+        extension.await_message('done')
+        extension.unload()
+
+    def test_duplicate_in_the_background(self):
+        self.run_steps("""
+          const {id: windowId, tabs: [first]} = await browser.windows.create(
+              {url: "http://mochi.test:8888/first.html"});
+          const last = await browser.tabs.create({windowId, active: false});
+          await eventsSoFar();
+          const copy = await browser.tabs.duplicate(first.id, {active: false});
+          browser.test.assertEq(1, copy.index, "next to its original");
+          browser.test.assertFalse(copy.active, "in the background");
+          browser.test.assertDeepEq([["tabs.onCreated", copy.id, 1, false]],
+                                    await eventsSoFar(), "one event, and no activation");
+          browser.test.assertEq(first.id, await activeTab(windowId), "the active tab stays");
+          browser.test.assertEq(2, (await browser.tabs.get(last.id)).index, "the last tab");
+          let tab;
+          for (let i = 0; i < 100 && tab?.title !== "first"; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            tab = await browser.tabs.get(copy.id);
+          }
+          browser.test.assertEq("first", tab.title, "the copy loads in the background");
+          await browser.windows.remove(windowId);
+        """)
+
+    def test_pinned_tab_keeps_its_pin_in_another_window(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({});
+          const {id: to, tabs: [other]} = await browser.windows.create({});
+          const {id} = await browser.tabs.create({windowId: from, pinned: true, active: false});
+          await eventsSoFar();
+          const [moved] = await browser.tabs.move(id, {windowId: to, index: 0});
+          browser.test.assertDeepEq([true, 0, to], [moved.pinned, moved.index, moved.windowId],
+                                    "pinned in the other window");
+          browser.test.assertDeepEq([["tabs.onDetached", id], ["tabs.onAttached", id, 0]],
+                                    await eventsSoFar(), "no activation");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_move_into_the_middle_of_a_group_of_another_window(self):
+        self.run_steps("""
+          const {id: from} = await browser.windows.create({});
+          const {id: to, tabs: [other]} = await browser.windows.create({});
+          const tabIds = [];
+          for (let i = 0; i < 2; i++) {
+            tabIds.push((await browser.tabs.create({windowId: to, active: false})).id);
+          }
+          const groupId = await browser.tabs.group({tabIds, createProperties: {windowId: to}});
+          const {id} = await browser.tabs.create({windowId: from, active: false});
+          await eventsSoFar();
+          const [moved] = await browser.tabs.move(id, {windowId: to, index: 2});
+          browser.test.assertDeepEq([2, groupId], [moved.index, moved.groupId], "in the group");
+          browser.test.assertDeepEq([["tabs.onDetached", id], ["tabs.onAttached", id, 2]],
+                                    await eventsSoFar(), "no activation, and no group event");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_refused_update_changes_nothing(self):
+        self.run_steps("""
+          const {id: windowId, tabs: [first]} = await browser.windows.create({});
+          const {id} = await browser.tabs.create({windowId, active: false});
+          await eventsSoFar();
+          for (const wrong of [{openerTabId: 1000000000}, {openerTabId: id},
+                               {successorTabId: 1000000000}, {url: "about:addons"}]) {
+            await browser.test.assertRejects(
+                browser.tabs.update(id, {active: true, pinned: true, ...wrong}), /./,
+                `refuses ${JSON.stringify(wrong)}`);
+            browser.test.assertDeepEq([], await eventsSoFar(), "nothing happened");
+            browser.test.assertEq(first.id, await activeTab(windowId), "the active tab stays");
+            browser.test.assertFalse((await browser.tabs.get(id)).pinned, "not pinned");
+          }
+          await browser.windows.remove(windowId);
+        """)
+
+    # A group with the active tab of its window goes to another window.
+    MOVE_GROUP = """
+      const {id: from, tabs: [stays]} = await browser.windows.create({});
+      const {id: to, tabs: [other]} = await browser.windows.create({});
+      const {id} = await browser.tabs.create({windowId: from});
+      const groupId = await browser.tabs.group({tabIds: [id], createProperties: {windowId: from}});
+      await eventsSoFar();
+      await browser.tabGroups.move(groupId, {windowId: to, index: 0});
+      const found = await eventsSoFar();
+      const groupEvents = found.filter(([name]) => name.startsWith("tabGroups."));
+    """
+
+    def test_group_with_the_active_tab_moves_to_another_window(self):
+        self.run_steps(self.MOVE_GROUP + """
+          browser.test.assertDeepEq([["tabGroups.onMoved", groupId]], groupEvents,
+                                    "the group lives on");
+          browser.test.assertDeepEq(
+              [["tabs.onActivated", stays.id, from]],
+              found.filter(([name]) => name === "tabs.onActivated"),
+              "only the old window has another active tab");
+          browser.test.assertEq(other.id, await activeTab(to), "the active tab stays");
+          await browser.windows.remove(from);
+          await browser.windows.remove(to);
+        """)
+
+    def test_chrome_extension_keeps_chromiums_group_events(self):
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS
+                                + self.MOVE_GROUP + """
+              const names = groupEvents.map(([name]) => name);
+              await browser.windows.remove(from);
+              await browser.windows.remove(to);
+              chrome.test.sendMessage("names", names);
+            }"""),
+        })
+        extension.startup()
+        self.assertEqual(extension.await_message('names'),
+                         ['tabGroups.onRemoved', 'tabGroups.onCreated', 'tabGroups.onUpdated'])
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
