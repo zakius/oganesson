@@ -875,8 +875,14 @@ def click_page_action(test, extension):
 
 def tab_location(page):
     """The tab's location as the browser has it (gBrowser's currentURI): its
-    current history entry's URL."""
-    history = page.call('Page.getNavigationHistory')
+    current history entry's URL. None while the tab changes to a page of
+    another process, which DevTools has no history for yet."""
+    try:
+        history = page.call('Page.getNavigationHistory')
+    except RuntimeError as error:
+        if 'Not attached to an active page' not in str(error):
+            raise
+        return None
     return history['entries'][history['currentIndex']]['url']
 
 

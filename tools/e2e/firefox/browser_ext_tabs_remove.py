@@ -20,16 +20,18 @@ class TabsRemoveTest(head.HttpsTest):
     https_routes = {path: PAGE for path in (
         '/', '/1', '/closeme/2', '/closeme/3', '/4', '/closeme/5', '/closeme/6')}
 
-    def tab_urls(self, extension):
-        """The URLs of each window's tabs, the first window first."""
+    def tabs(self, extension):
         page = self.browser.extension_background(extension.id)
         try:
-            tabs = json.loads(page.eval(
+            return json.loads(page.eval(
                 'browser.tabs.query({}).then(tabs => JSON.stringify(tabs))', gesture=False))
         finally:
             page.close()
+
+    def tab_urls(self, extension):
+        """The URLs of each window's tabs, the first window first."""
         windows = {}
-        for tab in sorted(tabs, key=lambda tab: tab['index']):
+        for tab in sorted(self.tabs(extension), key=lambda tab: tab['index']):
             windows.setdefault(tab['windowId'], []).append(tab['url'])
         return [windows[window] for window in sorted(windows)]
 
@@ -38,6 +40,9 @@ class TabsRemoveTest(head.HttpsTest):
         self.browser.key('ctrl+shift+t')
         wait_for(lambda: sum(len(urls) for urls in self.tab_urls(extension)) == count + 1,
                  what='the closed tab to come back')
+        # The next key press goes to this tab, which drops it until it has loaded.
+        wait_for(lambda: all(tab['status'] == 'complete' for tab in self.tabs(extension)),
+                 what='the tab that came back to load')
 
     def test_01_undoCloseAfterExtRemovesOneTab(self):
         head_tab_pages.blank_first_tab(self)
@@ -80,6 +85,7 @@ class TabsRemoveTest(head.HttpsTest):
         self.browser.close_target(tab1)
 
     def test_02_undoCloseAfterExtRemovesMultipleTabs(self):
+        head_tab_pages.blank_first_tab(self)
         extension = self.load_extension(
             manifest={
                 'permissions': ['tabs'],

@@ -2,7 +2,10 @@
 toolkit/components/extensions/test/mochitest/test_chrome_ext_contentscript_data_uri.html.
 
 The add-ons' code is Firefox's, as it is. The test reads the styles through
-DevTools, and opens the add-on's page in a new tab."""
+DevTools, and opens the add-on's page in a new tab.
+
+Left out: the webNavigation event of that page, since this browser tells an
+add-on nothing of another add-on's pages."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -66,8 +69,6 @@ class ContentScriptDataUriTest(FirefoxTest):
         # Test extension page with a data: iframe.
         url = target.await_message('page')
         page = self.open_tab(url)
-        self.assertEqual(scripts.await_message('tab-ready'), url,
-                         'Extension page loaded into a tab')
         frame = page.call('Page.getFrameTree')['frameTree']['childFrames'][0]['frame']
         self.check_unmodified(page, frame['id'], 'inherited')
 

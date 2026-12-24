@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from extension_test_utils import FirefoxTest
-from harness import Server, amo_signed, gecko_id, signature_root_arg, wait_for, zipped
+from harness import Server, amo_signed, gecko_id, signature_root_arg, zipped
 from test_browser_traffic import certificate
 from test_firefox_add_ons import gecko_extension_id
 
@@ -56,12 +56,13 @@ class UpdateTest(FirefoxTest):
         """extension.version: the add-on's version on chrome://extensions."""
         return self.browser.extension_info(extension.id)['version']
 
-    def check_for_updates(self):
-        """promiseFindAddonUpdates() and promiseCompleteAllInstalls(): the
-        user checks for updates on chrome://extensions."""
-        page = self.open_tab('chrome://extensions')
+    def check_for_updates(self, extension):
+        """promiseFindAddonUpdates() and promiseCompleteAllInstalls(): one of
+        the browser's own checks, which the add-on asks for here. The Update
+        button of chrome://extensions installs an update at once, without
+        runtime.onUpdateAvailable."""
+        background = self.browser.extension_background(extension.id)
         try:
-            wait_for(lambda: page.eval('!!chrome.developerPrivate'), what='chrome://extensions')
-            page.eval('chrome.developerPrivate.autoUpdate()')
+            background.eval('chrome.runtime.requestUpdateCheck(() => {})', gesture=False)
         finally:
-            self.browser.close_target(page)
+            background.close()

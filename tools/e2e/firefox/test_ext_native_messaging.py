@@ -617,7 +617,7 @@ class NativeMessagingTest(NativeMessagingBase):
         msg = extension.await_message('result')
         self.is_(msg['args'][1:], [f'chrome-extension://{extension.id}/'],
                  'Command line argument is the origin of the calling extension')
-        self.is_(msg['cwd'], str(self.hosts_dir),
+        self.is_(msg['cwd'], str(self.hosts_dir.resolve()),
                  'Working directory is the directory containing the native appliation')
 
         extension.unload()

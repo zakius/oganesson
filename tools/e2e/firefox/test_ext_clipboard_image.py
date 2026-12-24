@@ -4,8 +4,8 @@ toolkit/components/extensions/test/mochitest/test_ext_clipboard_image.html.
 The add-ons' code is Firefox's, with two lines more: Chromium pastes only into
 an editable element that has the focus, and loads the pasted image after the
 paste. resetClipboard() copies its text as the user does, with Ctrl+C in a
-page's text field. The error for a wrong type names Chromium's parameter,
-type, and not Firefox's imageType.
+page's text field. The error for a wrong type is Chromium's longer one, which
+names its parameter, type, and not Firefox's imageType.
 
 Left out: test_setImageData_unsupported_on_android, since the harness runs a
 desktop browser."""
@@ -81,7 +81,12 @@ CHECK_IMAGE = r'''  async function backgroundScript(imageType) {
     {
       let imgs = editable.querySelectorAll("img");
       browser.test.assertEq(1, imgs.length, "should have pasted one image");
-      await imgs[0].decode();
+      if (!imgs[0].complete) {
+        await new Promise((resolve, reject) => {
+          imgs[0].onload = resolve;
+          imgs[0].onerror = reject;
+        });
+      }
       await verifyImage(imgs[0]);
     }
     browser.test.sendMessage("tested image on clipboard");
@@ -123,7 +128,7 @@ INVALID_TYPE = JS('''async function background() {
       // setImageData expects "png" or "jpeg", but we pass "image/png" here.
       browser.test.assertThrows(
         () => { browser.clipboard.setImageData(new ArrayBuffer(0), "image/png"); },
-        "Type error for parameter type (Invalid enumeration value \\"image/png\\") for clipboard.setImageData.",
+        /Type error for parameter type \\(Invalid enumeration value "image[/]png"\\)/,
         "An invalid type for setImageData should be rejected.");
       browser.test.sendMessage("finished invalid type");
     }''')

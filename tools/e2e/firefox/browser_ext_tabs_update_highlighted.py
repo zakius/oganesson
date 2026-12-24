@@ -1,7 +1,8 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_update_highlighted.js.
 
-The add-on's code is Firefox's, as it is."""
+The add-on's code is Firefox's. It compares the events as JSON, so the names in
+the expected onActivated are in the browser's order, the alphabet's."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -100,7 +101,7 @@ class TabsUpdateHighlightedTest(FirefoxTest):
           active: tab1,
           highlighted: [tab1, tab2],
           events: [
-            ["onActivated", { tabId: tab1, previousTabId: tab2, windowId }],
+            ["onActivated", { previousTabId: tab2, tabId: tab1, windowId }],
             ["onHighlighted", { tabIds: [tab1, tab2], windowId }],
           ],
         };
@@ -117,7 +118,7 @@ class TabsUpdateHighlightedTest(FirefoxTest):
           active: tab2,
           highlighted: [tab2],
           events: [
-            ["onActivated", { tabId: tab2, previousTabId: tab1, windowId }],
+            ["onActivated", { previousTabId: tab1, tabId: tab2, windowId }],
             ["onHighlighted", { tabIds: [tab2], windowId }],
           ],
         };
@@ -129,7 +130,7 @@ class TabsUpdateHighlightedTest(FirefoxTest):
           active: tab1,
           highlighted: [tab1, tab2],
           events: [
-            ["onActivated", { tabId: tab1, previousTabId: tab2, windowId }],
+            ["onActivated", { previousTabId: tab2, tabId: tab1, windowId }],
             ["onHighlighted", { tabIds: [tab1, tab2], windowId }],
           ],
         };
@@ -159,7 +160,7 @@ class TabsUpdateHighlightedTest(FirefoxTest):
           active: tab2,
           highlighted: [tab2],
           events: [
-            ["onActivated", { tabId: tab2, previousTabId: tab1, windowId }],
+            ["onActivated", { previousTabId: tab1, tabId: tab2, windowId }],
             ["onHighlighted", { tabIds: [tab2], windowId }],
           ],
         };
@@ -171,7 +172,7 @@ class TabsUpdateHighlightedTest(FirefoxTest):
           active: tab1,
           highlighted: [tab1],
           events: [
-            ["onActivated", { tabId: tab1, previousTabId: tab2, windowId }],
+            ["onActivated", { previousTabId: tab2, tabId: tab1, windowId }],
             ["onHighlighted", { tabIds: [tab1], windowId }],
           ],
         };

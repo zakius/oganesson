@@ -1,7 +1,11 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_executeScript_bad.js.
 
-The add-ons' code is Firefox's, as it is. forceGC() is Gecko's."""
+The add-ons' code is Firefox's, as it is. forceGC() is Gecko's.
+
+Left out: the webNavigation event of the other add-on's page in
+testMatchDataURI, since this browser tells an add-on nothing of another add-on's
+pages. The test waits for the page itself."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_tab_pages
@@ -195,8 +199,10 @@ class TabsExecuteScriptBadTest(FirefoxTest):
         target.startup()
 
         # Test extension page with a data: iframe.
-        page = scripts.await_message('tab-ready')
-        self.assertTrue(page.endswith('page.html'), 'Extension page loaded into a tab')
+        url = f'chrome-extension://{target.id}/page.html'
+        page = self.browser.page(url)
+        page.wait_loaded(url)
+        page.close()
 
         scripts.send_message('execute')
         scripts.await_message('done')

@@ -459,7 +459,7 @@ class BrowserSettingsTest(UpdateTest):
                     },
                 },
             }).encode())
-        self.check_for_updates()
+        self.check_for_updates(extension)
 
         extension.await_finish('delay')
 

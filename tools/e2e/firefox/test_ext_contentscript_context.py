@@ -8,7 +8,6 @@ content script, and a private window has none. Left out:
 - test_contentscript_context_unload_while_in_bfcache: only that object.
 - test_contentscript_context_valid_during_execution: that object too, which
   the content script reaches through window.wrappedJSObject (dubna#100).
-- The pagehide of a tab that closes.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -56,6 +55,7 @@ class ContentScriptContextTest(FirefoxTest):
         self.assertEqual(len(ready), 1, 'the same content script, from the bfcache')
 
         self.browser.close_target(page)
+        extension.await_message('content-script-hide')
         extension.unload()
 
     def test_contentscript_context_incognito_not_allowed(self):

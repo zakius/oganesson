@@ -155,7 +155,7 @@ class RuntimeOnInstalledTest(RuntimeEventsBase, UpdateTest):
                  'The installed addon has the correct version')
 
         extension.ready = False
-        self.check_for_updates()
+        self.check_for_updates(extension)
 
         extension.await_message('reloading')
 

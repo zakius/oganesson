@@ -42,6 +42,8 @@ class ContentScriptSenderUrlTest(FirefoxTest):
             self.assertEqual(extension.await_message('sender.url'), image, 'Correct sender.url')
             self.assertEqual(extension.await_message('sender.origin'), 'http://mochi.test:8888',
                              'Correct sender.origin')
+            # The script runs before DevTools has the tab's new page.
+            wait_for(lambda: tab_location(page) == image, what='the image')
 
         image = f'http://mochi.test:8888{IMAGE}'
         page = self.open_tab(BROWSER_PAGE)

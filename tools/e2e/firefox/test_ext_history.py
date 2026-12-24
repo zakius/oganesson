@@ -7,6 +7,9 @@ isPageInDB() and visitsInDB() are its getVisits(), and history.clear() its
 deleteAll(). The visits' dates are of today, not of 1999, since Chromium
 removes old ones.
 
+test_get_visits searches for the visit's own URL: the shorter one of Firefox's
+test also finds another page of the same time, and either can come first.
+
 Left out:
 - PlacesUtils.isValidGuid(): Chromium's IDs are numbers.
 - "Invalid value" for the address "about.config": Chromium's error is
@@ -461,7 +464,7 @@ class HistoryTest(FirefoxTest):
       results.length,
       "the expected number of visits were returned"
     );
-    await checkVisit(results[0], INITIAL_DETAILS);
+    await checkVisit(results[0], { ...INITIAL_DETAILS, url: details.url });
     await checkVisit(results[1], details);
     browser.test.assertEq(3, visitIds.size, "each visit has a unique visitId");
     await browser.test.notifyPass("get-visits");
