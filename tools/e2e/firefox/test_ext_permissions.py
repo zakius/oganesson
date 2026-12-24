@@ -6,9 +6,6 @@ the user, who clicks Allow or Deny in the prompt, and Firefox's restart of the
 add-on manager is a restart of the browser with the add-on from its profile.
 In the update tasks, the new version is loaded over the old one.
 
-data_collection is always empty: this browser's prompts don't ask for
-Firefox's data collection permissions.
-
 Left out: the tasks for Firefox's prefs that change who grants a Manifest V3
 add-on's host permissions (extensions.originControls.grantByDefault, and
 granted_host_permissions, which only a temporary or privileged add-on has in

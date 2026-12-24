@@ -1900,10 +1900,7 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
             after: (await browser.browserSettings.contextMenuShowEvent.get({})).value,
             colorScheme: await browser.browserSettings.overrideContentColorScheme.get({}),
             incognito: await browser.browserSettings.overrideContentColorScheme.get(
-                {incognito: true}),
-            warnings: await browser.management.getPermissionWarningsByManifest(JSON.stringify(
-                {manifest_version: 2, name: 'Warnings', version: '1',
-                 permissions: ['browserSettings']}))};
+                {incognito: true})};
 })()'''
 
 
@@ -1990,7 +1987,9 @@ class FirefoxBrowserSettingsTest(BrowserTest):
         self.assertEqual(result['incognito'],
                          {'value': 'auto', 'levelOfControl': 'not_controllable'})
         # Firefox's warning.
-        self.assertEqual(result['warnings'], ['Read and modify browser settings'])
+        permissions = self.browser.extension_info(add_on)['permissions']
+        self.assertIn('Read and modify browser settings',
+                      [p['message'] for p in permissions['simplePermissions']])
         self.assertFalse(self.browser.extension_errors(add_on))
 
 
@@ -2629,10 +2628,7 @@ class FirefoxThemeTest(BrowserTest):
                         window: await browser.theme.getCurrent(window.id), error,
                         update: typeof browser.theme.update, reset: typeof browser.theme.reset,
                         // Throws for a permission this browser doesn't know.
-                        permission: await browser.permissions.contains({permissions: ['theme']}),
-                        warnings: await browser.management.getPermissionWarningsByManifest(
-                            JSON.stringify({manifest_version: 2, name: 'Warnings',
-                                            version: '1', permissions: ['theme']}))};
+                        permission: await browser.permissions.contains({permissions: ['theme']})};
             })()''')
             self.set_dark(background, light['theme']['colors']['toolbar'])
             dark = background.eval('''(async () => ({
@@ -2648,11 +2644,10 @@ class FirefoxThemeTest(BrowserTest):
         self.assertIsNone(light['theme']['properties'])
         self.assertEqual(light['window'], light['theme'])
         self.assertIn('987654', light['error'])
-        # The permission that theme.update() needs is known, not granted here,
-        # and warns of nothing, as in Firefox.
+        # The permission that theme.update() needs is known, not granted here.
+        # FirefoxDataCollectionTest checks that it warns of nothing.
         self.assertFalse(light['permission'])
         self.assertEqual([light['update'], light['reset']], ['undefined', 'undefined'])
-        self.assertEqual(light['warnings'], [])
         self.assertGreater(brightness(colors['toolbar']), 0.6)
         self.assertLess(brightness(colors['toolbar_text']), 0.4)
 
@@ -6667,6 +6662,21 @@ def theme_xpi():
     }, THEME_GECKO_ID))
 
 
+DATA_GECKO_ID = 'xpi-data@oganesson.test'
+# dubna's oganesson_firefox_add_ons_strings.grdp, in Firefox's words.
+DATA_WARNING = 'The developer says this extension collects: '
+
+
+def data_collection_xpi():
+    """A .xpi that says it collects two kinds of data."""
+    files = xpi_add_on(DATA_GECKO_ID)
+    manifest = json.loads(files['manifest.json'])
+    manifest['browser_specific_settings']['gecko']['data_collection_permissions'] = {
+        'required': ['websiteContent', 'locationInfo'], 'optional': ['technicalAndInteraction']}
+    files['manifest.json'] = json.dumps(manifest)
+    return zipped(amo_signed(files, DATA_GECKO_ID))
+
+
 LARGE_ICON_GECKO_ID = 'xpi-large-icon@oganesson.test'
 
 
@@ -6749,7 +6759,9 @@ class FirefoxXpiInstallTest(BrowserTest):
         routes = {'/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
                   '/add-on.xpi': xpi, '/no-gesture.xpi': xpi,
                   '/localized.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
-                                     localized_xpi())}
+                                     localized_xpi()),
+                  '/data.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
+                                data_collection_xpi())}
         routes['/theme.xpi'] = (200, {'Content-Type': 'application/x-xpinstall'},
                                 theme_xpi())
         changed = 'xpi-changed@oganesson.test'
@@ -6973,6 +6985,21 @@ class FirefoxXpiInstallTest(BrowserTest):
         wait_for(lambda: not [v for v in self.browser.views('MdTextButton', Text='Add extension')
                               if v.visible], what='the install prompt to close')
         self.assertEqual(self.installed(add_on), [])
+
+    def test_data_collection(self):
+        """The prompt lists the data that the add-on says it collects, and
+        the add-on has these permissions, without the optional one."""
+        self.browser.download(self.server.url('/'), '/data.xpi')
+        self.browser.wait_view(
+            'Label', match=lambda v: f'{DATA_WARNING}location, website content' in v['Text'])
+        self.browser.accept_install_prompt()
+        background = self.started(gecko_extension_id(DATA_GECKO_ID))
+        try:
+            self.assertEqual(background.eval('browser.permissions.getAll()'),
+                             {'permissions': ['storage'], 'origins': [],
+                              'data_collection': ['locationInfo', 'websiteContent']})
+        finally:
+            background.close()
 
     def test_unsigned_over_signed(self):
         add_on = gecko_extension_id(TAKEN_GECKO_ID)
@@ -14006,6 +14033,69 @@ class FirefoxHomePageTest(FirefoxTest):
         path.write_text(json.dumps(prefs))
         self.browser.start()
         self.assertEqual(self.home_page(), 'https://last.example/')
+
+
+class FirefoxDataCollectionTest(FirefoxTest):
+    """Firefox's data collection permissions. The browser asks for the
+    optional ones that permissions.request() names, again after remove(), and
+    the add-on keeps what the user allowed over a restart. (FirefoxXpiInstallTest
+    checks the install prompt.)"""
+
+    BACKGROUND = JS("""function background() {
+      for (const name of ["onAdded", "onRemoved"]) {
+        browser.permissions[name].addListener(permissions => {
+          browser.test.sendMessage(name, permissions.data_collection);
+        });
+      }
+      browser.test.onMessage.addListener(async (method, permissions) => {
+        browser.test.sendMessage(`${method}:done`, await browser.permissions[method](permissions));
+      });
+    }""")
+
+    def data(self, extension):
+        extension.send_message('getAll')
+        return extension.await_message('getAll:done')['data_collection']
+
+    def test_request(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', background=self.BACKGROUND,
+            manifest={
+                'permissions': ['theme'],
+                'browser_specific_settings': {'gecko': {
+                    'id': 'data-collection@oganesson.test',
+                    'data_collection_permissions': {
+                        'required': ['searchTerms'],
+                        'optional': ['technicalAndInteraction', 'healthInfo']}}}})
+        extension.startup()
+        self.assertEqual(self.data(extension), ['searchTerms'])
+        # Nothing of the browser's own permission, and nothing for "theme".
+        info = self.browser.extension_info(extension.id)
+        self.assertEqual([p['message'] for p in info['permissions']['simplePermissions']],
+                         [f'{DATA_WARNING}search terms'])
+
+        asked = {'data_collection': ['technicalAndInteraction']}
+        granted, prompted = head_permissions.request(
+            self, extension, 'request:done', 'request', asked, accept=False)
+        self.assertEqual((granted, prompted), (False, True))
+        self.assertEqual(self.data(extension), ['searchTerms'])
+
+        for _ in range(2):  # The user is asked again after remove().
+            granted, prompted = head_permissions.request(
+                self, extension, 'request:done', 'request', asked)
+            self.assertEqual((granted, prompted), (True, True))
+            self.assertEqual(extension.await_message('onAdded'), ['technicalAndInteraction'])
+            extension.send_message('contains', asked)
+            self.assertTrue(extension.await_message('contains:done'))
+            extension.send_message('remove', asked)
+            self.assertTrue(extension.await_message('remove:done'))
+            self.assertEqual(extension.await_message('onRemoved'), ['technicalAndInteraction'])
+            self.assertEqual(self.data(extension), ['searchTerms'])
+
+        head_permissions.request(self, extension, 'request:done', 'request', asked)
+        extension.await_message('onAdded')
+        head_permissions.restart(self, extension)
+        self.assertEqual(self.data(extension), ['searchTerms', 'technicalAndInteraction'])
+        extension.unload()
 
 
 if __name__ == '__main__':

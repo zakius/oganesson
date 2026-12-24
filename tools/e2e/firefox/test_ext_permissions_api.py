@@ -10,15 +10,12 @@ asks for it or gives it up. Firefox's restart of the add-on manager is a
 restart of the browser with the add-on from its profile. terminateBackground()
 is the event page stopping when idle, quick with EVENT_PAGE_ARGS.
 
-data_collection is always empty: this browser's prompts don't ask for
-Firefox's data collection permissions, and a request for one resolves false.
-
 Left out: test_geo_permissions, since geolocation can't be optional in Chromium,
 which gives an add-on its location when it loads and until it unloads, so that
-permissions.remove() wouldn't take it back; the tasks that grant data
-collection permissions; and the checks of Gecko's own code: its site
-permissions, its store, StartupCache, primed listeners, telemetry and the
-database of its add-on manager.
+permissions.remove() wouldn't take it back;
+test_database_updated_for_data_collection; and the checks of Gecko's own code:
+its site permissions, its store, StartupCache, primed listeners, telemetry and
+the database of its add-on manager.
 """
 
 import json
@@ -225,7 +222,118 @@ class PermissionsApiTest(FirefoxTest):
         extension.await_message('done')
         extension.unload()
 
-    def test_05_request_with_data_collection(self):
+    def grant(self, page, permissions):
+        """ExtensionPermissions.add(): the add-on's page asks, and the user
+        clicks Allow, until the add-on's background says that it has them."""
+        page.eval(f'void chrome.permissions.request({json.dumps(permissions)})')
+
+        def added():
+            for button in visible_buttons(self, 'Allow'):
+                self.browser.click_view(button)
+            return any(message[0] == 'added' for message in self.extensions[-1].messages)
+        self.wait_reports(added, 'the added event')
+        return self.extensions[-1].await_message('added')
+
+    def test_05_get_all_with_data_collection(self):
+        extension = self.load_extension(
+            manifest={
+                'manifest_version': 3,
+                'permissions': ['bookmarks'],
+                'browser_specific_settings': {'gecko': {'data_collection_permissions': {
+                    # "none" shouldn't be added to the list of data collection
+                    # permissions returned by `getAll()`.
+                    'required': ['none'],
+                    'optional': ['technicalAndInteraction', 'locationInfo'],
+                }}},
+            },
+            files=EMPTY_PAGE,
+            background=JS('''async function background() {
+    browser.test.onMessage.addListener(async msg => {
+      browser.test.assertEq("getAll", msg, "expected correct message");
+      const permissions = await browser.permissions.getAll();
+      browser.test.sendMessage("all", permissions);
+    });
+
+    browser.permissions.onAdded.addListener(details => {
+      browser.test.sendMessage("added", details);
+    });
+
+    browser.permissions.onRemoved.addListener(details => {
+      browser.test.sendMessage("removed", details);
+    });
+
+    browser.test.sendMessage("ready");
+  }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        def verify_data_collection(expected):
+            extension.send_message('getAll')
+            self.is_(extension.await_message('all'),
+                     {'permissions': ['bookmarks'], 'origins': [], 'data_collection': expected},
+                     'expected permissions with data collection')
+
+        page = self.open_tab(f'chrome-extension://{extension.id}/empty.html')
+        technical = {'permissions': [], 'origins': [],
+                     'data_collection': ['technicalAndInteraction']}
+        self.is_(self.grant(page, technical), technical, 'expected new permissions granted')
+        verify_data_collection(['technicalAndInteraction'])
+
+        # Grant another optional data collection permission.
+        both = {**technical, 'data_collection': ['technicalAndInteraction', 'locationInfo']}
+        self.is_(self.grant(page, both), {**technical, 'data_collection': ['locationInfo']},
+                 'expected new permissions granted')
+        verify_data_collection(['technicalAndInteraction', 'locationInfo'])
+
+        # Revoke all optional data collection permissions.
+        page.eval(f'void chrome.permissions.remove({json.dumps(both)})')
+        self.is_(extension.await_message('removed'), both, 'expected permissions revoked')
+        verify_data_collection([])
+
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_06_get_all_with_required_data_collection(self):
+        extension = self.load_extension(
+            manifest={
+                'manifest_version': 3,
+                'permissions': ['bookmarks'],
+                'browser_specific_settings': {'gecko': {'data_collection_permissions': {
+                    'required': ['bookmarksInfo'],
+                    'optional': ['technicalAndInteraction', 'locationInfo'],
+                }}},
+            },
+            files={**EMPTY_PAGE, 'added.js': JS('''() => {
+        browser.permissions.onAdded.addListener(() => browser.test.sendMessage("added"));
+      }'''), 'empty.html': EMPTY_PAGE['empty.html'] + '<script src="added.js"></script>'},
+            background=JS('''async function background() {
+    browser.test.onMessage.addListener(async msg => {
+      browser.test.assertEq("getAll", msg, "expected correct message");
+      const permissions = await browser.permissions.getAll();
+      browser.test.sendMessage("all", permissions);
+    });
+
+    browser.test.sendMessage("ready");
+  }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        def verify_data_collection(expected, message):
+            extension.send_message('getAll')
+            self.is_(extension.await_message('all'),
+                     {'permissions': ['bookmarks'], 'origins': [], 'data_collection': expected},
+                     message)
+        verify_data_collection(['bookmarksInfo'],
+                               'expected permissions with required data collection')
+
+        page = self.open_tab(f'chrome-extension://{extension.id}/empty.html')
+        self.grant(page, {'data_collection': ['technicalAndInteraction']})
+        verify_data_collection(['bookmarksInfo', 'technicalAndInteraction'],
+                               'expected permissions with newly added data collection')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_07_request_with_data_collection(self):
         extension = self.load_extension(
             background=JS('''async function background() {
     browser.test.onMessage.addListener(async msg => {
@@ -287,4 +395,95 @@ class PermissionsApiTest(FirefoxTest):
         extension.startup()
         extension.await_message('ready')
         request(self, extension, 'request-bad:done', 'request-bad')
+        request(self, extension, 'request-invalid:done', 'request-invalid')
+
+        # The second time it is granted already.
+        for asked in (True, False):
+            permissions, prompted = request(self, extension, 'request-good:done', 'request-good')
+            self.assertEqual(prompted, asked)
+            self.is_(permissions, {'permissions': [], 'origins': [],
+                                   'data_collection': ['technicalAndInteraction']},
+                     'expected permissions with data collection')
+        extension.unload()
+
+    def test_08_contains_data_collection(self):
+        extension = self.load_extension(
+            manifest={
+                'manifest_version': 2,
+                'optional_permissions': ['bookmarks', 'http://*.mozilla.org/*'],
+                'browser_specific_settings': {'gecko': {'data_collection_permissions': {
+                    'optional': ['technicalAndInteraction', 'locationInfo'],
+                }}},
+            },
+            background=JS('''async function background() {
+    browser.test.onMessage.addListener(async (msg, arg) => {
+      if (msg === "contains") {
+        const result = await browser.permissions.contains(arg);
+        browser.test.sendMessage(`${msg}:done`, result);
+        return;
+      }
+
+      if (msg === "request") {
+        await browser.permissions.request(arg);
+        browser.test.sendMessage(`${msg}:done`);
+        return;
+      }
+
+      if (msg === "remove") {
+        await browser.permissions.remove(arg);
+        browser.test.sendMessage(`${msg}:done`);
+        return;
+      }
+
+      browser.test.fail(`Got unexpected msg "${msg}"`);
+    });
+
+    browser.test.sendMessage("ready");
+  }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        technical = {'data_collection': ['technicalAndInteraction']}
+        location = {'data_collection': ['locationInfo']}
+        both = {'data_collection': ['technicalAndInteraction', 'locationInfo']}
+        bookmarks = {'permissions': ['bookmarks']}
+        origin = {'origins': ['http://*.mozilla.org/*']}
+        all_permissions = {**bookmarks, **origin, **both}
+        combinations = [bookmarks, origin, {**bookmarks, **origin}, technical, location, both,
+                        {**bookmarks, **both}, {**bookmarks, **location}, all_permissions]
+
+        def contains(permissions, expected, message):
+            extension.send_message('contains', permissions)
+            self.is_(extension.await_message('contains:done'), expected,
+                     f'{message}: {permissions}')
+
+        for permissions in combinations:
+            contains(permissions, False, 'Expected permission to not be granted')
+
+        # request a single data collection permission
+        request(self, extension, 'request:done', 'request', technical)
+        contains(technical, True, 'Expected permission to be granted')
+        contains({**bookmarks, **technical}, False,
+                 "Expected false because bookmarks isn't granted")
+
+        # request an API permission
+        request(self, extension, 'request:done', 'request', bookmarks)
+        contains({**bookmarks, **technical}, True, 'Expected permissions to be granted')
+        contains({**origin, **technical}, False, "Expected false because origin isn't granted")
+
+        # remove data collection permission
+        extension.send_message('remove', technical)
+        extension.await_message('remove:done')
+        contains(technical, False, 'Expected permission to not be granted')
+
+        # request all optional permissions
+        request(self, extension, 'request:done', 'request', all_permissions)
+        for permissions in combinations:
+            contains(permissions, True, 'Expected permission to be granted')
+
+        # remove all
+        extension.send_message('remove', all_permissions)
+        extension.await_message('remove:done')
+        for permissions in combinations:
+            contains(permissions, False, 'Expected permission to not be granted')
         extension.unload()

@@ -36,7 +36,8 @@ MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1
             'sidebar_action': {'default_panel': 'probe.js'}}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
-MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
+MEMBERS = ['runtime.getBrowserInfo', 'runtime.getContexts', 'runtime.getDocumentId',
+           'runtime.getFrameId',
            'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
            'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
            'webRequest.getSecurityInfo',
@@ -63,6 +64,13 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'tabs.UpdatePropertyName', 'bookmarks.BookmarkTreeNodeType', 'extensionTypes', 'types',
            'webRequest.OnBeforeRequestOptions.REQUESTBODY', 'windows.WindowState.DOCKED',
            'declarativeNetRequest.ResourceType.JSON']
+# Paths under chrome. that a Firefox add-on doesn't have, as in Firefox
+# (firefox_members.cc). Add-ons tell the browsers apart by them.
+CHROMIUM_MEMBERS = ['bookmarks.onImportBegan', 'csi', 'dom', 'downloads.acceptDanger',
+                    'downloads.onDeterminingFilename', 'extension.sendRequest', 'loadTimes',
+                    'management.getPermissionWarningsByManifest',
+                    'notifications.getPermissionLevel', 'proxy.onProxyError',
+                    'runtime.getPackageDirectoryEntry', 'tabs.getAllInWindow', 'tabs.getSelected']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -183,10 +191,14 @@ self.probe = async () => {
 """ % (', '.join(f'{json.dumps(name)}: () => {call}' for name, call in CALLS.items()),
        ', '.join(f'{json.dumps(name)}: async () => {expression}'
                  for name, expression in RESULTS.items()),
-       json.dumps(MEMBERS))
-FIREFOX = {**{path: True for path in MEMBERS}, **{name: 'ok' for name in CALLS},
+       json.dumps(MEMBERS + CHROMIUM_MEMBERS))
+FIREFOX = {**{path: True for path in MEMBERS},
+           **{path: False for path in CHROMIUM_MEMBERS},
+           **{name: 'ok' for name in CALLS},
            **{name: True for name in RESULTS}}
-CHROMIUM = {**{path: False for path in MEMBERS}, **{name: 'throws' for name in CALLS},
+CHROMIUM = {**{path: False for path in MEMBERS},
+            **{path: True for path in CHROMIUM_MEMBERS},
+            **{name: 'throws' for name in CALLS},
             **{name: False for name in RESULTS}}
 
 
