@@ -58,6 +58,7 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.websites.trackingProtectionMode',
            'tabs.hide', 'tabs.show', 'dns.dohSettings',
            'sidebarAction', 'captivePortal',
+           'runtime.onPerformanceWarning', 'runtime.OnPerformanceWarningCategory',
            'declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
