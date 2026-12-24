@@ -119,7 +119,7 @@ class ProxyFailoverTest(ProxyTest):
         extension.await_message('proxied')
         # Firefox's network.proxy.type 2 and network.proxy.autoconfig_url:
         # this browser's proxy pref.
-        proxy = self.browser.profile_prefs().get('proxy', {})
+        proxy = self.browser.profile_prefs()['proxy']['value']
         self.equal(proxy.get('mode'), 'pac_script', 'autoconfig type set')
         self.ok(proxy.get('pac_url'), 'autoconfig url set')
 

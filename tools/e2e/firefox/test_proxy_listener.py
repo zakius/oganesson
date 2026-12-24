@@ -3,8 +3,8 @@ toolkit/components/extensions/test/xpcshell/test_proxy_listener.js.
 
 The add-ons' code is Firefox's, as it is. Gecko's proxy service, which the
 test asks for the proxies of a URL (getProxyInfo()), is the browser's NetLog
-here (head_proxy.py), which shows neither a proxy's credentials nor its
-failoverTimeout, so the checks of these fail here; oganesson's
+here (head_proxy.py), which doesn't show a proxy's username, password,
+proxyDNS and failoverTimeout, so their checks are left out; oganesson's
 FirefoxProxyLoginTest checks them at a proxy. This browser has no FTP, so it
 resolves no proxy for an ftp: URL: test_ftp_disabled gets null, as in
 Firefox, without a request. test_ws's proxy is head_proxy's

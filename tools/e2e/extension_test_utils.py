@@ -705,7 +705,8 @@ class Extension:
         elif self.permanent:
             # DevTools removes only the add-ons that it loaded: the user
             # removes this one, and confirms.
-            self.test.permanent.remove(self.folder)
+            if self.folder:  # None for one installed from a .xpi (head_updates.py).
+                self.test.permanent.remove(self.folder)
             page = self.test.open_tab('chrome://extensions')
             browser = self.test.browser
             target = json.dumps(self.id)

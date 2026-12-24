@@ -3215,11 +3215,14 @@ class FirefoxPrivacySettingsTest(FirefoxTest):
                                        ('reject_trackers', 1, 'kept=1')):
             self.assertIs(self.call('set', name, {'behavior': behavior}), True)
             now = config(behavior, 'controlled_by_this_extension')
-            # One event a change, though it is up to three prefs.
+            # One event a set(), though it is up to three prefs.
             self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
             self.assertEqual(self.call('get', name), now)
             self.assertEqual(self.third_party_mode(), mode)
             self.assertEqual(self.cookie(), cookie)
+        # As in Firefox, a set() that changes nothing fires onChange too.
+        self.assertIs(self.call('set', name, {'behavior': behavior}), True)
+        self.assertEqual(wait_for(lambda: self.call('changes'), what='onChange'), [now])
         self.assertIs(self.call('clear', name), True)
         self.assertEqual(self.call('get', name), user)
 

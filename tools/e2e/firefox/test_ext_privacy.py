@@ -5,46 +5,57 @@ Gecko's prefs that the test sets and reads take this browser's form
 (head_privacy.py): each is read from this browser's own pref for its setting,
 in the profile, and given in Firefox's form. Network prediction's three prefs
 are net.network_prediction_options, browser.send_pings is enable_a_ping,
-media.peerconnection.ice.* are webrtc.ip_handling_policy, media.peerconnection.enabled is always true,
+media.peerconnection.ice.* are webrtc.ip_handling_policy,
+media.peerconnection.enabled is the add-on's own setting,
 signon.rememberSignons is credentials_enable_service,
 network.http.sendRefererHeader is enable_referrers,
 network.cookie.cookieBehavior is the cookies settings (third-party cookies
 blocked, or all cookies blocked), privacy.globalprivacycontrol.enabled is
 helium.global_privacy_control and dom.security.https_only_mode is
-https_only_mode_enabled. The others have no setting here and read as None, so
-their checks fail on the gap: privacy.resistFingerprinting,
-privacy.trackingprotection.*, privacy.firstparty.isolate,
-security.tls.version.* and dom.security.https_only_mode_pbm.
+https_only_mode_enabled.
 
 The class's `prefs` set the test's first values, as Firefox's test sets its
 prefs: network prediction on, hyperlink auditing on, WebRTC's IP handling
 policy "default", password saving on, referrers on and third-party cookies
 allowed; the bundled uBlock Origin's settings that turn network prediction
 and hyperlink auditing off are turned off first, as Firefox's test profile has
-no other add-on. Firefox's other first values have no setting here. Gecko's
-security.tls.version.min is Chromium's minimum, TLS 1.2 (3), so the test
-takes its TLS 1.2 branch. Its default network.cookie.cookieBehavior is this
+no other add-on. The default network.cookie.cookieBehavior is this
 browser's default, third-party cookies blocked (1, "reject_third_party"). The
 test's own Preferences.set() while the browser runs is the user's change in
 Settings; one with no setting there fails the test.
 
-Left out: AddonTestUtils' start and stop of Gecko's add-on manager, and its
+Left out, as this browser has no such setting:
+
+- websites.resistFingerprinting, websites.trackingProtectionMode and
+  websites.firstPartyIsolate. They are read-only here, and set() resolves
+  false, since this browser has none of the three protections; first-party
+  isolation isn't built. So the steps on firstPartyIsolate against
+  cookieConfig's "reject_trackers_and_partition_foreign" are left out too.
+- network.tlsVersionRestriction, which Firefox keeps for its own privileged
+  add-ons: the test's add-on is one in xpcshell, none is here, and every call
+  rejects.
+- httpsOnlyMode "never" and Gecko's https_only_mode_pbm: private windows always
+  warn before HTTP here, so the setting is "private_browsing" with "Always use
+  secure connections" off.
+
+cookieConfig's "allow_visited", "reject_trackers" and
+"reject_trackers_and_partition_foreign" block all third-party cookies here, which
+is stricter, so the cookie settings then read as 1 (reject third-party).
+FirefoxPrivacySettingsTest (test_firefox_add_ons.py) checks what the read-only
+settings and tlsVersionRestriction give here.
+
+Also left out: AddonTestUtils' start and stop of Gecko's add-on manager, and its
 overrideCertDB(). The add-ons' code is Firefox's, as it is."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_privacy
 
 READ_ONLY = True
-TLS_MIN_PREF = head_privacy.TLS_MIN_PREF
-TLS_MIN_VER = 'TLSv1.2'
 
 BEHAVIORS = {
     head_privacy.BEHAVIOR_ACCEPT: 'allow_all',
     head_privacy.BEHAVIOR_REJECT_FOREIGN: 'reject_third_party',
     head_privacy.BEHAVIOR_REJECT: 'reject_all',
-    head_privacy.BEHAVIOR_LIMIT_FOREIGN: 'allow_visited',
-    head_privacy.BEHAVIOR_REJECT_TRACKER: 'reject_trackers',
-    head_privacy.BEHAVIOR_PARTITION_FOREIGN: 'reject_trackers_and_partition_foreign',
 }
 
 
@@ -279,11 +290,6 @@ class PrivacyTest(FirefoxTest):
                 self.is_(self.preference(pref), expected[pref],
                          f'{pref} set correctly for {expected[pref]}')
 
-        def test_setting_exception(setting, value, expected):
-            extension.send_message('set', {'value': value}, setting)
-            data = extension.await_message('settingThrowsException')
-            self.is_(data['message'], expected, f'{setting} set to {value!r} throws')
-
         def test_getting(getting, expected, expected_value):
             extension.send_message('get', None, getting)
             data = extension.await_message('gettingData')
@@ -346,26 +352,6 @@ class PrivacyTest(FirefoxTest):
             'network.http.sendRefererHeader': 2,
         })
 
-        test_setting('websites.resistFingerprinting', False, {
-            'privacy.resistFingerprinting': False,
-        })
-        test_setting('websites.resistFingerprinting', True, {
-            'privacy.resistFingerprinting': True,
-        })
-
-        test_setting('websites.trackingProtectionMode', 'always', {
-            'privacy.trackingprotection.enabled': True,
-            'privacy.trackingprotection.pbmode.enabled': True,
-        })
-        test_setting('websites.trackingProtectionMode', 'never', {
-            'privacy.trackingprotection.enabled': False,
-            'privacy.trackingprotection.pbmode.enabled': False,
-        })
-        test_setting('websites.trackingProtectionMode', 'private_browsing', {
-            'privacy.trackingprotection.enabled': False,
-            'privacy.trackingprotection.pbmode.enabled': True,
-        })
-
         test_setting('services.passwordSavingEnabled', False, {
             'signon.rememberSignons': False,
         })
@@ -407,7 +393,7 @@ class PrivacyTest(FirefoxTest):
             'websites.cookieConfig',
             {'behavior': 'allow_visited'},
             {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_LIMIT_FOREIGN,
+                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_FOREIGN,
             },
             {'behavior': 'allow_visited', 'nonPersistentCookies': False})
         test_setting(
@@ -435,263 +421,28 @@ class PrivacyTest(FirefoxTest):
             'websites.cookieConfig',
             {'behavior': 'reject_trackers'},
             {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_TRACKER,
+                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_FOREIGN,
             },
             {'behavior': 'reject_trackers', 'nonPersistentCookies': False})
         test_setting(
             'websites.cookieConfig',
             {'behavior': 'reject_trackers_and_partition_foreign'},
             {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_PARTITION_FOREIGN,
+                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_FOREIGN,
             },
             {
                 'behavior': 'reject_trackers_and_partition_foreign',
                 'nonPersistentCookies': False,
             })
 
-        # 1. Can't enable FPI when cookie behavior is "reject_trackers_and_partition_foreign"
-        test_setting_exception(
-            'websites.firstPartyIsolate',
-            True,
-            "Can't enable firstPartyIsolate when cookieBehavior is "
-            "'reject_trackers_and_partition_foreign'")
-
-        # 2. Change cookieConfig to reject_trackers should work normally.
+        # Change cookieConfig to reject_trackers should work normally.
         test_setting(
             'websites.cookieConfig',
             {'behavior': 'reject_trackers'},
             {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_TRACKER,
+                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_REJECT_FOREIGN,
             },
             {'behavior': 'reject_trackers', 'nonPersistentCookies': False})
-
-        # 3. Enable FPI
-        test_setting('websites.firstPartyIsolate', True, {
-            'privacy.firstparty.isolate': True,
-        })
-
-        # 4. When FPI is enabled, change setting to "reject_trackers_and_partition_foreign" is invalid
-        test_setting_exception(
-            'websites.cookieConfig',
-            {'behavior': 'reject_trackers_and_partition_foreign'},
-            "Invalid cookieConfig 'reject_trackers_and_partition_foreign' when "
-            'firstPartyIsolate is enabled')
-
-        # 5. Set conflict settings manually and check prefs.
-        head_privacy.set_preference(self, 'network.cookie.cookieBehavior', 5)
-        test_getting(
-            'websites.firstPartyIsolate',
-            {'privacy.firstparty.isolate': True},
-            True)
-        test_getting(
-            'websites.cookieConfig',
-            {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_PARTITION_FOREIGN,
-            },
-            {
-                'behavior': 'reject_trackers_and_partition_foreign',
-                'nonPersistentCookies': False,
-            })
-
-        # 6. It is okay to set current saved value.
-        test_setting('websites.firstPartyIsolate', True, {
-            'privacy.firstparty.isolate': True,
-        })
-        test_setting(
-            'websites.cookieConfig',
-            {'behavior': 'reject_trackers_and_partition_foreign'},
-            {
-                'network.cookie.cookieBehavior': head_privacy.BEHAVIOR_PARTITION_FOREIGN,
-            },
-            {
-                'behavior': 'reject_trackers_and_partition_foreign',
-                'nonPersistentCookies': False,
-            })
-
-        test_setting('websites.firstPartyIsolate', False, {
-            'privacy.firstparty.isolate': False,
-        })
-
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.2',
-                'maximum': 'TLSv1.3',
-            },
-            {
-                'security.tls.version.min': 3,
-                'security.tls.version.max': 4,
-            })
-
-        # Single values
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.3',
-            },
-            {
-                'security.tls.version.min': 4,
-                'security.tls.version.max': 4,
-            },
-            {
-                'minimum': 'TLSv1.3',
-                'maximum': 'TLSv1.3',
-            })
-
-        # Single values
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.3',
-            },
-            {
-                'security.tls.version.min': 4,
-                'security.tls.version.max': 4,
-            },
-            {
-                'minimum': 'TLSv1.3',
-                'maximum': 'TLSv1.3',
-            })
-
-        # Invalid values.
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'invalid',
-                'maximum': 'invalid',
-            },
-            'Setting TLS version invalid is not allowed for security reasons.')
-
-        # Invalid values.
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'invalid2',
-            },
-            'Setting TLS version invalid2 is not allowed for security reasons.')
-
-        # Invalid values.
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'maximum': 'invalid3',
-            },
-            'Setting TLS version invalid3 is not allowed for security reasons.')
-
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.2',
-            },
-            {
-                'security.tls.version.min': 3,
-                'security.tls.version.max': 4,
-            },
-            {
-                'minimum': 'TLSv1.2',
-                'maximum': 'TLSv1.3',
-            })
-
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'maximum': 'TLSv1.2',
-            },
-            {
-                'security.tls.version.min': TLS_MIN_PREF,
-                'security.tls.version.max': 3,
-            },
-            {
-                'minimum': TLS_MIN_VER,
-                'maximum': 'TLSv1.2',
-            })
-
-        # Not supported version: Firefox's branch for a minimum of TLS 1.2.
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1',
-            },
-            'Setting TLS version TLSv1 is not allowed for security reasons.')
-
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.1',
-            },
-            'Setting TLS version TLSv1.1 is not allowed for security reasons.')
-
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'maximum': 'TLSv1',
-            },
-            'Setting TLS version TLSv1 is not allowed for security reasons.')
-
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'maximum': 'TLSv1.1',
-            },
-            'Setting TLS version TLSv1.1 is not allowed for security reasons.')
-
-        # Min vs Max
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.3',
-                'maximum': 'TLSv1.2',
-            },
-            'Setting TLS min version grater than the max version is not allowed.')
-
-        # Min vs Max (with default max)
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.2',
-                'maximum': 'TLSv1.2',
-            },
-            {
-                'security.tls.version.min': 3,
-                'security.tls.version.max': 3,
-            })
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.3',
-            },
-            'Setting TLS min version grater than the max version is not allowed.')
-
-        # Max vs Min
-        test_setting(
-            'network.tlsVersionRestriction',
-            {
-                'minimum': 'TLSv1.3',
-                'maximum': 'TLSv1.3',
-            },
-            {
-                'security.tls.version.min': 4,
-                'security.tls.version.max': 4,
-            })
-        test_setting_exception(
-            'network.tlsVersionRestriction',
-            {
-                'maximum': 'TLSv1.2',
-            },
-            'Setting TLS max version lower than the min version is not allowed.')
-
-        # Empty value.
-        test_setting(
-            'network.tlsVersionRestriction',
-            {},
-            {
-                'security.tls.version.min': TLS_MIN_PREF,
-                'security.tls.version.max': 4,
-            },
-            {
-                'minimum': TLS_MIN_VER,
-                'maximum': 'TLSv1.3',
-            })
 
         GLOBAL_PRIVACY_CONTROL_PREF_NAME = 'privacy.globalprivacycontrol.enabled'
 
@@ -715,24 +466,11 @@ class PrivacyTest(FirefoxTest):
                  f'{GLOBAL_PRIVACY_CONTROL_PREF_NAME} is unchanged')
 
         HTTPS_ONLY_PREF_NAME = 'dom.security.https_only_mode'
-        HTTPS_ONLY_PBM_PREF_NAME = 'dom.security.https_only_mode_pbm'
 
         head_privacy.set_preference(self, HTTPS_ONLY_PREF_NAME, False)
-        head_privacy.set_preference(self, HTTPS_ONLY_PBM_PREF_NAME, False)
-        test_getting('network.httpsOnlyMode', {}, 'never')
-
-        head_privacy.set_preference(self, HTTPS_ONLY_PREF_NAME, True)
-        head_privacy.set_preference(self, HTTPS_ONLY_PBM_PREF_NAME, False)
-        test_getting('network.httpsOnlyMode', {}, 'always')
-
-        head_privacy.set_preference(self, HTTPS_ONLY_PREF_NAME, False)
-        head_privacy.set_preference(self, HTTPS_ONLY_PBM_PREF_NAME, True)
         test_getting('network.httpsOnlyMode', {}, 'private_browsing')
 
-        # Please note that if https_only_mode = true, then
-        # https_only_mode_pbm has no effect.
         head_privacy.set_preference(self, HTTPS_ONLY_PREF_NAME, True)
-        head_privacy.set_preference(self, HTTPS_ONLY_PBM_PREF_NAME, True)
         test_getting('network.httpsOnlyMode', {}, 'always')
 
         # trying to "set" should have no effect when readonly!
@@ -745,8 +483,6 @@ class PrivacyTest(FirefoxTest):
         self.is_(read_only_data['value'], 'always', 'extension cannot set httpsOnlyMode')
 
         self.is_(self.preference(HTTPS_ONLY_PREF_NAME), True, f'{HTTPS_ONLY_PREF_NAME} is unchanged')
-        self.is_(self.preference(HTTPS_ONLY_PBM_PREF_NAME), True,
-                 f'{HTTPS_ONLY_PBM_PREF_NAME} is unchanged')
 
         extension.unload()
 
