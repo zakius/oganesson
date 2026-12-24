@@ -11414,12 +11414,16 @@ class FirefoxNavigatorTest(FirefoxTest):
         reads Chromium's version from the user agent when they have none."""
         extension = self.load_extension(
             manifest={'browser_specific_settings': {'gecko': {'id': 'uBlock0@raymondhill.net'}}},
-            background=JS("""() => browser.test.sendMessage("navigator",
-                [navigator.userAgent, navigator.vendor, "userAgentData" in navigator])"""))
+            background=JS("""() => {
+                new Worker("worker.js").onmessage = ({data}) => browser.test.sendMessage("navigator",
+                    [navigator.userAgent, navigator.vendor, "userAgentData" in navigator, data]);
+            }"""),
+            files={'worker.js': 'postMessage(navigator.userAgent);'})
         extension.startup()
         tab = self.browser.new_tab('about:blank')
+        user_agent, vendor = tab.eval('[navigator.userAgent, navigator.vendor]')
         self.assertEqual(extension.await_message('navigator'),
-                         [*tab.eval('[navigator.userAgent, navigator.vendor]'), True])
+                         [user_agent, vendor, True, user_agent])
         self.browser.close_target(tab)
         extension.unload()
 
@@ -12550,11 +12554,11 @@ class FirefoxWebRequestStartTest(FirefoxTest):
                         () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]},
                         ["blocking"]);
                     chrome.test.sendMessage("added");
-                }, [0, 22000][starts - 1]);
+                }, [0, 30000][starts - 1]);
             }"""))
         self.early_page(extension)
         extension.await_message('added')
-        extension.await_message('added')
+        extension.await_message('added', timeout=60)
         self.server.requests.clear()
         self.restart_browser('http://example.com/early')
         page = self.browser.page('http://example.com/early')
