@@ -12119,6 +12119,73 @@ class FirefoxDevToolsTest(FirefoxTest):
         chrome_extension.unload()
         self.browser.close_target(tab)
 
+    def test_stopped_with_devtools_open(self):
+        """dubna#452: DevTools stays open when a Firefox add-on in it stops,
+        without the add-on's pages and panels, and the add-on is in it again
+        when it starts again, as after an update. A Chrome extension that stops
+        closes DevTools."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        add_on = self.load_extension(manifest={'devtools_page': 'page.html'},
+                                     files=self.PANELS_FILES)
+        add_on.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+
+        def pages():
+            return [t for t in self.browser.targets() if t['type'] == 'iframe'
+                    and t['url'].startswith(f'chrome-extension://{add_on.id}/')]
+
+        for _ in range(2):
+            add_on.await_message('created')
+            add_on.await_message('inspected')
+            toolbox.wait_selected('elements')
+            [first, second] = toolbox.extension_panels(add_on)
+            toolbox.select(first)
+            self.assertEqual(add_on.await_message('panel'), '?first')
+            # The page and the panel that shows.
+            self.assertEqual(len(pages()), 2)
+
+            add_on.set_enabled(False)
+            wait_for(lambda: toolbox.extension_panels(add_on) == [], what='the panels to go')
+            wait_for(lambda: not pages(), what="the add-on's pages to go")
+            self.assertTrue(toolbox.is_open())
+            add_on.set_enabled(True)
+
+        add_on.await_message('created')
+        self.assertEqual(len(toolbox.extension_panels(add_on)), 2)
+        add_on.await_message('inspected')
+        toolbox.close()
+        add_on.unload()
+
+        chrome_extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension',
+                              'version': '1', 'devtools_page': 'page.html'}})
+        chrome_extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        chrome_extension.await_message('created')
+        chrome_extension.await_message('inspected')
+        chrome_extension.unload()
+        wait_for(lambda: not toolbox.is_open(), what='DevTools to close')
+        toolbox.close()
+        self.browser.close_target(tab)
+
+    def test_chrome_extension_optional(self):
+        """devtools stays no optional permission of a Chrome extension: its
+        devtools page runs without it."""
+        tab = self.open_tab('http://mochi.test:8888/')
+        extension = self.load_extension(files={
+            **self.PANELS_FILES,
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'devtools_page': 'page.html',
+                              'optional_permissions': ['devtools']}})
+        extension.startup()
+        toolbox = head_devtools.open_toolbox_for_tab(self, tab)
+        extension.await_message('created')
+        extension.await_message('inspected')
+        toolbox.close()
+        extension.unload()
+        self.browser.close_target(tab)
+
     def test_chrome_extension_panels(self):
         """Chromium's way stays for a Chrome extension: the second panel with a
         title is dropped, and inspect() of an object shows nothing."""

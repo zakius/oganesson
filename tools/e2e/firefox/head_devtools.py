@@ -149,8 +149,8 @@ class Toolbox:
 
     def close(self):
         """closeToolboxForTab(), with the toolbox's own close button. It may
-        be closed already: Chromium closes DevTools when an add-on with a
-        devtools page unloads."""
+        be closed already: Chromium closes DevTools when a Chrome extension
+        with a devtools page unloads."""
         if self.is_open():
             # Later, so that this evaluation gets its answer.
             self.page.eval('void setTimeout(() => InspectorFrontendHost.closeWindow())')
