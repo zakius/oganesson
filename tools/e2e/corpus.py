@@ -730,7 +730,11 @@ def run_group(items, xpis, work, args=()):
         routes[f'/{number}.xpi'] = (200, {'Content-Type': 'application/x-xpinstall'},
                                     xpi.read_bytes())
     # --noerrdialogs: a failed install would hold the run with a message box.
-    browser = Browser(args=['--noerrdialogs', *args], prefs=DEVELOPER_MODE)
+    # Add-on updates only on request: the corpus names each add-on's version, and
+    # the browser would take a newer one from AMO while the checks run, which
+    # reloads the add-on, or disables it for the permissions the update adds.
+    browser = Browser(args=['--noerrdialogs', *args], prefs=DEVELOPER_MODE,
+                      local_state={'browser_traffic': {'firefox_extensions': {'download': 1}}})
     server = Server(routes)
     try:
         manifests = {i: read_manifest(f) for i, f in folders.items() if f}

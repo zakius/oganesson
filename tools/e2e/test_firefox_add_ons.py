@@ -42,6 +42,7 @@ from test_browser_traffic import certificate
 from test_firefox_sync import FIND
 from test_google_lens import png
 from test_importer import png as colour_png
+from test_tab_audio_indicator import tone
 
 MENUS_PAGE = f'{head.BASE}context.html'
 
@@ -8586,6 +8587,30 @@ class FirefoxPopupCloseTest(FirefoxTest):
             wait_for(lambda: head_pageAction.popup_view(self) is None, what='the popup to hide')
         head_pageAction.wait_popup_hidden(self, extension)
 
+    def test_popup_with_media(self):
+        """A popup that plays media has a media session, which asks the popup's host for a title
+        while the popup closes. The browser crashed there."""
+        extension = self.load_extension(files={
+            'manifest.json': {'manifest_version': 2, 'name': 'Popup media', 'version': '1',
+                              'browser_specific_settings': {'gecko': {'id': 'popup-media@test'}},
+                              'browser_action': {'default_popup': 'popup.html'}},
+            'popup.html': '<!DOCTYPE html><meta charset="utf-8"><audio src="tone.wav" loop></audio>',
+            'tone.wav': tone()})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        self.browser.click_view(head.action_button(self))
+        popup = Page(wait_for(lambda: next(iter(head_pageAction.popup_targets(self, extension)),
+                                           None), what='the popup'))
+        popup.wait_loaded('the popup')
+        popup.eval("""(async () => {
+            navigator.mediaSession.setActionHandler('pause', () => {});
+            await document.querySelector('audio').play();
+            await new Promise(done => setTimeout(done, 500));
+        })()""")
+        self.browser.key('Escape')
+        head_pageAction.wait_popup_hidden(self, extension)
+        self.assertIsNone(self.browser.proc.poll(), 'the browser is still running')
+
 
 class FirefoxPopupWidthTest(FirefoxTest):
     """An add-on's popup gets Firefox's width (zakius/dubna#244) in the cases
@@ -12020,6 +12045,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
         page.wait_loaded('http://example.com/early')
         self.assertIn('/allowed.svg', self.server.requests)
         self.assertNotIn('/blocked.svg', self.server.requests)
+        extension.await_message('added')
         extension.unload()
 
     def test_a_chrome_extension_holds_nothing(self):
