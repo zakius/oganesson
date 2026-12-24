@@ -9165,6 +9165,209 @@ class FirefoxStorageCloneTest(FirefoxTest):
         chrome.unload()
 
 
+class FirefoxStorageBlobTest(FirefoxTest):
+    """A Firefox add-on's storage.local and storage.session keep the content of
+    Blobs and Files, with their type, name and lastModified (dubna#442)."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>page</p>')}
+
+    # The picture is large enough that the browser asks the renderer for its
+    # bytes, where a small Blob's come with it.
+    VALUES = r"""
+        const picture = seed => new Blob(
+            [Uint8Array.from({length: 300000}, (_, i) => (i * 7 + seed) % 251)], {type: "image/png"});
+        const items = () => ({
+          picture: picture(1),
+          nested: {
+            files: [new File(["za\u017c\u00f3\u0142\u0107"], "notes \u017c.txt", {type: "text/plain", lastModified: 5})],
+            map: new Map([["empty", new Blob([])]]),
+            icon: new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1, 1),
+          },
+        });
+        const describeBlob = async blob => ({
+          kind: Object.prototype.toString.call(blob),
+          type: blob.type,
+          size: blob.size,
+          name: blob.name ?? null,
+          lastModified: blob.lastModified ?? null,
+          sum: new Uint8Array(await blob.arrayBuffer()).reduce((sum, byte) => (sum * 31 + byte) % 1000003, 0),
+        });
+        const describe = async found => ({
+          picture: await describeBlob(found.picture),
+          file: await describeBlob(found.nested.files[0]),
+          empty: await describeBlob(found.nested.map.get("empty")),
+          icon: [...found.nested.icon.data],
+        });
+    """
+
+    def load(self, **options):
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['storage'],
+                'browser_specific_settings': {'gecko': {'id': 'storage-blob@oganesson.test'}},
+                'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['content.js']}],
+            },
+            background=self.VALUES,
+            files={
+                'content.js': self.VALUES + """
+                    (async () => {
+                      const found = await describe(await browser.storage.local.get());
+                      await browser.storage.local.set({fromPage: picture(4)});
+                      browser.test.sendMessage("content", found);
+                    })();""",
+                'closing.html': '<!DOCTYPE html><script src="closing.js"></script>',
+                # The second set() still waits for the first when the page goes.
+                'closing.js': self.VALUES + """
+                    browser.storage.local.set({first: picture(2)});
+                    browser.storage.local.set({second: picture(3)});
+                    window.close();""",
+            },
+            **options)
+        extension.startup()
+        return extension
+
+    def check_described(self, described, expected):
+        self.assertEqual(described, expected)
+        self.assertEqual(
+            {name: described['file'][name] for name in ('kind', 'type', 'name', 'lastModified')},
+            {'kind': '[object File]', 'type': 'text/plain', 'name': 'notes ż.txt', 'lastModified': 5})
+        self.assertEqual(
+            {name: described['picture'][name] for name in ('kind', 'type', 'size')},
+            {'kind': '[object Blob]', 'type': 'image/png', 'size': 300000})
+
+    def test_areas(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            for area in ('local', 'session'):
+                with self.subTest(area):
+                    result = background.eval("""(async () => {
+                        const area = browser.storage.%s;
+                        const nextChange = () => new Promise(done => area.onChanged.addListener(
+                            function listener(changes) {
+                              area.onChanged.removeListener(listener);
+                              done(changes);
+                            }));
+                        const set = nextChange();
+                        await area.set(items());
+                        const newValues = Object.fromEntries(
+                            Object.entries(await set).map(([key, change]) => [key, change.newValue]));
+                        const found = {
+                          get: await describe(await area.get()),
+                          changed: await describe(newValues),
+                          defaults: await describe(await area.get({...items(), picture: 0, missing: 1})),
+                        };
+                        const usedBytes = await area.getBytesInUse("picture");
+                        const missing = await area.get({missing: {blob: picture(5)}});
+
+                        // Reading a Blob takes time, and the calls keep their order.
+                        const replaced = nextChange();
+                        area.set({picture: picture(6)});
+                        area.set({picture: "later"});
+                        const later = await area.get("picture");
+                        const {oldValue, newValue} = (await replaced).picture;
+                        return {
+                          expected: await describe(items()),
+                          found,
+                          usedBytes,
+                          missing: [await describeBlob(missing.missing.blob), await describeBlob(picture(5))],
+                          later,
+                          replaced: [await describeBlob(oldValue), await describeBlob(newValue)],
+                          replacedExpected: [await describeBlob(picture(1)), await describeBlob(picture(6))],
+                        };
+                    })()""" % area)
+                    for way, described in result['found'].items():
+                        with self.subTest(way):
+                            self.check_described(described, result['expected'])
+                    self.assertGreaterEqual(result['usedBytes'], 300000)
+                    self.assertLess(result['usedBytes'], 301000)
+                    self.assertEqual(*result['missing'])
+                    self.assertEqual(result['later'], {'picture': 'later'})
+                    self.assertEqual(result['replaced'], result['replacedExpected'])
+        finally:
+            background.close()
+        extension.unload()
+
+    def test_too_large(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            result = background.eval("""(async () => {
+                const errors = {};
+                for (const area of ["local", "session"]) {
+                  await browser.storage[area].set({kept: 1});
+                  const large = new Blob([new Uint8Array(64 * 1024 * 1024 + 1)]);
+                  const set = browser.storage[area].set({kept: 2, large}).catch(e => e.message);
+                  // A call that waited for it runs all the same.
+                  const stored = await browser.storage[area].get();
+                  errors[area] = [await set, stored];
+                }
+                // Within a set()'s limit, over storage.local's quota.
+                errors.quota = await browser.storage.local.set(
+                    {large: new Blob([new Uint8Array(12 * 1024 * 1024)])}).catch(e => e.message);
+                return errors;
+            })()""")
+        finally:
+            background.close()
+        error = 'QuotaExceededError: storage.%s API call exceeded its quota limitations.'
+        self.assertEqual(result, {
+            'local': [error % 'local', {'kept': 1}],
+            'session': [error % 'session', {'kept': 1}],
+            'quota': error % 'local',
+        })
+        extension.unload()
+
+    def test_after_restart(self):
+        extension = self.load(use_addon_manager='permanent')
+        background = self.browser.extension_background(extension.id)
+        try:
+            expected = background.eval('browser.storage.local.set(items()).then(() => describe(items()))')
+            stored = background.call('Extensions.getStorageItems', id=extension.id,
+                                     storageArea='local')['data']
+        finally:
+            background.close()
+        self.assertEqual([sorted(blob) for blob in stored['picture']['blobs']], [['data', 'type']])
+
+        self.restart_browser()
+        background = self.browser.extension_background(extension.id)
+        try:
+            wait_for(lambda: background.eval('typeof describe') == 'function', what='the background script')
+            self.check_described(background.eval('browser.storage.local.get().then(describe)'), expected)
+        finally:
+            background.close()
+
+        page = self.open_tab('http://example.com/')
+        self.check_described(extension.await_message('content'), expected)
+        self.browser.close_target(page)
+        background = self.browser.extension_background(extension.id)
+        try:
+            self.assertEqual(*background.eval("""(async () => [
+                await describeBlob((await browser.storage.local.get()).fromPage),
+                await describeBlob(picture(4))])()"""))
+        finally:
+            background.close()
+        extension.unload()
+
+    def test_page_that_closes(self):
+        extension = self.load()
+        background = self.browser.extension_background(extension.id)
+        try:
+            background.eval('void browser.tabs.create({url: "closing.html"})')
+            wait_for(lambda: background.eval(
+                'browser.storage.local.get().then(found => Object.keys(found).length)') == 2,
+                what='what the closed page stored')
+            found, expected = background.eval("""(async () => {
+                const {first, second} = await browser.storage.local.get();
+                return [[await describeBlob(first), await describeBlob(second)],
+                        [await describeBlob(picture(2)), await describeBlob(picture(3))]];
+            })()""")
+            self.assertEqual(found, expected)
+        finally:
+            background.close()
+        extension.unload()
+
+
 class FirefoxDiscardedTabsTest(FirefoxTest):
     """Discarded tabs as Firefox gives them (dubna#217): tabs.discard() with
     several tabs keeps them and their IDs, a tab that was opened discarded has
