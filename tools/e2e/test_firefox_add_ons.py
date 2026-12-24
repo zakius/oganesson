@@ -12325,6 +12325,44 @@ class FirefoxTabPlacesTest(FirefoxTest):
                          ['tabGroups.onRemoved', 'tabGroups.onCreated', 'tabGroups.onUpdated'])
         extension.unload()
 
+    def test_chrome_extension_sees_chromiums_events_of_an_add_ons_move(self):
+        listener = self.load_extension(files={
+            'manifest.json': {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1',
+                              'permissions': ['tabs', 'tabGroups'],
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': JS('async function () { const browser = chrome;' + self.EVENTS + """
+              chrome.test.onMessage.addListener(async () => {
+                const names = (await eventsSoFar()).map(([name]) => name)
+                    .filter(name => name.startsWith("tabGroups."));
+                // Without the events of the group's creation.
+                chrome.test.sendMessage(
+                    "names", names.slice(names.indexOf("tabGroups.onRemoved")));
+              });
+              chrome.test.sendMessage("listening");
+            }"""),
+        })
+        listener.startup()
+        listener.await_message('listening')
+        add_on = self.load_extension(
+            manifest={'permissions': ['tabs', 'tabGroups']},
+            background=JS('async function () {' + self.EVENTS + self.MOVE_GROUP + """
+              browser.test.onMessage.addListener(async () => {
+                await browser.windows.remove(from);
+                await browser.windows.remove(to);
+                browser.test.sendMessage("closed");
+              });
+              browser.test.sendMessage("moved");
+            }"""))
+        add_on.startup()
+        add_on.await_message('moved')
+        listener.send_message('names')
+        self.assertEqual(listener.await_message('names'),
+                         ['tabGroups.onRemoved', 'tabGroups.onCreated', 'tabGroups.onUpdated'])
+        add_on.send_message('close')
+        add_on.await_message('closed')
+        add_on.unload()
+        listener.unload()
+
 
 class FirefoxBackgroundWaitTest(FirefoxTest):
     """A message or port to a persistent background page waits until the page
