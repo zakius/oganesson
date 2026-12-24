@@ -408,7 +408,8 @@ def generate_files(manifest, background, files):
     if (manifest.get('background') or {}).get('scripts'):
         manifest['background']['scripts'].insert(0, TEST_API_FILE)
     for script in manifest.get('content_scripts', []):
-        if script.get('js'):
+        # As in Firefox, browser.test isn't in the page's own world.
+        if script.get('js') and script.get('world') != 'MAIN':
             script['js'].insert(0, TEST_API_FILE)
     files['manifest.json'] = json.dumps(manifest)
     for name in list(files):
