@@ -30,7 +30,8 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import (head, head_browserAction, head_containers, head_contentscript, head_devtools,
-                     head_mochitest, head_pageAction, head_search, head_tabs, head_userScripts)
+                     head_dnr, head_mochitest, head_pageAction, head_search, head_tabs,
+                     head_userScripts)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
@@ -12360,6 +12361,138 @@ class FirefoxRequestRulesTest(FirefoxTest):
             'excluded': [1],
             'disabledRegex': [3],
         })
+
+
+class FirefoxRequestMethodsTest(FirefoxTest):
+    """A Firefox add-on's declarativeNetRequest rules may name any request
+    method, and match a request by its own (dubna#441): in static, dynamic and
+    session rules, and after a restart. "other" is a method like any other
+    there. A Chrome extension keeps Chromium's list, where "other" stands for
+    every method that isn't in it."""
+
+    hosts = ('example.com',)
+    PATHS = ('/static', '/upper', '/dynamic', '/excluded', '/other', '/session')
+    METHODS = ('GET', 'PUT', 'NONSIMPLE', 'PROPFIND')
+    routes = {path: (200, {'Content-Type': 'text/html'}, b'<!doctype html><p>page')
+              for path in ('/page', *PATHS)}
+    ID = 'request-methods@test-extension'
+    MANIFEST = {
+        'manifest_version': 3,
+        'permissions': ['declarativeNetRequest', 'declarativeNetRequestFeedback'],
+        'host_permissions': ['<all_urls>'],
+        'declarative_net_request': {
+            'rule_resources': [{'id': 'static', 'enabled': True, 'path': 'static.json'}],
+        },
+    }
+    BLOCK = {'type': 'block'}
+    STATIC_RULES = [
+        {'id': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/static', 'requestMethods': ['propfind']}},
+        # Not in lower case, so it is left out.
+        {'id': 2, 'action': BLOCK,
+         'condition': {'urlFilter': '/upper', 'requestMethods': ['PROPFIND']}},
+    ]
+    DYNAMIC_RULES = [
+        {'id': 1, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/dynamic', 'requestMethods': ['put', 'propfind']}},
+        {'id': 2, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/excluded', 'excludedRequestMethods': ['put', 'propfind']}},
+        {'id': 3, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/other', 'requestMethods': ['other']}},
+    ]
+    SESSION_RULES = [
+        {'id': 1, 'priority': 1, 'action': BLOCK,
+         'condition': {'regexFilter': '/sess', 'requestMethods': ['propfind']}},
+    ]
+    BACKGROUND = JS(r"""function() {
+      const {declarativeNetRequest: dnr} = chrome;
+      chrome.test.onMessage.addListener(async (name, ...args) => {
+        const answer = await Promise.resolve().then(() => dnr[name](...args)).then(
+            result => result ?? null, () => "error");
+        chrome.test.sendMessage("answer", answer);
+      });
+      chrome.test.sendMessage("ready");
+    }""")
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        head_dnr.serve_every_method(cls.server)
+
+    def call(self, extension, name, *args):
+        extension.send_message(name, *args)
+        return extension.await_message('answer')
+
+    def blocked(self):
+        """The methods that don't get through, by path."""
+        page = self.open_tab('http://example.com/page')
+        self.addCleanup(self.browser.close_target, page)
+        return page.eval(f"""(async () => {{
+            const blocked = {{}};
+            for (const path of {json.dumps(self.PATHS)}) {{
+              blocked[path] = [];
+              for (const method of {json.dumps(self.METHODS)}) {{
+                await fetch(path, {{method, cache: "no-store"}}).catch(
+                    () => blocked[path].push(method));
+              }}
+            }}
+            return blocked;
+        }})()""")
+
+    def test_firefox_add_on(self):
+        extension = self.load_extension(
+            use_addon_manager='permanent', background=self.BACKGROUND,
+            manifest={**self.MANIFEST, 'browser_specific_settings': {'gecko': {'id': self.ID}}},
+            files={'static.json': self.STATIC_RULES})
+        extension.startup()
+        extension.await_message('ready')
+        self.assertIsNone(self.call(extension, 'updateDynamicRules',
+                                    {'addRules': self.DYNAMIC_RULES}))
+        self.assertIsNone(self.call(extension, 'updateSessionRules',
+                                    {'addRules': self.SESSION_RULES}))
+        self.assertEqual(self.call(extension, 'getDynamicRules'), self.DYNAMIC_RULES)
+        self.assertEqual(self.call(extension, 'getSessionRules'), self.SESSION_RULES)
+        blocked = {
+            '/static': ['PROPFIND'],
+            '/upper': [],
+            '/dynamic': ['PUT', 'PROPFIND'],
+            '/excluded': ['GET', 'NONSIMPLE'],
+            '/other': [],
+            '/session': ['PROPFIND'],
+        }
+        self.assertEqual(self.blocked(), blocked)
+        for method, rules in (('propfind', [1]), ('nonsimple', []), ('put', [1])):
+            outcome = self.call(extension, 'testMatchOutcome', {
+                'url': 'http://example.com/dynamic', 'type': 'xmlhttprequest', 'method': method})
+            self.assertEqual([rule['ruleId'] for rule in outcome['matchedRules']], rules, method)
+
+        self.restart_from_profile()
+        extension.wakeup_background()
+        extension.await_message('ready')
+        self.assertEqual(self.call(extension, 'getDynamicRules'), self.DYNAMIC_RULES)
+        self.assertEqual(self.blocked(), {**blocked, '/session': []})
+        # A change writes the kept rules again.
+        self.assertIsNone(self.call(extension, 'updateDynamicRules', {'removeRuleIds': [3]}))
+        self.assertEqual(self.call(extension, 'getDynamicRules'), self.DYNAMIC_RULES[:2])
+        self.assertEqual(self.blocked(), {**blocked, '/session': []})
+        extension.unload()
+
+    def test_chrome_extension(self):
+        extension = self.load_extension(files={
+            'manifest.json': {**self.MANIFEST, 'name': 'Chrome extension', 'version': '1',
+                              'background': {'service_worker': 'background.js'}},
+            'background.js': self.BACKGROUND,
+            'static.json': self.STATIC_RULES,
+        })
+        extension.startup()
+        extension.await_message('ready')
+        self.assertEqual(self.call(extension, 'updateDynamicRules',
+                                   {'addRules': self.DYNAMIC_RULES}), 'error')
+        self.assertIsNone(self.call(extension, 'updateDynamicRules',
+                                    {'addRules': self.DYNAMIC_RULES[2:]}))
+        self.assertEqual(self.blocked(), {
+            **{path: [] for path in self.PATHS}, '/other': ['NONSIMPLE', 'PROPFIND']})
+        extension.unload()
 
 
 class FirefoxLoginHeadersTest(FirefoxTest):

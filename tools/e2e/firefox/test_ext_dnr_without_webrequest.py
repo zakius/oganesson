@@ -12,10 +12,9 @@ file that isn't web-accessible ("may not load or link to").
 Chromium's engine differs in three ways. A rule doesn't reach the requests of a
 sandboxed page of another add-on, which block_in_sandboxed_extension_page
 expects. It doesn't see the preflight of a request either, so
-redirect_request_with_dnr_cors_preflight leaves out its redirect of one, and
-the rule for it, whose method "nonsimple" isn't in Chromium's schema. And
-an add-on may fetch its own file after a redirect that isn't in its
-web_accessible_resources, which Firefox's test says of Chrome too, so
+redirect_request_with_dnr_cors_preflight leaves out its redirect of one and
+the rule for it. And an add-on may fetch its own file after a redirect that
+isn't in its web_accessible_resources, which Firefox's test says of Chrome too, so
 redirect_request_with_dnr_to_extensionPath leaves that fetch to web pages.
 """
 
