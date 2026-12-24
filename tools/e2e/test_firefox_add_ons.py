@@ -12511,6 +12511,9 @@ class FirefoxBackgroundWaitTest(FirefoxTest):
     image.src = "http://example.com/slow.png";
     browser.runtime.onMessage.addListener(
         async message => `${message} ${document.readyState}`);
+    // startup() waits for this report, which comes with the load event: here
+    // that event waits for the image.
+    __fxtestReady();
     browser.test.sendMessage("listening");
   }"""),
                         'page.html': '<!doctype html><script src="page.js"></script>',

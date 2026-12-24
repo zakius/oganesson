@@ -20,9 +20,10 @@ class SessionsGetRecentlyClosedPrivateTest(FirefoxTest):
 
     def private_tab(self):
         """openNewForegroundTab() in the private window, which has the focus:
-        the user's new tab (Ctrl+T)."""
+        the user's new tab (Ctrl+T). Not Browser.key(), which may focus the
+        test's first window before."""
         before = {target['id'] for target in self.browser.targets()}
-        self.browser.key('ctrl+t')
+        self.browser.xdotool('key', 'ctrl+t')
         page = head.wait_for(lambda: next(
             (head.Page(target) for target in self.browser.targets()
              if target['type'] == 'page' and target['id'] not in before), None),

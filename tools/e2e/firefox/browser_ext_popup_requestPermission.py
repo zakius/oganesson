@@ -1,12 +1,15 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_popup_requestPermission.js.
 
-The add-on's code is Firefox's, as it is. clickBrowserAction() is a real
-click on the add-on's toolbar button, and the user clicks Allow in the
-prompt. Firefox's add-on names two icons that it doesn't have; here both are
-there, each of one colour, so that the prompt shows which it takes. Left out:
-the icon of the prompt for an add-on without icons, extensionGeneric.svg, a
-file of Firefox's own.
+Chromium closes an add-on's popup when a permission prompt shows, so that the
+popup can't cover or imitate the prompt. That security rule stays, so the
+popup can't see its request() resolve: the add-on's background page checks the
+grant with permissions.onAdded instead. clickBrowserAction() is a real click
+on the add-on's toolbar button, and the user clicks Allow in the prompt.
+Firefox's add-on names two icons that it doesn't have; here both are there,
+each of one colour, so that the prompt shows which it takes. Left out: the
+icon of the prompt for an add-on without icons, extensionGeneric.svg, a file
+of Firefox's own.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -37,25 +40,21 @@ class PopupRequestPermissionTest(FirefoxTest):
                 'optional_permissions': ['<all_urls>'],
                 **manifest_props,
             },
-
+            background=JS('''() => {
+        browser.permissions.onAdded.addListener(({origins}) => {
+          browser.test.assertEq("<all_urls>", String(origins), "the origins granted");
+          browser.test.sendMessage("done");
+        });
+      }'''),
             files={
                 **files,
                 'popup.html': '<meta charset="utf-8"><script src="popup.js"></script>',
                 'popup.js': JS('''async () => {
-        const success = await new Promise(resolve => {
-          browser.test.withHandlingUserInput(() => {
-            resolve(
-              browser.permissions.request({
-                origins: ["<all_urls>"],
-              })
-            );
+        browser.test.withHandlingUserInput(() => {
+          browser.permissions.request({
+            origins: ["<all_urls>"],
           });
         });
-        browser.test.assertTrue(
-          success,
-          "browser.permissions.request promise resolves"
-        );
-        browser.test.sendMessage("done");
       }'''),
             })
 

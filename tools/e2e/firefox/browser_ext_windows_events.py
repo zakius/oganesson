@@ -149,6 +149,11 @@ class WindowsEventsTest(FirefoxTest):
                  'Got focus change event for the correct window ID.')
 
         extension.await_finish('windows.events')
+        # A superfluous WINDOW_ID_NONE (blur) event can also come last.
+        extension.flush()
+        extension.messages[:] = [
+            message for message in extension.messages
+            if message[0] != 'window-focus-changed' or message[1]['winId'] != window_id_none]
         extension.unload()
         monitor.unload()
 

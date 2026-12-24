@@ -7,7 +7,8 @@ link colour and Firefox's own."""
 
 from extension_test_utils import FirefoxTest
 from firefox import head
-from firefox.head_themes import ACCENT_COLOR, BACKGROUND, TEXT_COLOR, load_theme, wait_colors
+from firefox.head_themes import (ACCENT_COLOR, BACKGROUND, TEXT_COLOR, load_theme, wait_colors,
+                                 wait_reset)
 
 
 POPUP_COLOR_DARK = '#00A400'

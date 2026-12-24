@@ -152,6 +152,12 @@ class IncognitoPopupTest(TabsTest):
 
         extension.unload()
 
+    def shown_page_actions(self, extension):
+        """How many windows show the add-on's page action button. A window's
+        node id counts for one Browser.views() only."""
+        return sum(view.visible for view in self.browser.views('FirefoxPageActionView',
+                                                               ExtensionId=extension.id))
+
     def test_02_pageAction_incognito_not_allowed(self):
         url = 'https://example.com/'
         extension = self.load_extension(
@@ -165,21 +171,17 @@ class IncognitoPopupTest(TabsTest):
 
         extension.startup()
         self.open_foreground_tab(url)
-        window = head.window_view(self, 'LocationBarView').widget
         # pageAction button state correct in non-PB
-        self.assertEqual(head.wait_page_action_button(self, extension).widget, window,
-                         'the button is in the normal window')
+        head.wait_page_action_button(self, extension)
+        self.assertEqual(self.shown_page_actions(extension), 1, 'the button is in the normal window')
 
         private_tab = head.open_private_window(self)
         self.load_url(private_tab, url)
-        private_window = head.window_view(self, 'LocationBarView').widget
-        self.check(private_window != window, 'Got a private window')
+        self.assertEqual(self.shown_page_actions(extension), 1,
+                         'pageAction button shows in one window alone')
 
-        shown = {view.widget for view in self.browser.views('FirefoxPageActionView',
-                                                            ExtensionId=extension.id)
-                 if view.visible}
-        self.assertEqual(shown, {window},
-                         'pageAction button shows in the normal window alone')
-
+        # The last button is the normal window's.
         head.close_window(self, head.window_of(self, private_tab))
+        self.assertEqual(self.shown_page_actions(extension), 1,
+                         'pageAction button still shows in the normal window')
         extension.unload()

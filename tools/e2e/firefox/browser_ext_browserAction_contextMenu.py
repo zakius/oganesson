@@ -11,8 +11,9 @@ are here:
 - Manage Extension: Manage extension, which opens the add-on's page in
   chrome://extensions, where Firefox opens its details in about:addons.
 - Remove Extension: Remove from oganesson, with a prompt.
-- Pin to Toolbar, a checkbox: Pin to toolbar, or Unpin from toolbar for a
-  pinned button, which stands for the checked one.
+- Pin to Toolbar, a checkbox: Unpin in the menu of the toolbar button, which
+  stands for the checked one. The Extensions menu has a Pin button in the
+  add-on's row instead of an item in the row's menu.
 
 Left out: customize mode, a mode of Firefox's toolbar; Report Extension, which
 sends a report to addons.mozilla.org and which this browser doesn't have; the
@@ -255,14 +256,13 @@ class BrowserActionContextMenuTest(head.ContextMenuTest):
         menu = self.open_toolbar_context_menu()
 
         # Pinning addon to the addons panel.
-        head.close_extension_context_menu(self, self.item(menu, 'Unpin from toolbar'))
+        head.close_extension_context_menu(self, self.item(menu, 'Unpin'))
 
         wait_for(lambda: not self.in_toolbar(), what='the button to leave the toolbar')
 
         # Testing unpinning in the addons panel
         head.open_extensions_panel(self)
-        menu = head.open_unified_extensions_context_menu(self)
-        head.close_extension_context_menu(self, self.item(menu, 'Pin to toolbar'))
+        self.browser.click_view(self.browser.wait_view('HoverButton', TooltipText='Pin'))
         head.close_extensions_panel(self)
 
         wait_for(self.in_toolbar, what='the button to be back in the toolbar')
@@ -283,7 +283,7 @@ class BrowserActionContextMenuTest(head.ContextMenuTest):
 
         head.open_extensions_panel(self)
         menu = head.open_unified_extensions_context_menu(self)
-        for label in ('Pin to toolbar', 'Unpin from toolbar'):
+        for label in ('Pin', 'Unpin'):
             self.is_(menu.by_label(label), [], 'Pin to Toolbar is hidden.')
         head.close_context_menu(self)
         head.close_extensions_panel(self)
