@@ -37,6 +37,7 @@ from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
+from firefox.test_ext_webRequest_filterTypes import RESOURCE_TYPES
 from harness import (BINARY, DEVELOPER_MODE, WAYLAND, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
@@ -12998,9 +12999,9 @@ class FirefoxResourceTypesTest(FirefoxTest):
     """A Firefox add-on's declarativeNetRequest rules may name Firefox's
     resource types (dubna#447), in static, dynamic and session rules, and after
     a restart. They match the requests that webRequest gives those types here:
-    a JSON module is "json" and no "script", "imageset" is an image, "beacon" a
-    ping, and no request has the others. A Chrome extension keeps Chromium's
-    list, where a JSON module is a script."""
+    a JSON module is "json" and no "script", and "imageset" is an image. A Chrome
+    extension keeps Chromium's list, where a JSON module is a script.
+    FirefoxRequestTypesTest has the other types that requests have."""
 
     hosts = ('example.com',)
     PATHS = ('/static', '/scripts', '/excluded', '/none', '/any', '/session', '/set')
@@ -13102,9 +13103,11 @@ class FirefoxResourceTypesTest(FirefoxTest):
                 ('/static', 'json', [1]), ('/static', 'script', []),
                 ('/scripts', 'json', []), ('/scripts', 'script', [11]),
                 ('/excluded', 'json', []), ('/excluded', 'main_frame', [12]),
+                ('/excluded', 'xslt', []), ('/excluded', 'beacon', [12]),
                 ('/none', 'xslt', [13]), ('/none', 'stylesheet', []), ('/none', 'other', []),
+                ('/none', 'speculative', [13]), ('/none', 'json', []), ('/none', 'beacon', []),
                 ('/any', 'main_frame', []), ('/any', 'json', [14]), ('/any', 'web_manifest', [14]),
-                ('/beacon', 'beacon', [15]), ('/beacon', 'image', []),
+                ('/beacon', 'beacon', [15]), ('/beacon', 'ping', []), ('/beacon', 'xslt', []),
                 ('/session', 'json', [21]), ('/set', 'imageset', [22])):
             outcome = self.call(extension, 'testMatchOutcome',
                                 {'url': f'http://example.com{path}', 'type': type_name})
@@ -13135,6 +13138,124 @@ class FirefoxResourceTypesTest(FirefoxTest):
                                     {'addRules': self.DYNAMIC_RULES[:1]}))
         self.assertEqual(self.blocked(),
                          {**{path: [] for path in self.PATHS}, '/scripts': ['json', 'js']})
+        extension.unload()
+
+
+class FirefoxRequestTypesTest(FirefoxTest):
+    """webRequest and declarativeNetRequest name a request as Firefox does
+    (dubna#453): a web app manifest, an XSLT style sheet, a beacon beside a
+    link's ping, a worklet's script and a WebTransport connection. A listener
+    and a rule for a type get the requests of that type alone."""
+
+    # Chromium has XSLT off, but for sites in its deprecation trial.
+    browser_args = (*FirefoxTest.browser_args, '--enable-blink-features=XSLT')
+    # Only keeps the WebTransport connection on this machine.
+    hosts = ('example.com',)
+    # The path of each kind of request, and its type.
+    KINDS = {'beacon': 'beacon', 'ping': 'ping', 'manifest': 'web_manifest', 'xslt': 'xslt',
+             'worklet': 'script', 'transport': 'other'}
+    routes = {
+        # A secure context, as it is on 127.0.0.1, for worklets and WebTransport.
+        '/page': (200, {'Content-Type': 'text/html'}, b"""<!doctype html>
+            <link rel="icon" href="data:,"><link rel="manifest" href="/kept/manifest">
+            <a href="#there" ping="/kept/ping /blocked/ping">link</a>
+            <script>
+            function load() {
+              document.querySelector("a").click();
+              for (const path of ["kept", "blocked"]) {
+                navigator.sendBeacon(`/${path}/beacon`, "data");
+                new OfflineAudioContext(1, 1, 44100).audioWorklet.addModule(
+                    `/${path}/worklet`).catch(() => {});
+                const transport = new WebTransport(`https://example.com/${path}/transport`);
+                transport.ready.catch(() => {});
+                transport.closed.catch(() => {});
+                const frame = document.createElement("iframe");
+                frame.src = `/${path}.xml`;
+                document.body.append(frame);
+              }
+            }</script>"""),
+        **{f'/{path}.xml': (200, {'Content-Type': 'text/xml'},
+                            f'<?xml version="1.0"?><?xml-stylesheet type="text/xsl" '
+                            f'href="/{path}/xslt"?><data/>'.encode())
+           for path in ('kept', 'blocked')},
+        '/kept/manifest': (200, {'Content-Type': 'application/manifest+json'}, b'{}'),
+        '/kept/worklet': (200, {'Content-Type': 'text/javascript'}, b''),
+        '/kept/xslt': (200, {'Content-Type': 'text/xml'}, b"""<xsl:stylesheet version="1.0"
+            xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/">
+            <html><body>made</body></html></xsl:template></xsl:stylesheet>"""),
+    }
+
+    def rules(self):
+        """For each kind a rule of its own type, and one of every other type,
+        which must not match."""
+        for number, (kind, type_name) in enumerate(self.KINDS.items(), 1):
+            for rule_id, path, types in (
+                    (number, 'blocked', [type_name]),
+                    (100 + number, 'kept', [name for name in RESOURCE_TYPES if name != type_name])):
+                yield {'id': rule_id, 'action': {'type': 'block'},
+                       'condition': {'urlFilter': f'/{path}/{kind}|', 'resourceTypes': types}}
+
+    def test_types(self):
+        rules = list(self.rules())
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['webRequest', 'declarativeNetRequest',
+                                'declarativeNetRequestFeedback', 'privacy', '<all_urls>'],
+            },
+            background=JS(r"""async function(types, rules) {
+      const state = {seen: {}, filtered: {}, matched: {}};
+      const pathOf = url => /\/(?:kept|blocked)\/.*/.exec(url)?.[0];
+      browser.webRequest.onBeforeRequest.addListener(({url, type}) => {
+        if (pathOf(url)) {
+          state.seen[pathOf(url)] = type;
+        }
+      }, {urls: ["<all_urls>"]});
+      for (const name of types) {
+        browser.webRequest.onBeforeRequest.addListener(({url}) => {
+          if (pathOf(url)) {
+            (state.filtered[pathOf(url)] ??= {})[name] = true;
+          }
+        }, {urls: ["<all_urls>"], types: [name]});
+      }
+      browser.declarativeNetRequest.onRuleMatchedDebug.addListener(({rule, request}) => {
+        state.matched[rule.ruleId] = [pathOf(request.url), request.type];
+      });
+      browser.test.onMessage.addListener(() => browser.test.sendMessage("state", state));
+      // This browser has a link's pings off.
+      await browser.privacy.websites.hyperlinkAuditingEnabled.set({value: true});
+      await browser.declarativeNetRequest.updateSessionRules({addRules: rules});
+      browser.test.sendMessage("ready");
+    }""", json.dumps(RESOURCE_TYPES), json.dumps(rules)))
+        extension.startup()
+        extension.await_message('ready')
+
+        page = self.open_tab(self.server.url('/page'))
+        self.addCleanup(self.browser.close_target, page)
+        page.eval('load()')
+        # The browser reads a manifest only when something asks for it.
+        page.call('Page.getAppManifest')
+        page.eval('document.querySelector("link[rel=manifest]").href = "/blocked/manifest"')
+        page.call('Page.getAppManifest')
+
+        def state():
+            extension.send_message('state')
+            return extension.await_message('state')
+
+        seen = {f'/{path}/{kind}': type_name for path in ('kept', 'blocked')
+                for kind, type_name in self.KINDS.items()}
+        wait_for(lambda: len(state()['seen']) == len(seen)
+                 and len(state()['matched']) >= len(self.KINDS), what='the requests and the rules')
+        result = state()
+        self.assertEqual(result['seen'], seen)
+        self.assertEqual(result['filtered'], {path: {type_name: True}
+                                              for path, type_name in seen.items()})
+        self.assertEqual(result['matched'], {
+            str(number): [f'/blocked/{kind}', type_name]
+            for number, (kind, type_name) in enumerate(self.KINDS.items(), 1)})
+        # The test's server has no WebTransport.
+        kept = {f'/kept/{kind}' for kind in self.KINDS if kind != 'transport'}
+        wait_for(lambda: kept <= set(self.server.requests), what='the requests that no rule blocks')
+        self.assertFalse([path for path in self.server.requests if path.startswith('/blocked/')])
         extension.unload()
 
 
