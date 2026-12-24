@@ -35,7 +35,7 @@ from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
-from harness import (BINARY, DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed,
+from harness import (BINARY, DEVELOPER_MODE, WAYLAND, BrowserTest, Page, Server, amo_signed,
                      extension_id, processes, signature_root_arg, signing_root, unpack_xpi,
                      wait_for, zipped)
 from test_browser_traffic import certificate
@@ -8807,6 +8807,58 @@ class FirefoxPopupClassicScrollBarTest(FirefoxPopupWidthTest):
 
     SCROLL_BAR = 15
     browser_args = (*FirefoxPopupWidthTest.browser_args, '--disable-features=OverlayScrollbar')
+
+
+class PopupInSmallWindowTest(FirefoxTest):
+    """An add-on's popup and the Extensions menu scroll in a window that is
+    too small for them, where X11 draws them inside the window and used to
+    cut them off (#256). On Wayland both have a window of their own."""
+
+    HEIGHT = 400
+    ADD_ONS = 8
+
+    def bottom(self, view):
+        return view.bounds['y'] + view.bounds['height']
+
+    @unittest.skipIf(WAYLAND, 'both have a window of their own')
+    def test_popup_and_menu_fit_the_window(self):
+        extensions = [self.load_extension(manifest={
+            'name': f'Small window {n}',
+            'browser_action': {'default_popup': 'popup.html'},
+        }, files={'popup.html': '<!DOCTYPE html><html><head><meta charset="utf-8">'
+                                '<style>body { margin: 0; width: 300px }</style></head>'
+                                '<body><div style="height: 900px"></div></body></html>'})
+                      for n in range(self.ADD_ONS)]
+        for extension in extensions:
+            extension.startup()
+        head.pin_to_toolbar(self, extensions[-1], True)
+
+        tab = next(t for t in self.browser.targets() if t['type'] == 'page')
+        window = self.browser.browser_call('Browser.getWindowForTarget', targetId=tab['id'])
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window['windowId'],
+                                  bounds={'height': self.HEIGHT})
+        browser_view = self.browser.wait_view(
+            'BrowserView', match=lambda v: v.bounds['height'] <= self.HEIGHT)
+
+        popup = head_browserAction.open_browser_action_panel(self, extensions[-1], pinned=True)
+        view = self.browser.wait_view('ExtensionPopup', match=lambda v: v.bounds['height'] > 200)
+        self.assertLessEqual(self.bottom(view), self.bottom(browser_view))
+        popup.call('Input.dispatchMouseEvent', type='mouseWheel', x=20, y=20, deltaX=0, deltaY=2000)
+        wait_for(lambda: popup.eval('Math.round(scrollY + innerHeight)', gesture=False) == 900,
+                 what="the wheel to scroll to the popup's end")
+
+        # A popup that fits is as high as its content.
+        popup.eval("document.body.firstElementChild.style.height = '50px'")
+        wait_for(lambda: popup.eval('innerHeight', gesture=False) == 50, what='a short popup')
+        head_browserAction.close_browser_action(self, extensions[-1])
+
+        # The menu's last item is in reach, below a list that scrolls.
+        self.browser.click_view(head.window_view(self, 'ExtensionsToolbarButton'))
+        manage = self.browser.wait_view('BubbleMenuItemButton', Text='Manage extensions')
+        self.assertLessEqual(self.bottom(manage), self.bottom(browser_view))
+        self.browser.click_view(manage)
+        wait_for(lambda: any(t['url'].startswith('chrome://extensions')
+                             for t in self.browser.targets()), what='chrome://extensions')
 
 
 class FirefoxStorageCloneTest(FirefoxTest):

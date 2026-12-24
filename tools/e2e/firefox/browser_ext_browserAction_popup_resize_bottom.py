@@ -7,6 +7,14 @@ BrowserTestUtils.openNewBrowserWindow() and closeWindow() are head's, and the
 window's resizeTo() and moveTo() are DevTools' Browser.setWindowBounds(). As
 in Firefox, the window may not go where it is asked (this browser's window has
 a minimum size), and the test goes on from where it is.
+
+It fails on Linux, and that difference stays (zakius/oganesson#256). On X11
+Chromium draws the Extensions menu and the popup inside the browser window, so
+nothing of them shows above it. A window of their own would be one that the
+window manager doesn't manage: it would take the keyboard focus from the
+browser window, and an open popup would stay above every other app. On Wayland
+they have such a window, which the compositor keeps with the browser's, but
+the browser can't know that it is at the bottom of the screen.
 """
 
 import time
