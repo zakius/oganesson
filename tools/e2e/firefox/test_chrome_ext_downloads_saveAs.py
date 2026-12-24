@@ -8,15 +8,9 @@ name it proposed. Downloads go to the Downloads folder of the browser's own
 temporary HOME. download.prompt_for_download stands for Firefox's pref
 browser.download.useDownloadDir.
 
-Left out:
-- the last folder that the user picked, which this browser has for all
-  downloads and Firefox for each add-on and for private windows apart, and
-  Firefox's mode of private windows only;
-- the error "Download canceled by the user": this browser's download() settles
-  before the dialog opens, and a download that the user cancels there ends as
-  interrupted. The port checks that no file is there."""
-
-import time
+Left out is the last folder that the user picked, which this browser has for all
+downloads and Firefox for each add-on and for private windows apart, and
+Firefox's mode of private windows only."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
@@ -87,7 +81,10 @@ class DownloadsSaveAsTest(FirefoxTest):
             # Test the user canceling the save dialog.
             download(filename, save_as, private)
             self.browser.answer_save_dialog('Escape')
-            time.sleep(1)
+            result = extension.await_message('done')
+            self.assertFalse(result['ok'], 'download rejected if the user cancels the dialog')
+            self.assertEqual(result['message'], 'Download canceled by the user',
+                             'with the correct message')
             self.assertFalse((folder / filename).exists(), 'file was not downloaded')
 
         # saveAs=true uses the file picker as expected

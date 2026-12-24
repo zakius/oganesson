@@ -1057,6 +1057,47 @@ class FirefoxDownloadsQueryTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxDownloadsUserAgentTest(FirefoxTest):
+    """downloads.download() sends the add-on's User-Agent header, as in
+    Firefox, and still refuses other headers of Chromium's list (dubna#430)."""
+
+    received = []
+
+    def file(headers):
+        FirefoxDownloadsUserAgentTest.received.append(headers.get('User-Agent'))
+        return 200, {'Content-Type': 'text/plain'}, b'file'
+
+    routes = {'/user-agent.txt': file}
+
+    def test_user_agent(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['downloads']},
+            background=JS('''function background() {
+              browser.test.onMessage.addListener(async (url, name) => {
+                try {
+                  await browser.downloads.download({url, headers: [{name, value: "Test/1.0"}]});
+                  browser.test.sendMessage("done", null);
+                } catch (error) {
+                  browser.test.sendMessage("done", error.message);
+                }
+              });
+            }'''))
+        extension.startup()
+        url = self.server.url('/user-agent.txt')
+        for name in ('User-Agent', 'user-agent'):
+            self.received.clear()
+            extension.send_message(url, name)
+            self.assertIsNone(extension.await_message('done'))
+            wait_for(lambda: self.received, what='the request')
+            self.assertEqual(self.received, ['Test/1.0'])
+        self.received.clear()
+        for name in ('Host', 'Referer', 'Sec-Test'):
+            extension.send_message(url, name)
+            self.assertIsNotNone(extension.await_message('done'), name)
+        self.assertEqual(self.received, [])
+        extension.unload()
+
+
 class FirefoxDownloadsAtOnceTest(FirefoxTest):
     """A Firefox add-on's download exists before the server answers, and
     follows what the add-on or the server then does (dubna#359)."""
