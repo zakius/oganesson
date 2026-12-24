@@ -608,6 +608,13 @@ def installed_id(folder, manifest):
     return digest.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
 
 
+def has_background(manifest):
+    """Whether the add-on has a background to start. One with an empty list of
+    scripts has nothing to run: Firefox makes an empty page for it."""
+    background = manifest.get('background')
+    return bool(background) and background != {'scripts': []}
+
+
 def backgrounds(browser):
     """The add-ons whose background page or service worker runs."""
     return {t['url'].split('/')[2] for t in browser.targets()
@@ -760,7 +767,7 @@ def run_group(items, xpis, work, args=()):
         restart = len(browser.log_path.read_text(errors='replace'))
         browser.start()
         expected = {ids[i] for i, error in install_errors.items()
-                    if not error and manifests[i].get('background')}
+                    if not error and has_background(manifests[i])}
         # Every background that will start, or the end of START.
         deadline = time.monotonic() + START
         while time.monotonic() < deadline:
@@ -779,7 +786,7 @@ def run_group(items, xpis, work, args=()):
             extension = ids[item_id]
             info = installed.get(extension)
             uncaught = uncaught_errors(extension, manifests[item_id], log[restart:], info)
-            background = (extension in started) if manifests[item_id].get('background') else None
+            background = (extension in started) if has_background(manifests[item_id]) else None
             found, error = level(install_error, background,
                                  unknown(manifests[item_id], keys, permissions), uncaught)
             results[item_id] = (found, error and error[:ERROR_LENGTH])

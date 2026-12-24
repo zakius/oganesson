@@ -13816,6 +13816,40 @@ class FirefoxBackgroundWaitTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxEarlyResponseTest(FirefoxTest):
+    """The first answer of an API reaches a background's script after all of
+    background.scripts have run, so code after an `await` finds what a later
+    script defines (dubna#457). Between 200 files Chromium's answer came first."""
+
+    def test_storage_answer(self):
+        fillers = [f'filler{number}.js' for number in range(200)]
+        scripts = ['first.js', *fillers, 'last.js']
+        for version in (2, 3):
+            with self.subTest(manifest_version=version):
+                extension = self.load_extension(
+                    manifest={'manifest_version': version, 'permissions': ['storage'],
+                              'background': {'scripts': list(scripts)}},
+                    files={
+                        **{name: '// Nothing.' for name in fillers},
+                        'first.js': JS(r"""async function() {
+    browser.storage.local.get("early", () => {
+      browser.test.sendMessage("callback", typeof later);
+    });
+    await browser.storage.local.get("early");
+    const defined = typeof later;
+    // An answer that comes after the page has loaded is not held back.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await browser.storage.local.set({early: 1});
+    browser.test.sendMessage("promise", [defined, await browser.storage.local.get("early")]);
+  }"""),
+                        'last.js': 'function later() {}',
+                    })
+                extension.startup()
+                self.assertEqual(extension.await_message('callback'), 'function')
+                self.assertEqual(extension.await_message('promise'), ['function', {'early': 1}])
+                extension.unload()
+
+
 class FirefoxAboutBlankScriptTest(FirefoxTest):
     """A content script in a new tab's about:blank finds a finished document, whatever its run_at
     is, and imports a web-accessible module of its add-on, as in Firefox 162."""

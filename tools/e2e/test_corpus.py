@@ -29,6 +29,8 @@ CONTENT = {'content_scripts': [{'matches': ['https://*.example.org/*'], 'js': ['
 # other files.
 ADDONS = {
     'works': (BACKGROUND_MV2, 'self.started = true;', 'L3'),
+    # No script to run, so no background to wait for (zakius/dubna#457).
+    'no-background-script': ({**BACKGROUND_MV2, 'background': {'scripts': []}}, '', 'L3'),
     'firefox-metadata': ({**BACKGROUND_MV2, 'browser_specific_settings': {
         'gecko': {'id': 'probe@example.org'}}}, 'self.started = true;', 'L3'),
     # Its ID comes from its Gecko ID, not from the key.
