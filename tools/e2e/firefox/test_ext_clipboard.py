@@ -3,7 +3,13 @@ toolkit/components/extensions/test/mochitest/test_ext_clipboard.html.
 
 The add-ons' code is Firefox's, as it is. mochi.test is a local server. The
 test reads and fills the clipboard as the user does, with Ctrl+V and Ctrl+C in
-a page's text field."""
+a page's text field.
+
+The content script without the permission runs in a browser of its own, before
+any user gesture: Chromium lets a page copy without the permission for 5
+seconds after one, and hands a gesture on from page to page through an add-on.
+A page's message to uBlock Origin brings it along, and the page that uBlock
+Origin next runs a script in gets it."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
@@ -46,7 +52,8 @@ PASTE = '''function () {
       }'''
 
 
-class ClipboardTest(FirefoxTest):
+class ClipboardPagesTest(FirefoxTest):
+    """The pages and add-ons that both classes below use."""
 
     hosts = ('mochi.test',)
     routes = {
@@ -93,6 +100,20 @@ class ClipboardTest(FirefoxTest):
                 'contentscript.js': JS(source),
             })
 
+
+class ContentScriptPermissionsTest(ClipboardPagesTest):
+
+    def test_03_contentscript_clipboard_permissions(self):
+        extension = self.content_script_extension(PERMISSIONS_DENIED)
+        extension.startup()
+        page = self.open_tab(PAGE)
+        extension.await_message('ready')
+        self.browser.close_target(page)
+        extension.unload()
+
+
+class ClipboardTest(ClipboardPagesTest):
+
     def check_copy(self, extension, text):
         extension.send_message(text)
         # The add-on gives no answer: its assertion's report comes once it copied.
@@ -110,14 +131,6 @@ class ClipboardTest(FirefoxTest):
         extension.startup()
         extension.await_message('ready')
         self.check_copy(extension, 'dummy string to copy')
-        extension.unload()
-
-    def test_03_contentscript_clipboard_permissions(self):
-        extension = self.content_script_extension(PERMISSIONS_DENIED)
-        extension.startup()
-        page = self.open_tab(PAGE)
-        extension.await_message('ready')
-        self.browser.close_target(page)
         extension.unload()
 
     def test_04_contentscript_clipboard_copy(self):
