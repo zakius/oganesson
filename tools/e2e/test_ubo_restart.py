@@ -8,7 +8,8 @@ Test 1 holds the navigation with uBlock's own suspension,
 filters, it holds requests with a pending promise, as in Firefox: a page
 opened while it loads its lists gets its image and audio, and not the image a
 filter blocks. An add-on whose reload fails, the only one with webRequest,
-gets the requests of a page opened meanwhile once it loads again.
+gets the requests of a page opened meanwhile once it loads again. uBlock saves
+its built filters soon after it loaded its lists, and the next launch uses them.
 """
 
 import base64
@@ -220,6 +221,39 @@ class FailedReloadTest(BrowserTest):
             extensions.close()
             if page:
                 page.close()
+
+
+class SavedFiltersTest(BrowserTest):
+    """uBlock saves its built filters, the selfie, well before its own 53 s
+    (dubna/patches/ublock-selfie-delay.patch)."""
+
+    wait_ubo = True
+
+    def test_the_launch_after_a_short_session_uses_the_saved_filters(self):
+        ubo = self.browser.ubo_background()
+        try:
+            # No list update, which would drop the saved filters again. Without
+            # compiled lists, as on a new profile, the load writes them too.
+            ubo.eval("""Promise.all([import('/js/assets.js'), µBlock.isReadyPromise])
+                .then(async ([assets]) => {
+                    µBlock.changeUserSettings('autoUpdate', false);
+                    assets.default.updateStop();
+                    await assets.default.remove(/^compiled\\//);
+                    await µBlock.loadFilterLists();
+                })""")
+            wait_for(lambda: ubo.eval('µBlock.selfieIsInvalid === false'), timeout=25,
+                     what='uBlock Origin to save its filters')
+        finally:
+            ubo.close()
+        self.browser.quit()
+        self.browser.start()
+        ubo = self.browser.ubo_background()
+        try:
+            self.assertIn('(selfie)', wait_for(
+                lambda: ubo.eval('µBlock.supportStats.allReadyAfter'), what='uBlock Origin'))
+        finally:
+            ubo.close()
+
 
 if __name__ == '__main__':
     unittest.main()
