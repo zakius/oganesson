@@ -883,12 +883,14 @@ class FirefoxTest(BrowserTest):
             self.extensions.remove(extension)
             self.unloaded.append(extension)
 
-    def restart_from_profile(self):
+    def restart_from_profile(self, *urls):
         """restart_browser(), which starts the permanent add-ons from the
         profile, as unpacked ones (location 4), the way installed add-ons
         start: --load-extension would install them again, and an install drops
         the content scripts an add-on has registered and what it changed in
-        its static declarativeNetRequest rulesets. The browser starts a
+        its static declarativeNetRequest rulesets. The browser's start also
+        drops the preferences of an add-on that DevTools loaded, and with them
+        the webRequest listeners that it waits for. The browser starts a
         persistent background only; wakeup_background() starts an event page."""
         self.browser.quit()
         path = self.browser.profile / 'Default/Preferences'
@@ -902,7 +904,10 @@ class FirefoxTest(BrowserTest):
         path.write_text(json.dumps(prefs))
         self.browser.args = [arg for arg in self.browser.args
                              if not arg.startswith('--load-extension=')]
+        args = self.browser.args
+        self.browser.args = [*args, *urls]
         self.browser.start()
+        self.browser.args = args  # A later restart doesn't open them again.
         self.forget_temporary_extensions()
 
     def check(self, passed, message, token=None):
