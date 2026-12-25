@@ -628,7 +628,7 @@ class Browser:
     def __init__(self, args=(), first_run=False, prefs=None, env=None, pipe=False,
                  wayland=WAYLAND, local_state=None, wait_ubo=False):
         if not BINARY.is_file():
-            raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build')
+            raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build --release')
         # A test may start another copy of the browser on the profile.
         self.binary = BINARY
         self.root = Path(tempfile.mkdtemp(prefix='oganesson-e2e-'))

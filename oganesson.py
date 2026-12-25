@@ -379,7 +379,7 @@ def write_stamp(force=False, amended=None):
     # record, and leaves the tree half patched.
     if not force and not stamped and (SRC / '.downloaded.stamp').is_file():
         fail('the tree was fetched but has no stamp, so a failed build may have left it half '
-             'prepared; run ./oganesson.py build, or, if it holds the current patches, '
+             'prepared; run ./oganesson.py build --release, or, if it holds the current patches, '
              'stamp with --force.')
     if not force and (not record or [record['tree']] != stamped):
         print('oganesson: no record of the last stamp\'s inputs; stamping without a check',
@@ -515,7 +515,7 @@ def snapshot(args):
 def run(args):
     binary = SRC / 'out/Default/oganesson'
     if not binary.exists():
-        fail('nothing built yet; run ./oganesson.py build')
+        fail('no dev build yet; run ./oganesson.py build --dev')
     os.execv(str(binary), [str(binary), f'--user-data-dir={WORK / "profile"}', *args.extra])
 
 
@@ -562,7 +562,8 @@ def test(args):
     binary = (args.binary or SRC / 'out' / ('Release' if args.release else 'Default') / 'oganesson').resolve()
     # The harness skips, rather than fails, without a browser.
     if not binary.is_file():
-        fail(f'no browser binary at {binary}; run ./oganesson.py build')
+        fail(f'no browser binary at {binary}; pass --release or --binary, or run '
+             './oganesson.py build --dev')
     lock = hold_checkout('test')  # noqa: F841 (held until exit)
     # A full run starts with the unit tests, in the binary's build folder.
     if not args.suites:
@@ -638,10 +639,16 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     build_parser = commands.add_parser('build', help='prepare the tree and build it in a container')
-    build_parser.add_argument('--release', action='store_true',
-                              help='official build for x86-64-v2 instead of a component build (much slower)')
-    build_parser.add_argument('--windows', action='store_true',
+    # No default: the dev build shares no objects with the release build, so one started by a
+    # forgotten --release compiles all of Chromium again (28 CPU-hours on 2026-12-22).
+    build_target = build_parser.add_mutually_exclusive_group(required=True)
+    build_target.add_argument('--release', action='store_true',
+                              help='the Linux release build, official and for x86-64-v2, in out/Release')
+    build_target.add_argument('--windows', action='store_true',
                               help='the Windows x64 release build, cross-compiled (see windows/)')
+    build_target.add_argument('--dev', action='store_true',
+                              help='the dev build, a component build in out/Default that nothing '
+                                   'ships; it shares no objects with the release build')
     build_parser.add_argument('-j', '--jobs', type=int, default=os.environ.get('OGANESSON_JOBS'),
                               help="parallel compile jobs (default: $OGANESSON_JOBS, else the machine's CPUs)")
     build_parser.add_argument('--nice', type=int, metavar='N',

@@ -694,7 +694,7 @@ class FirefoxLocaleFolderPackTest(unittest.TestCase):
 
     def setUp(self):
         if not BINARY.is_file():
-            raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build')
+            raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build --release')
         self.folder = Path(tempfile.mkdtemp(prefix='oganesson-firefox-locale-pack-'))
         self.addCleanup(shutil.rmtree, self.folder)
 
