@@ -82,9 +82,13 @@ class DnrWebrequestTest(FirefoxTest):
     def test_02_upgradeScheme_and_redirect_request_with_dnr(self):
         background = JS('''async function background() {
     let onBeforeRequestSeen = [];
+    const redirected = Promise.withResolvers();
     browser.webRequest.onBeforeRequest.addListener(
       d => {
         onBeforeRequestSeen.push(d.url);
+        if (d.url === "http://redir/here") {
+          redirected.resolve();
+        }
         // webRequest cancels, but DNR should actually be taking precedence.
         return { cancel: true };
       },
@@ -115,6 +119,9 @@ class DnrWebrequestTest(FirefoxTest):
       "Failed to fetch",
       "although initially redirected by DNR, ultimately blocked by webRequest"
     );
+    // The browser can report the failed fetch before the last event reaches
+    // this background page. Check the sequence once both have arrived.
+    await redirected.promise;
     // DNR is documented to take precedence over webRequest.
     // So we should actually see redirects according to the DNR rules, and
     // the webRequest listener should still be able to observe all requests.
