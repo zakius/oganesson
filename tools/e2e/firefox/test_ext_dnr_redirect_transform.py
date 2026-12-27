@@ -101,6 +101,7 @@ class DnrRedirectTransformTest(FirefoxTest):
 
     def run_as_dnr_extension(self, background, manifest=None):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=f'({background})(({MAKE_DNR_TEST_UTILS})())',
             manifest={
                 'manifest_version': 3,

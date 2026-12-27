@@ -1,0 +1,122 @@
+# X11: an extension's popup and the Extensions menu scroll in a small window (zakius/oganesson#256).
+# Chromium draws a bubble inside its browser window there and cuts off what doesn't fit, where
+# Wayland and Windows give it a window of its own (supports_subwindows_as_accelerated_widgets).
+# - extension_popup.cc: the popup is at most as large as the room in the window.
+# - extensions_menu_view.{h,cc}: the list of extensions is as much shorter as the menu is too tall.
+--- a/chrome/browser/ui/views/extensions/extension_popup.cc
++++ b/chrome/browser/ui/views/extensions/extension_popup.cc
+@@ -23,12 +23,14 @@
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ #include "ui/views/border.h"
++#include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/bubble/bubble_frame_view.h"
+ #include "ui/views/controls/native/native_view_host.h"
+ #include "ui/views/layout/fill_layout.h"
+ #include "ui/views/style/platform_style.h"
+ #include "ui/views/widget/widget.h"
++#include "ui/views/window/client_view.h"
+ #include "ui/views/window/dialog_client_view.h"
+ 
+ #if defined(USE_AURA)
+@@ -198,6 +200,17 @@
+       BubbleDialogDelegate::GetMaxAvailableScreenSpaceToPlaceBubble(
+           GetAnchor(), arrow(), adjust_if_offscreen(),
+           views::BubbleFrameView::PreferredArrowAdjustment::kMirror));
++#if BUILDFLAG(IS_LINUX)
++  // X11 draws the popup inside the browser window, which cuts off what doesn't
++  // fit: a popup as large as the room there scrolls instead.
++  gfx::Rect window_bounds = anchor_widget()
++                                ->GetPrimaryWindowWidget()
++                                ->client_view()
++                                ->GetBoundsInScreen();
++  window_bounds.Inset(2 * views::BubbleBorder::kBorderThicknessDip);
++  max_size.SetToMin(
++      GetAvailableSpaceToPlaceBubble(arrow(), GetAnchorRect(), window_bounds));
++#endif  // BUILDFLAG(IS_LINUX)
+   max_size.SetToMax(kMinSize);
+ 
+   return max_size;
+--- a/chrome/browser/ui/views/extensions/extensions_menu_view.h
++++ b/chrome/browser/ui/views/extensions/extensions_menu_view.h
+@@ -29,6 +29,7 @@
+ 
+ namespace views {
+ class Button;
++class ScrollView;
+ class View;
+ }  // namespace views
+ 
+@@ -178,6 +179,9 @@
+ 
+   raw_ptr<views::LabelButton> manage_extensions_button_ = nullptr;
+ 
++  // Holds the sections.
++  raw_ptr<views::ScrollView> scroll_view_ = nullptr;
++
+   // The different sections in the menu.
+   Section cant_access_;
+   Section wants_access_;
+--- a/chrome/browser/ui/views/extensions/extensions_menu_view.cc
++++ b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
+@@ -34,6 +34,7 @@
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/border.h"
++#include "ui/views/bubble/bubble_frame_view.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/controls/separator.h"
+@@ -42,6 +43,12 @@
+ #include "ui/views/style/typography.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/window/client_view.h"
++
++#if BUILDFLAG(IS_LINUX)
++#include "ui/aura/window.h"
++#endif
+ 
+ namespace {
+ // If true, allows more than one instance of the ExtensionsMenuView, which may
+@@ -163,7 +170,7 @@
+   scroll_view->SetHorizontalScrollBarMode(
+       views::ScrollView::ScrollBarMode::kDisabled);
+   scroll_view->SetContents(std::move(extension_buttons));
+-  AddChildView(std::move(scroll_view));
++  scroll_view_ = AddChildView(std::move(scroll_view));
+ 
+   AddChildView(std::make_unique<views::Separator>());
+ 
+@@ -529,6 +536,29 @@
+       anchor, browser, extensions_container, extensions_container_views);
+   views::Widget* widget =
+       views::BubbleDialogDelegateView::CreateBubble(g_extensions_dialog);
++#if BUILDFLAG(IS_LINUX)
++  // X11 draws the menu inside the browser window, which cuts off what doesn't
++  // fit: the list of extensions gets shorter by that much, and scrolls.
++  views::Widget* const window =
++      g_extensions_dialog->anchor_widget()->GetPrimaryWindowWidget();
++  if (g_extensions_dialog->scroll_view_ &&
++      window->GetNativeWindow()->GetRootWindow() ==
++          widget->GetNativeWindow()->GetRootWindow()) {
++    widget->LayoutRootViewIfNecessary();
++    const int overflow =
++        widget->GetWindowBoundsInScreen().bottom() -
++        g_extensions_dialog->GetBubbleFrameView()->GetInsets().bottom() -
++        window->client_view()->GetBoundsInScreen().bottom();
++    // Room for a section's text and an extension or two.
++    constexpr int kMinExtensionButtonsHeightDp = 150;
++    const int height = g_extensions_dialog->scroll_view_->height();
++    if (overflow > 0 && height > kMinExtensionButtonsHeightDp) {
++      g_extensions_dialog->scroll_view_->ClipHeightTo(
++          0, std::max(height - overflow, kMinExtensionButtonsHeightDp));
++      g_extensions_dialog->SizeToContents();
++    }
++  }
++#endif  // BUILDFLAG(IS_LINUX)
+   widget->Show();
+   return widget;
+ }

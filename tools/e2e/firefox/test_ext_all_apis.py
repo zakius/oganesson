@@ -1,0 +1,169 @@
+"""Port of Firefox's
+browser/components/extensions/test/mochitest/test_ext_all_apis.html, with the
+toolkit/components/extensions/test/mochitest/test_ext_all_apis.js that it runs.
+
+The add-ons' code and the lists of APIs are Firefox's. Four things differ,
+and the port allows for each before it compares the lists. The null lastError of
+runtime and extension isn't their own property (firefox_last_error.h), so
+Firefox's code doesn't list it: the port asks for it by its name. Chromium's events
+also have hasListeners() and dispatch(), so Firefox's code goes into them as
+into a namespace, and the port puts them together again. Chromium's enum types
+that Firefox lacks, such as runtime.PlatformNaclArch, stay (dubna's
+webextensions/README.md, "The constants of Firefox's schemas"). KEPT are the
+functions that Firefox lacks and an add-on keeps, for what they do here
+(firefox_members.cc).
+
+Left out: browser.test, which here is the test API of extension_test_utils.py,
+and the namespace experiments, Firefox's own experimental APIs.
+"""
+
+import re
+
+from extension_test_utils import JS
+from firefox.head_mochitest import DIR, MochitestTest
+
+COMMON = '''
+    extension.getURL extension.inIncognitoContext i18n.detectLanguage
+    i18n.getAcceptLanguages i18n.getMessage i18n.getPreferredSystemLanguages
+    i18n.getUILanguage runtime.OnInstalledReason runtime.OnRestartRequiredReason
+    runtime.PlatformArch runtime.PlatformOs runtime.RequestUpdateCheckStatus
+    runtime.getManifest runtime.connect runtime.getDocumentId runtime.getFrameId
+    runtime.getURL runtime.getVersion runtime.id runtime.onConnect
+    runtime.onMessage runtime.sendMessage
+'''.split()
+
+# With browser/'s list of the APIs of tabs and windows.
+BACKGROUND = COMMON + '''
+    contentScripts.register extension.ViewType extension.getBackgroundPage
+    extension.getViews extension.isAllowedFileSchemeAccess
+    extension.isAllowedIncognitoAccess extensionTypes.CSSOrigin
+    extensionTypes.ExecutionWorld extensionTypes.ImageFormat extensionTypes.RunAt
+    management.ExtensionDisabledReason management.ExtensionInstallType
+    management.ExtensionType management.getSelf management.uninstallSelf permissions.getAll
+    permissions.contains permissions.request permissions.remove permissions.onAdded
+    permissions.onRemoved runtime.ContextType runtime.getBackgroundPage
+    runtime.getBrowserInfo runtime.getContexts runtime.getPlatformInfo
+    runtime.onConnectExternal runtime.onInstalled runtime.onMessageExternal
+    runtime.onPerformanceWarning runtime.onStartup runtime.onSuspend
+    runtime.onSuspendCanceled runtime.onUpdateAvailable runtime.openOptionsPage
+    runtime.reload runtime.setUninstallURL runtime.OnPerformanceWarningCategory
+    runtime.OnPerformanceWarningSeverity theme.getCurrent theme.onUpdated
+    types.LevelOfControl types.SettingScope
+'''.split()
+
+# APIs that are exposed to MV2 by default, but not to MV3.
+MV2_ONLY = '''
+    extension.getURL contentScripts.register tabs.executeScript
+    tabs.insertCSS tabs.removeCSS
+'''.split()
+
+KEPT = {'runtime.requestUpdateCheck', 'tabs.createSplit', 'tabs.unsplit'}
+
+SEND_ALL_APIS = JS(r'''function sendAllApis() {
+  function isEvent(key, val) {
+    if (!/^on[A-Z]/.test(key)) {
+      return false;
+    }
+    let eventKeys = [];
+    for (let prop in val) {
+      eventKeys.push(prop);
+    }
+    eventKeys = eventKeys.sort().join();
+    return eventKeys === "addListener,hasListener,removeListener";
+  }
+  // Some items are removed from the namespaces in the lazy getters after the first get.  This
+  // in one case, the events namespace, leaves a namespace that is empty.  Make sure we don't
+  // consider those as a part of our testing.
+  function isEmptyObject(val) {
+    return val !== null && typeof val == "object" && !Object.keys(val).length;
+  }
+  function mayRecurse(key, val) {
+    if (Object.keys(val).filter(k => !/^[A-Z\-0-9_]+$/.test(k)).length === 0) {
+      // Don't recurse on constants and empty objects.
+      return false;
+    }
+    return !isEvent(key, val);
+  }
+
+  let results = [];
+  function diveDeeper(path, obj) {
+    for (const [key, val] of Object.entries(obj)) {
+      if (typeof val == "object" && val !== null && mayRecurse(key, val)) {
+        diveDeeper(`${path}.${key}`, val);
+      } else if (val !== undefined && !isEmptyObject(val)) {
+        results.push(`${path}.${key}`);
+      }
+    }
+  }
+  diveDeeper("browser", browser);
+  diveDeeper("chrome", chrome);
+  browser.test.sendMessage("allApis", results.sort());
+  browser.test.sendMessage("namespaces", browser === chrome);
+}''')
+
+EVENT_MEMBER = re.compile(
+    r'(\.on[A-Z]\w*)\.(addListener|dispatch|hasListener|hasListeners|removeListener)$')
+ENUM_TYPE = re.compile(r'\.[A-Z][a-z]\w*$')
+
+
+class AllApisTest(MochitestTest):
+
+    def check_apis(self, extension, expected, kept, same_object, message):
+        actual = {EVENT_MEMBER.sub(r'\1', path) for path in extension.await_message('allApis')}
+        for name in ('browser', 'chrome'):
+            found = {path.removeprefix(f'{name}.') for path in actual
+                     if path.startswith(f'{name}.') and not path.startswith(f'{name}.test.')}
+            self.is_(sorted(set(expected) - found), [], f"{message}: {name} lacks Firefox's")
+            self.is_(sorted(path for path in found - set(expected) - kept
+                            if not ENUM_TYPE.search(path)), [],
+                     f"{message}: {name} has more than Firefox's")
+        self.is_(extension.await_message('namespaces'), same_object, 'namespaces are same object')
+
+    def check_last_error(self, page, extension_last_error):
+        for name in ('browser', 'chrome'):
+            self.is_(page.eval(f'"lastError" in {name}.runtime && {name}.runtime.lastError'),
+                     None, f'{name}.runtime.lastError')
+            self.is_(page.eval(f'"lastError" in ({name}.extension ?? {{}})'),
+                     extension_last_error, f'{name}.extension.lastError')
+
+    def test_01_enumerate_content_script_apis(self):
+        extension = self.load_extension(
+            manifest={'content_scripts': [{
+                'matches': ['*://mochi.test/*/file_sample.html'],
+                'js': ['contentscript.js'],
+                'run_at': 'document_start',
+            }]},
+            files={'contentscript.js': SEND_ALL_APIS})
+        extension.startup()
+
+        page = self.open_tab(f'http://mochi.test:8888{DIR}/file_sample.html')
+        self.check_apis(extension, COMMON, set(), True, 'content script APIs')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_02_enumerate_background_script_apis(self):
+        extension = self.load_extension(background=SEND_ALL_APIS)
+        extension.startup()
+        self.check_apis(extension, BACKGROUND, KEPT, False, 'background script APIs')
+        page = self.browser.extension_background(extension.id)
+        self.check_last_error(page, True)
+        page.close()
+        extension.unload()
+
+    def test_03_enumerate_background_script_apis_mv3(self):
+        extension = self.load_extension(
+            background=SEND_ALL_APIS,
+            manifest={
+                'manifest_version': 3,
+
+                # Features that expose APIs in MV2, but should not do anything with MV3.
+                'browser_action': {},
+                'user_scripts': {},
+            })
+        extension.startup()
+        self.check_apis(extension, set(BACKGROUND) - set(MV2_ONLY), KEPT, True,
+                        'background script APIs in MV3')
+        page = self.browser.extension_background(extension.id)
+        self.check_last_error(page, False)
+        page.close()
+        extension.unload()

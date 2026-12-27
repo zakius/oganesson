@@ -36,7 +36,8 @@ MANIFEST = {'manifest_version': 2, 'name': 'Firefox add-ons only', 'version': '1
             'sidebar_action': {'default_panel': 'probe.js'}}
 GECKO = {'browser_specific_settings': {'gecko': {'id': 'only@example.com'}}}
 # Paths under chrome. that only a Firefox add-on has.
-MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameId',
+MEMBERS = ['runtime.getBrowserInfo', 'runtime.getContexts', 'runtime.getDocumentId',
+           'runtime.getFrameId',
            'i18n.getPreferredSystemLanguages', 'search.get', 'search.search',
            'history.onTitleChanged', 'notifications.onShown', 'webRequest.filterResponseData',
            'webRequest.getSecurityInfo',
@@ -58,7 +59,19 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getDocumentId', 'runtime.getFrameI
            'privacy.websites.trackingProtectionMode',
            'tabs.hide', 'tabs.show', 'dns.dohSettings',
            'sidebarAction', 'captivePortal',
-           'declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES']
+           'runtime.onPerformanceWarning', 'runtime.OnPerformanceWarningCategory',
+           'declarativeNetRequest.MAX_NUMBER_OF_DISABLED_STATIC_RULES',
+           'tabs.UpdatePropertyName', 'bookmarks.BookmarkTreeNodeType', 'extensionTypes', 'types',
+           'webRequest.OnBeforeRequestOptions.REQUESTBODY', 'windows.WindowState.DOCKED',
+           'declarativeNetRequest.ResourceType.JSON']
+# Paths under chrome. that a Firefox add-on doesn't have, as in Firefox
+# (firefox_members.cc). Add-ons tell the browsers apart by them.
+CHROMIUM_MEMBERS = ['bookmarks.onImportBegan', 'csi', 'dom', 'downloads.acceptDanger',
+                    'downloads.onDeterminingFilename', 'extension.sendRequest', 'loadTimes',
+                    'management.getPermissionWarningsByManifest',
+                    'notifications.getPermissionLevel', 'privacy.services.autofillEnabled',
+                    'privacy.websites.topicsEnabled', 'proxy.onProxyError',
+                    'runtime.getPackageDirectoryEntry', 'tabs.getAllInWindow', 'tabs.getSelected']
 # Calls that throw in Chromium, as their first argument check does, and work for a Firefox
 # add-on.
 CALLS = {
@@ -84,6 +97,10 @@ CALLS = {
     'tabs.onUpdated filter':
         "chrome.tabs.onUpdated.addListener(() => {}, {properties: ['status']})",
     'tabs.query hidden': 'chrome.tabs.query({hidden: false})',
+    'tabs.query attention': 'chrome.tabs.query({attention: false})',
+    'tabs.query camera': 'chrome.tabs.query({camera: false})',
+    'tabs.query microphone': 'chrome.tabs.query({microphone: false})',
+    'tabs.query screen': 'chrome.tabs.query({screen: false})',
     'windows.update titlePreface': "chrome.windows.update(-2, {titlePreface: ''})",
     'dns.resolve disable_trr': "chrome.dns.resolve('127.0.0.1', ['disable_trr'], () => {})",
     'downloads.search cookieStoreId':
@@ -91,6 +108,9 @@ CALLS = {
     # The callback reads the error: this add-on has no access to private windows.
     'downloads.download incognito': """chrome.downloads.download(
         {url: 'https://example.com/', incognito: true}, () => chrome.runtime.lastError)""",
+    # The Firefox add-on of this test has this ID, and is installed next to the Chrome extension.
+    'runtime.sendMessage Gecko ID': """chrome.runtime.sendMessage(
+        'only@example.com', 'x', () => chrome.runtime.lastError)""",
     'runtime.sendNativeMessage string':
         "chrome.runtime.sendNativeMessage('missing', 'x', () => chrome.runtime.lastError)",
     "proxy.settings Firefox's value": """chrome.proxy.settings.set(
@@ -108,6 +128,8 @@ RESULTS = {
 
 
     'Tab.hidden': "'hidden' in (await chrome.tabs.query({}))[0]",
+    'Tab.attention': "'attention' in (await chrome.tabs.query({}))[0]",
+    'Tab.sharingState': "'sharingState' in (await chrome.tabs.query({}))[0]",
     'Window.title': "'title' in (await chrome.windows.getAll())[0]",
     'Cookie.firstPartyDomain': """'firstPartyDomain' in await chrome.cookies.set(
         {url: 'https://example.com/', name: 'n', value: 'v'})""",
@@ -173,10 +195,14 @@ self.probe = async () => {
 """ % (', '.join(f'{json.dumps(name)}: () => {call}' for name, call in CALLS.items()),
        ', '.join(f'{json.dumps(name)}: async () => {expression}'
                  for name, expression in RESULTS.items()),
-       json.dumps(MEMBERS))
-FIREFOX = {**{path: True for path in MEMBERS}, **{name: 'ok' for name in CALLS},
+       json.dumps(MEMBERS + CHROMIUM_MEMBERS))
+FIREFOX = {**{path: True for path in MEMBERS},
+           **{path: False for path in CHROMIUM_MEMBERS},
+           **{name: 'ok' for name in CALLS},
            **{name: True for name in RESULTS}}
-CHROMIUM = {**{path: False for path in MEMBERS}, **{name: 'throws' for name in CALLS},
+CHROMIUM = {**{path: False for path in MEMBERS},
+            **{path: True for path in CHROMIUM_MEMBERS},
+            **{name: 'throws' for name in CALLS},
             **{name: False for name in RESULTS}}
 
 

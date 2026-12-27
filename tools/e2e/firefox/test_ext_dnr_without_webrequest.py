@@ -12,10 +12,9 @@ file that isn't web-accessible ("may not load or link to").
 Chromium's engine differs in three ways. A rule doesn't reach the requests of a
 sandboxed page of another add-on, which block_in_sandboxed_extension_page
 expects. It doesn't see the preflight of a request either, so
-redirect_request_with_dnr_cors_preflight leaves out its redirect of one, and
-the rule for it, whose method "nonsimple" isn't in Chromium's schema. And
-an add-on may fetch its own file after a redirect that isn't in its
-web_accessible_resources, which Firefox's test says of Chrome too, so
+redirect_request_with_dnr_cors_preflight leaves out its redirect of one and
+the rule for it. And an add-on may fetch its own file after a redirect that
+isn't in its web_accessible_resources, which Firefox's test says of Chrome too, so
 redirect_request_with_dnr_to_extensionPath leaves that fetch to web pages.
 """
 
@@ -108,6 +107,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.sendMessage("tested_dnr_block");
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={'manifest_version': 3, 'permissions': ['declarativeNetRequest']})
         extension.startup()
@@ -127,6 +127,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     # block if it has permission for the initiator.
     def test_02_block_with_declarativeNetRequestWithHostAccess(self):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [{ id: 1, condition: {}, action: { type: "block" } }],
@@ -184,6 +185,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
             return result
 
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [{ id: 1, condition: {}, action: { type: "block" } }],
@@ -221,6 +223,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     # toolkit/components/extensions/test/mochitest/test_ext_dnr_upgradeScheme.html
     def test_04_upgradeScheme_declarativeNetRequestWithHostAccess(self):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       await browser.declarativeNetRequest.updateSessionRules({
         addRules: [
@@ -341,6 +344,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -408,6 +412,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
   }''')
 
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -478,6 +483,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -562,6 +568,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,
@@ -613,6 +620,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
     browser.test.notifyPass();
   }''')
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=background,
             manifest={
                 'manifest_version': 3,

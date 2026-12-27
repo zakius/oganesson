@@ -2,11 +2,7 @@
 toolkit/components/extensions/test/xpcshell/test_ext_webRequest_redirect_resource_timing.js.
 
 The add-on's code is Firefox's, as it is. The page names an empty icon, whose
-request would have an entry too.
-
-It fails: Blink keeps a resource timing entry only for a response from an HTTP
-address (ResourceResponse::ShouldPopulateResourceTiming()), and the redirected
-request's response is from the add-on's own."""
+request would have an entry too."""
 
 from extension_test_utils import JS, FirefoxTest
 

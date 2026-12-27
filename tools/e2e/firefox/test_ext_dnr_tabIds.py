@@ -13,6 +13,7 @@ class DnrTabIdsTest(MochitestTest):
 
     def test_01_match_by_tabIds(self):
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=JS('''async function background() {
       async function createTabAndPort() {
         let portPromise = new Promise(resolve => {

@@ -14,8 +14,6 @@ the same text, as the browser process checks more than the schema does, so
 testInvalidRule() takes both for these.
 
 Also left out:
-- a request method that Chromium's schema doesn't have, in upper case or
-  unknown ("GET", "xxx"), which it refuses with an error of its own;
 - the tab ID Number.MAX_SAFE_INTEGER: tab IDs have 32 bits here;
 - parts of a redirect.transform that make a URL longer than Gecko takes (its
   pref network.standard-url.max-length).
@@ -313,13 +311,21 @@ class DnrSessionRulesTest(FirefoxTest):
         /requestMethods: Array requires at least 1 items; you have 0/,
         /* isSchemaError */ true
       );
+      await testInvalidCondition(
+        { requestMethods: ["GET"] },
+        "request methods must be in lower case"
+      );
+      await testInvalidCondition(
+        { excludedRequestMethods: ["PUT"] },
+        "request methods must be in lower case"
+      );
       await testValidCondition({ excludedRequestMethods: [] });
       await testValidCondition({
         requestMethods: ["get", "head"],
         excludedRequestMethods: ["post"],
       });
       await testValidCondition({
-        requestMethods: ["connect", "delete", "options", "patch", "put"],
+        requestMethods: ["connect", "delete", "options", "patch", "put", "xxx"],
       });
 
       browser.test.notifyPass();

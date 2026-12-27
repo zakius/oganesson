@@ -38,7 +38,7 @@ def serve_every_method(server):
         answer(self)
 
     handler.do_GET = do_get
-    for method in ('HEAD', 'PUT', 'OPTIONS', 'NONSIMPLE'):
+    for method in ('HEAD', 'PUT', 'OPTIONS', 'NONSIMPLE', 'PROPFIND'):
         setattr(handler, f'do_{method}', handler.do_POST)
 
 

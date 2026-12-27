@@ -1,9 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_devtools_panels_elements_sidebar.js.
 
-Left out: that the sidebars are gone from the open toolbox when the add-on
-unloads. Chromium closes DevTools then, to be rid of the add-on's state in it,
-and the test checks that instead. Also left out: the numbers of nodes and cells in a sidebar's tree and the actors
+Left out: the numbers of nodes and cells in a sidebar's tree and the actors
 behind them, which are those of Firefox's own tree view. The names in the tree
 and its title are checked."""
 
@@ -129,9 +127,13 @@ class DevToolsPanelsElementsSidebarTest(FirefoxTest):
         self.select_sidebar(toolbox, extension, 3, hidden='sidebar3')
         extension.await_message('sidebar-loaded')
 
-        # Unloading the add-on closes the toolbox, with all its sidebars.
+        # The sidebars go from the open toolbox with the add-on.
         extension.unload()
-        wait_for(lambda: not toolbox.is_open(), what='DevTools to close with the add-on')
+        wait_for(lambda: not toolbox.eval(f"{SIDEBAR}.tabbedPane().tabIds()"
+                                          ".some(id => id.startsWith('extension-sidebar-'))"),
+                 what='the sidebars to go')
+        self.is_(toolbox.eval(f'{PANES}.length'), 0, 'No sidebar is left')
+        self.assertTrue(toolbox.is_open())
 
         toolbox.close()
         self.browser.close_target(tab)

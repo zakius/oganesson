@@ -52,6 +52,7 @@ class DnrUpgradeSchemeTest(MochitestTest):
   }'''
 
         extension = self.load_extension(
+            allow_insecure_requests=True,
             background=f'({background})({json.dumps(URLS)})',
             manifest={
                 'manifest_version': 3,
