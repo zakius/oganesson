@@ -10656,6 +10656,9 @@ class FirefoxRedeclaredTopTest(FirefoxTest):
     at its top level (dubna#102), as Save Screenshot's does: in Firefox its
     global is a sandbox, where such a name is free."""
 
+    # Runtime.exceptionThrown includes every extension in the tab. Open it
+    # after uBlock's first reload so its old content script isn't invalidated.
+    wait_ubo = True
     hosts = ('example.com',)
     routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
 
