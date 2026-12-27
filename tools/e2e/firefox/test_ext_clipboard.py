@@ -7,9 +7,8 @@ a page's text field.
 
 The content script without the permission runs in a browser of its own, before
 any user gesture: Chromium lets a page copy without the permission for 5
-seconds after one, and hands a gesture on from page to page through an add-on.
-A page's message to uBlock Origin brings it along, and the page that uBlock
-Origin next runs a script in gets it."""
+seconds after one. The bundled uBlock Origin used to pass a gesture between
+pages. test_ubo_restart.py checks that separately."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
