@@ -115,6 +115,47 @@ class UboRestartTest(BrowserTest):
         wait_for(lambda: new_ubo('self.µBlock?.readyToFilter'), timeout=60,
                  what='uBlock Origin to restart')
 
+    def test_0_injection_keeps_the_gesture_off_the_page(self):
+        """A click in uBlock must not activate a page it scripts. Both
+        tools can still start and focus their frame without a gesture."""
+        ubo = self.browser.ubo_background()
+        try:
+            for zap in (False, True):
+                with self.subTest(zap=zap):
+                    page = self.browser.new_tab(self.server.url('/empty'))
+                    try:
+                        page.wait_loaded('the untouched page', gesture=False)
+                        tab = ubo.eval("""
+                            new Promise(resolve => chrome.tabs.query(
+                                {active: true, currentWindow: true}, tabs => resolve(tabs[0].id)))
+                        """, gesture=False)
+                        self.assertFalse(page.eval('navigator.userActivation.isActive',
+                                                   gesture=False))
+                        active = ubo.eval(f"""new Promise(resolve =>
+                            chrome.tabs.executeScript({tab}, {{
+                                code: `chrome.runtime.onMessage.addListener((msg, sender, reply) => {{
+                                    if (msg === 'checkActivation') reply(navigator.userActivation.isActive);
+                                }});
+                                navigator.userActivation.isActive`
+                            }}, resolve))""", gesture=True)
+                        self.assertEqual(active, [False])
+                        active = ubo.eval(f"""
+                            new Promise(resolve =>
+                                chrome.tabs.sendMessage({tab}, 'checkActivation', resolve))
+                        """, gesture=True)
+                        self.assertIs(active, False)
+                        ubo.eval(f"µBlock.elementPickerExec({tab}, 0, '', {json.dumps(zap)})",
+                                 gesture=True)
+                        wait_for(lambda: page.eval("document.activeElement.matches('html > div')",
+                                                   gesture=False), what='the picker to take focus')
+                        self.assertFalse(page.eval('navigator.userActivation.isActive',
+                                                   gesture=False))
+                    finally:
+                        self.browser.close_target(page)
+                        page.close()
+        finally:
+            ubo.close()
+
     def test_1_navigation_in_flight_loads(self):
         url = self.server.url('/hinted')
         self.restart_ubo(hold=lambda: self.browser.new_tab(url).close())
