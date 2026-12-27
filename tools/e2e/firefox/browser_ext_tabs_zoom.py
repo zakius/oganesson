@@ -10,6 +10,8 @@ tabs.setZoomSettings(), which Firefox refuses. ZoomManager's zoom of a tab is it
 page's devicePixelRatio, FullZoom.enlarge() is Ctrl+=, and the global zoom is the
 page zoom of chrome://settings."""
 
+import subprocess
+
 from extension_test_utils import JS
 from firefox import head
 from firefox.head_tabs import TabsTest
@@ -310,7 +312,15 @@ class TabsZoomTest(TabsTest):
                 result = self.page_zoom(by_id[tab_id], expected)
             elif msg == 'enlarge':
                 tab1.call('Page.bringToFront')
-                self.browser.key('ctrl+equal')
+                if self.browser.labwc:
+                    self.browser.key('ctrl+equal')
+                else:
+                    # key() focuses the first X11 window it finds, which can
+                    # be the private one. Wait for this tab's title on X11.
+                    tab1.eval('document.title = "Zoom shortcut"')
+                    subprocess.run(['xdotool', 'search', '--sync', '--onlyvisible', '--name',
+                                    '^Zoom shortcut', 'windowfocus', '--sync', 'key', 'ctrl+equal'],
+                                   env=self.browser.env(), check=True, timeout=15)
             elif msg == 'set-global-zoom':
                 self.set_global_zoom(5)
                 extension.send_message('set-global-zoom-done')
