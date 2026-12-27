@@ -2970,7 +2970,9 @@ class FirefoxThemeUpdateTest(BrowserTest):
         white, red = (255, 255, 255), (255, 0, 0)
         dark, green, blue = (48, 0, 48), (0, 255, 0), (0, 0, 255)
         toolbar, toolbar_text = (240, 200, 80), (0, 80, 80)
-        page = head.colors_page(self.browser)
+        # The bookmarks page takes Ctrl+F for its own search field.
+        page = self.browser.new_tab('data:text/html,qz')
+        page.wait_loaded('the page to search')
 
         def css(color):
             return '#%02x%02x%02x' % color
