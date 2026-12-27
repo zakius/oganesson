@@ -117,7 +117,7 @@ class UrlOverridesNewtabTest(FirefoxTest):
         extension_two.unload()
 
     def test_08_overriding_newtab_incognito_not_allowed(self):
-        extension = self.new_tab_extension('newtaburl@mochi.test')
+        extension = self.new_tab_extension('newtab-private@mochi.test')
         extension.startup()
         tab = self.promise_new_tab(extension)
         head_page_overrides.answer(self, KEEP_NEW_TAB)
@@ -135,7 +135,7 @@ class UrlOverridesNewtabTest(FirefoxTest):
         # is in web_accessible_resources.
         extension = self.load_extension(
             manifest={
-                'browser_specific_settings': {'gecko': {'id': 'newtaburl@mochi.test'}},
+                'browser_specific_settings': {'gecko': {'id': 'newtab-opener@mochi.test'}},
                 'chrome_url_overrides': {'newtab': 'newtab.html'},
             },
             files={
