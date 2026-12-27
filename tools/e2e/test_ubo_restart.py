@@ -145,7 +145,7 @@ class UboRestartTest(BrowserTest):
                         """, gesture=True)
                         self.assertIs(active, False)
                         ubo.eval(f"µBlock.elementPickerExec({tab}, 0, '', {json.dumps(zap)})",
-                                 gesture=False)
+                                 gesture=True)
                         wait_for(lambda: page.eval("document.activeElement.matches('html > div')",
                                                    gesture=False), what='the picker to take focus')
                         self.assertFalse(page.eval('navigator.userActivation.isActive',
