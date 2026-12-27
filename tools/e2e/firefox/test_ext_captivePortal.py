@@ -11,9 +11,11 @@ recheck turns the detection off and on.
 
 terminateBackground() is the event page stopping when idle, quick with
 EVENT_PAGE_ARGS. Left out: assertPersistentListeners(), which reads Gecko's
-primed listeners; that the page runs again for the next event stays checked. The
-state goes back to "unknown" when the computer's network changes, so the test
-fails if that happens while it runs."""
+primed listeners; that the page runs again for the next event stays checked.
+
+The state goes back to "unknown" when the computer's network changes, which any
+container that starts or stops does, so that state can come between those of the
+checks: await_state() skips it."""
 
 import contextlib
 import shutil
@@ -66,6 +68,13 @@ class CaptivePortalTest(FirefoxTest):
         finally:
             self.browser.close_target(page)
 
+    def await_state(self, extension):
+        """The state of the next check."""
+        state = 'unknown'
+        while state == 'unknown':
+            state = extension.await_message('state')['state']
+        return state
+
     def test_01_captivePortal_basic(self):
         extension = self.load_extension(
             use_addon_manager='permanent',
@@ -105,34 +114,36 @@ class CaptivePortalTest(FirefoxTest):
         details = extension.await_message('getstate')
         self.assertEqual(details, 'unknown', 'initial state')
 
-        with self.recheck(SUCCESS):
-            details = extension.await_message('connectivity')
-            self.assertEqual(details['status'], 'clear', 'initial connectivity')
-            details = extension.await_message('state')
-            self.assertEqual(details['state'], 'not_captive', 'state after initial check')
-        extension.send_message('getstate')
-        details = extension.await_message('getstate')
+        # Again if the network changes between the check and getState().
+        for _ in range(3):
+            with self.recheck(SUCCESS):
+                details = extension.await_message('connectivity')
+                self.assertEqual(details['status'], 'clear', 'initial connectivity')
+                self.assertEqual(self.await_state(extension), 'not_captive',
+                                 'state after initial check')
+            extension.send_message('getstate')
+            details = extension.await_message('getstate')
+            if details != 'unknown':
+                break
         self.assertEqual(details, 'not_captive', 'initial state')
 
         # REFRESH to other
         with self.recheck(OTHER):
-            details = extension.await_message('state')
-            self.assertEqual(details['state'], 'locked_portal', 'state in portal')
+            self.assertEqual(self.await_state(extension), 'locked_portal', 'state in portal')
 
         # REFRESH to success
         with self.recheck(SUCCESS):
             details = extension.await_message('connectivity')
             self.assertEqual(details['status'], 'captive', 'final connectivity')
-            details = extension.await_message('state')
-            self.assertEqual(details['state'], 'unlocked_portal', 'state after unlocking portal')
+            self.assertEqual(self.await_state(extension), 'unlocked_portal',
+                             'state after unlocking portal')
 
         # Test event page terminate/waken
         extension.terminate_background()
 
         # REFRESH 2nd pass to other
         with self.recheck(OTHER):
-            details = extension.await_message('state')
-            self.assertEqual(details['state'], 'locked_portal', 'state in portal')
+            self.assertEqual(self.await_state(extension), 'locked_portal', 'state in portal')
 
         # Test event page terminate/waken with settings
         extension.terminate_background()

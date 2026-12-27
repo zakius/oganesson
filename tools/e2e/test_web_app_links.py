@@ -25,7 +25,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from harness import BrowserTest, Page, Server, wait_for
+from harness import BrowserTest, Page, Server, extension_id, wait_for
 
 
 APP_PAGE = b'''<!doctype html><link rel="manifest" href="/app/manifest.json">
@@ -406,6 +406,19 @@ class WebAppTest(BrowserTest):
 
 class WebAppLinksTest(WebAppTest):
 
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(tempfile.mkdtemp(prefix='oganesson-app-activation-'))
+        cls.addClassCleanup(shutil.rmtree, folder)
+        (folder / 'manifest.json').write_text(json.dumps({
+            'manifest_version': 2, 'name': 'App activation test', 'version': '1',
+            'permissions': ['<all_urls>'], 'background': {'scripts': ['background.js']},
+        }))
+        (folder / 'background.js').write_text('')
+        cls.browser_args = (f'--load-extension={folder}',)
+        cls.extension = extension_id(folder)
+        super().setUpClass()
+
     def test_user_rule_change_updates_open_window(self):
         # An app window on a page a rule brought into scope shows no
         # out-of-app bar; once the rule is gone, it does, without navigating.
@@ -531,26 +544,26 @@ class WebAppLinksTest(WebAppTest):
 
     def push_after_click_in_other_window(self, script='history.pushState(null, "", "/out.html?script")',
                                          before=None):
-        """Clicks in one app window, then opens another, whose `script`
-        pushes an out-of-scope URL; returns the new window. Since Chromium
-        158 a new app window has the user activation of a click in another
-        window for its first 5 s, as the activation of script run in it
-        (kWebScriptExec). That isn't input in the page, so the push isn't
-        from a click. `before(app)` runs first, in the new window."""
-        # In a browser that has just started, the new window gets no
-        # activation until uBlock Origin filters.
-        self.browser.ubo_background().close()
+        """Give a new window script activation, without input in that page.
+        An ordinary extension can pass a click on this way (kWebScriptExec).
+        The built-in uBlock Origin used to do it on its own (dubna#468)."""
         other = self.launch_app()
         other.click('#push-inside')
         app = self.launch_app()
-        # The activation reaches the new window's document shortly after it
-        # loads, with the first script Chromium runs there.
-        wait_for(lambda: app.eval('navigator.userActivation.isActive', gesture=False),
-                 timeout=4, what='the click\'s activation in the new window')
+        background = self.browser.extension_background(self.extension)
+        try:
+            injected = background.eval("""new Promise((resolve, reject) =>
+                chrome.tabs.executeScript({code: 'location.href'}, result => {
+                    if (chrome.runtime.lastError) reject(Error(chrome.runtime.lastError.message));
+                    else resolve(result);
+                }))""", gesture=True)
+            self.assertEqual(injected, [self.server.url('/app/index.html')])
+        finally:
+            background.close()
         if before:
             before(app)
         active = app.eval(f'[navigator.userActivation.isActive, {script}][0]', gesture=False)
-        self.assertTrue(active, 'the new window had no activation from the click')
+        self.assertTrue(active, 'the injected script did not activate the new window')
         return app
 
     def test_out_of_scope_push_after_click_in_other_window_stays_in_app(self):

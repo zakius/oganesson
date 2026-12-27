@@ -730,7 +730,8 @@ class Extension:
                 return False
 
             try:
-                page.call('Runtime.evaluate', expression=f'chrome.management.uninstall({target})')
+                page.call('Runtime.evaluate', expression=f'chrome.management.uninstall({target})',
+                          userGesture=True)
                 wait_for(removed, interval=0.5, what='the add-on to go')
             finally:
                 browser.close_target(page)
@@ -807,10 +808,11 @@ class FirefoxTest(BrowserTest):
 
     def open_tab(self, url):
         """BrowserTestUtils.openNewForegroundTab(): a new tab at `url`, once
-        it has loaded."""
+        it has loaded. Without a user gesture, which the page's scripts could
+        otherwise have while they start."""
         page = self.browser.new_tab(url)
         if url != 'about:blank':
-            page.wait_loaded(url)
+            page.wait_loaded(url, gesture=False)
         return page
 
     def setUp(self):
