@@ -1163,8 +1163,13 @@ class FirefoxSafeIntegerTest(FirefoxTest):
         extension = self.load_extension(
             manifest={'permissions': ['history']},
             background=JS("""async () => {
-                const search = value => browser.history.search({text: "", maxResults: value})
-                    .then(found => Array.isArray(found), error => error.message);
+                const search = async value => {
+                    try {
+                        return Array.isArray(await browser.history.search({text: "", maxResults: value}));
+                    } catch (error) {
+                        return error.message;
+                    }
+                };
                 const send = id => browser.runtime.sendMessage(id, "hello").catch(e => e.message);
                 const port = browser.runtime.connect(%s);
                 const portError = await new Promise(resolve => port.onDisconnect.addListener(
