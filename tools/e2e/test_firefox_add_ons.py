@@ -13027,6 +13027,7 @@ class FirefoxRequestMethodsTest(FirefoxTest):
             '/session': ['PROPFIND'],
         }
         self.assertEqual(self.blocked(), blocked)
+        self.doCleanups()  # Close the tab while its browser still runs.
         for method, rules in (('propfind', [1]), ('nonsimple', []), ('put', [1])):
             outcome = self.call(extension, 'testMatchOutcome', {
                 'url': 'http://example.com/dynamic', 'type': 'xmlhttprequest', 'method': method})
@@ -13165,6 +13166,7 @@ class FirefoxResourceTypesTest(FirefoxTest):
             '/set': ['svg'],
         }
         self.assertEqual(self.blocked(), blocked)
+        self.doCleanups()  # Close the tab while its browser still runs.
         for path, type_name, rules in (
                 ('/static', 'json', [1]), ('/static', 'script', []),
                 ('/scripts', 'json', []), ('/scripts', 'script', [11]),
