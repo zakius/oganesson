@@ -31,7 +31,7 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import (head, head_browserAction, head_containers, head_contentscript, head_devtools,
-                     head_dnr, head_mochitest, head_pageAction, head_search, head_tabs,
+                     head_dnr, head_mochitest, head_pageAction, head_permissions, head_search, head_tabs,
                      head_userScripts)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
