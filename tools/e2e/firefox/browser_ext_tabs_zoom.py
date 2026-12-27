@@ -309,6 +309,7 @@ class TabsZoomTest(TabsTest):
                     by_id[tab_id] = next(pages)
                 result = self.page_zoom(by_id[tab_id], expected)
             elif msg == 'enlarge':
+                tab1.call('Page.bringToFront')
                 self.browser.key('ctrl+equal')
             elif msg == 'set-global-zoom':
                 self.set_global_zoom(5)
