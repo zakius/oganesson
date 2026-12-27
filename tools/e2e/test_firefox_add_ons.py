@@ -2250,13 +2250,15 @@ class FirefoxSearchEngineTest(FirefoxTest):
         self.assertFalse(engine['canBeRemoved'])
 
         if sys.platform == 'linux':
-            # Chromium has the home page and startup pages of an add-on on
-            # Windows and macOS only.
+            # Firefox add-ons can set a home page on Linux (#449), but
+            # Firefox has no startup_pages override.
             settings = self.open_tab('chrome://settings/onStartup')
-            for pref in ('homepage', 'session.startup_urls'):
-                value = settings.eval(f'chrome.settingsPrivate.getPref({pref!r})')
-                self.assertNotIn('extensionId', value)
-                self.assertNotIn('example.com', json.dumps(value))
+            home = settings.eval("chrome.settingsPrivate.getPref('homepage')")
+            self.assertEqual(home['extensionId'], extension.id)
+            self.assertEqual(home['value'], 'https://example.com/home')
+            startup = settings.eval("chrome.settingsPrivate.getPref('session.startup_urls')")
+            self.assertNotIn('extensionId', startup)
+            self.assertNotIn('example.com', json.dumps(startup))
             self.browser.close_target(settings)
 
         extension.send_message('search')
