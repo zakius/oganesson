@@ -15,6 +15,8 @@ TEST_ID = 'test_management_themes@tests.mozilla.com'
 
 
 class ManagementThemesTest(FirefoxTest):
+    # Its first reload would send onDisabled and onEnabled to our listener.
+    wait_ubo = True
 
     def test_01_management_themes(self):
         theme = self.load_extension(
