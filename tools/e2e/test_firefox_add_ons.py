@@ -1880,9 +1880,9 @@ BROWSER_SETTINGS_CALLS = '''(async () => {
     const settings = {};
     const read = async (object, prefix) => {
         for (const name of Object.keys(object).sort()) {
-            if (object[name].get) {
+            if (typeof object[name]?.get === "function") {
                 settings[prefix + name] = await object[name].get({});
-            } else {
+            } else if (object[name] && typeof object[name] === "object") {
                 await read(object[name], `${prefix}${name}.`);
             }
         }
