@@ -552,8 +552,12 @@ class WebAppLinksTest(WebAppTest):
         app = self.launch_app()
         background = self.browser.extension_background(self.extension)
         try:
-            background.eval("""new Promise(resolve =>
-                chrome.tabs.executeScript({code: 'void 0'}, resolve))""", gesture=True)
+            injected = background.eval("""new Promise((resolve, reject) =>
+                chrome.tabs.executeScript({code: 'location.href'}, result => {
+                    if (chrome.runtime.lastError) reject(Error(chrome.runtime.lastError.message));
+                    else resolve(result);
+                }))""", gesture=True)
+            self.assertEqual(injected, [self.server.url('/app/index.html')])
         finally:
             background.close()
         if before:

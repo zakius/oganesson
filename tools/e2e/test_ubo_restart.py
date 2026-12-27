@@ -148,6 +148,8 @@ class UboRestartTest(BrowserTest):
                                  gesture=False)
                         wait_for(lambda: page.eval("document.activeElement.matches('html > div')",
                                                    gesture=False), what='the picker to take focus')
+                        self.assertFalse(page.eval('navigator.userActivation.isActive',
+                                                   gesture=False))
                     finally:
                         self.browser.close_target(page)
                         page.close()
