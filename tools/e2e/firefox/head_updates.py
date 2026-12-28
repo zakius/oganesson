@@ -31,7 +31,7 @@ class UpdateTest(FirefoxTest):
         cls.addClassCleanup(cls.updates.stop)
         # An add-on without an update_url asks AMO.
         cls.host_rules = (f'MAP {HOST}:443 127.0.0.1:{cls.updates.port}',
-                          'MAP addons.mozilla.org ~NOTFOUND')
+                          'MAP addons.mozilla.org ~NOTFOUND', *cls.host_rules)
         cls.browser_args = (*cls.browser_args, signature_root_arg(), '--ignore-certificate-errors')
         super().setUpClass()
 
