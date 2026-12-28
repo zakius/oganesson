@@ -1,9 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_devtools_panels_elements.js.
 
-Left out: the onSelectionChanged event with nothing selected while the page
-reloads. Chromium keeps the old page's body selected until the new page's body
-takes its place, so a reload is one event."""
+Firefox always reports an empty selection during navigation. Chromium can
+move directly from the old body to the new one. Both paths must report the
+new body."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
@@ -71,9 +71,10 @@ class DevToolsPanelsElementsTest(FirefoxTest):
         head_devtools.wait_reload(tab, lambda: extension.send_message('inspectedWindow_reload'))
         wait_for(lambda: toolbox.selected_node() == 'BODY', what='the body to be selected again')
 
-        # Expect the eval result to be related to the body element on the
-        # onSelectionChanged event fired when the page has been navigated to the new page.
-        self.is_(extension.await_message('devtools_eval_result'), 'BODY',
+        selection = extension.await_message('devtools_eval_result')
+        if selection is None:  # No node selected while the old document goes away.
+            selection = extension.await_message('devtools_eval_result')
+        self.is_(selection, 'BODY',
                  'Got the expected onSelectionChanged once the tab has been completely reloaded')
 
         toolbox.close()
