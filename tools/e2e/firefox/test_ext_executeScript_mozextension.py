@@ -208,24 +208,26 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         methods.append('userScripts.execute' if user else 'scripting.executeScript')
         for frames, url in [(False, f'chrome-extension://{extension.id}/extpage.html'), (True, PAGE)]:
             tab = self.open_tab(url)
-            self.addCleanup(self.browser.close_target, tab)
-            if frames:
-                extension.await_message('extpage:ready')
-                extension.await_message('sandboxed-subframe:ready')
-            for method in methods:
-                expected = {'error': 'Missing host permission for the tab'}
+            try:
                 if frames:
-                    result = f'Executed successfully on {PAGE}'
-                    expected = {'success': [result if method == 'tabs.executeScript' else
-                                            {'frameId': 0, 'result': result}]}
-                extension.send_message(method, {
-                    'activeTabPermission': active, 'allFrames': frames,
-                    'assertion': {'expected': expected, 'message': f'{method} on {url}'},
-                })
-                if active:
-                    extension.await_message('bgpage:action-listener-registered')
-                    self.click_browser_action(extension, tab)
-                extension.await_message(method + ':done')
+                    extension.await_message('extpage:ready')
+                    extension.await_message('sandboxed-subframe:ready')
+                for method in methods:
+                    expected = {'error': 'Missing host permission for the tab'}
+                    if frames:
+                        result = f'Executed successfully on {PAGE}'
+                        expected = {'success': [result if method == 'tabs.executeScript' else
+                                                {'frameId': 0, 'result': result}]}
+                    extension.send_message(method, {
+                        'activeTabPermission': active, 'allFrames': frames,
+                        'assertion': {'expected': expected, 'message': f'{method} on {url}'},
+                    })
+                    if active:
+                        extension.await_message('bgpage:action-listener-registered')
+                        self.click_browser_action(extension, tab)
+                    extension.await_message(method + ':done')
+            finally:
+                self.browser.close_target(tab)
         extension.unload()
 
     def testContentScriptsAndUserScriptsRegister(self):
