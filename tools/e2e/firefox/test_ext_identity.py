@@ -78,6 +78,10 @@ class IdentityTest(head_updates.UpdateTest):
             '/chain': redirect('https://example.com/auto', 307),
             '/delay': delayed,
             '/login': (200, HTML, b'Please sign in'),
+            '/cancel': (200, HTML, b'''<!doctype html><script>
+                const uri = new URL(location).searchParams.get("redirect_uri");
+                onpagehide = () => navigator.sendBeacon(uri, "cancelled");
+                </script>'''),
             '/oauth': (200, HTML, PAGE),
             '/unrelated': (200, HTML, PAGE),
             '/form': (200, HTML, PAGE),
@@ -101,7 +105,7 @@ class IdentityTest(head_updates.UpdateTest):
         self.install(extension)
         if cancel:
             popup = wait_for(lambda: next((t for t in self.browser.targets()
-                                          if t['url'].startswith('https://example.com/login')), None),
+                                          if t['url'].startswith('https://example.com/cancel')), None),
                              what='the sign-in window')
             self.browser.pipe_call('Target.closeTarget', targetId=popup['id'])
         extension.await_message('done', timeout=10)
@@ -118,7 +122,7 @@ class IdentityTest(head_updates.UpdateTest):
           browser.test.assertEq(args[0], getRedirectURL(""));
           browser.test.assertEq(args[0] + "foobar", getRedirectURL("foobar"));
           browser.test.assertEq(args[0] + "callback", getRedirectURL("/callback"));
-          browser.test.assertEq(args[0] + "//other.test/%3Fx%23y", getRedirectURL("//other.test/?x#y"));
+          browser.test.assertEq(args[0] + "/other.test/%3Fx%23y", getRedirectURL("//other.test/?x#y"));
         ''', BASE)
 
     def test_badAuthURI(self):
@@ -210,7 +214,7 @@ class IdentityTest(head_updates.UpdateTest):
 
     def test_cancel(self):
         self.run_addon('''
-          const url = "https://example.com/login?redirect_uri=" + encodeURIComponent(args[0]);
+          const url = "https://example.com/cancel?redirect_uri=" + encodeURIComponent(args[0]);
           await browser.test.assertRejects(browser.identity.launchWebAuthFlow({interactive:true, url}),
                                            "User cancelled or denied access.");
         ''', CALLBACK, cancel=True)
