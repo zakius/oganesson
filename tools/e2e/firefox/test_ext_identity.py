@@ -77,22 +77,41 @@ class IdentityTest(head_updates.UpdateTest):
             lambda sock, host, context: cls.handshakes.append(host))
         cls.host_rules = (f'MAP *.allizom.org 127.0.0.1:{cls.sink.port}',)
         super().setUpClass()
+        hints = {'Link': f'<{BASE}>; rel=preconnect'}
         cls.updates.routes.update({
             '/auto': redirect(CALLBACK + '?access_token=here+ya+go'),
             '/default': redirect(BASE + '?access_token=here+ya+go'),
             '/chain': redirect('https://example.com/auto', 307),
             '/delay': delayed,
             '/login': (200, HTML, b'Please sign in'),
-            '/cancel': (200, HTML, b'''<!doctype html><script>
+            '/cancel': (200, {**HTML, **hints}, b'''<!doctype html><script>
                 const uri = new URL(location).searchParams.get("redirect_uri");
                 onpagehide = () => navigator.sendBeacon(uri, "cancelled");
                 </script>'''),
-            '/oauth': (200, {**HTML, 'Link': f'<{BASE}>; rel=preconnect'}, PAGE),
+            '/oauth': (200, {**HTML, **hints}, PAGE),
             '/unrelated': (200, HTML, PAGE),
             '/form': (200, HTML, PAGE),
             '/post': redirect(CALLBACK + '?access_token=here+ya+go', 303),
-            '/wrong': redirect(OTHER + '?access_token=wrong'),
+            '/wrong': (302, {**hints, 'Location': OTHER + '?access_token=wrong'}, b''),
         })
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        # Browser processes have exited. Include any speculative connections
+        # that arrived after the last result from an add-on.
+        if cls.handshakes or cls.sink.requests:
+            raise AssertionError((cls.handshakes, cls.sink.requests))
+
+    def test_dns(self):
+        # Both names map to the same local server. The callback host must
+        # fail before reaching even the mapped resolver.
+        self.run_addon('''
+          const control = await browser.dns.resolve("control.allizom.org");
+          browser.test.assertTrue(control.addresses.includes("127.0.0.1"));
+          await browser.test.assertRejects(browser.dns.resolve(new URL(args[0]).hostname),
+                                           /NS_ERROR_UNKNOWN_HOST/);
+        ''', BASE, permissions=('dns',))
 
     def run_addon(self, code, *args, version=2, permissions=('identity', 'webRequest'),
                   cancel=False):
@@ -234,3 +253,83 @@ class IdentityTest(head_updates.UpdateTest):
           const url = "https://example.com/auto";
           await browser.test.assertRejects(browser.identity.launchWebAuthFlow({url}), /signed/);
         ''')
+
+    def test_delayed_update(self):
+        # The old package can stay running after the installer has already
+        # accepted a genuine update for the same ID.
+        manifest = {
+            'version': '1.0', 'permissions': ['identity'],
+            'browser_specific_settings': {'gecko': {
+                'id': ID, 'update_url': 'https://example.com/update.json',
+            }},
+        }
+        extension = self.load_extension(manifest=manifest, background=JS('''function test() {
+          browser.runtime.onUpdateAvailable.addListener(() => browser.test.sendMessage("pending"));
+          browser.test.onMessage.addListener(async () => {
+            const url = "https://example.com/auto";
+            if (browser.runtime.getManifest().version === "1.0") {
+              await browser.test.assertRejects(browser.identity.launchWebAuthFlow({url}), /signed/);
+              browser.runtime.reload();
+            } else {
+              const result = await browser.identity.launchWebAuthFlow({url});
+              browser.test.sendMessage("signed", result);
+            }
+          });
+        }'''))
+        self.updates.routes['/update.json'] = (200, {'Content-Type': 'application/json'},
+            json.dumps({'addons': {ID: {'updates': [
+                {'version': '2.0', 'update_link': 'https://example.com/signed.xpi'}
+            ]}}}).encode())
+        files = extension.files.copy()
+        files['manifest.json'] = json.dumps({**extension.manifest, 'version': '2.0'})
+        self.serve_xpi('/signed.xpi', files)
+        self.serve_xpi = lambda path, files: self.updates.routes.update(
+            {path: (200, head_updates.XPI, zipped(files))})
+        self.install(extension)
+        self.check_for_updates(extension)
+        extension.await_message('pending')
+        self.assertEqual(self.version(extension), '1.0')
+        extension.ready = False
+        extension.send_message('try')
+        self.wait_reports(lambda: extension.ready, 'the signed update to start')
+        self.assertEqual(self.version(extension), '2.0')
+        extension.send_message('try')
+        self.assertEqual(extension.await_message('signed'), CALLBACK + '?access_token=here+ya+go')
+        extension.unload()
+
+    def test_pre_verification_install(self):
+        extension = self.load_extension(manifest={
+            'permissions': ['identity'],
+            'browser_specific_settings': {'gecko': {'id': ID}},
+        }, background=JS('''function test() {
+          browser.test.onMessage.addListener(async () => {
+            const url = "https://example.com/auto";
+            try {
+              browser.test.sendMessage("result", await browser.identity.launchWebAuthFlow({url}));
+            } catch (e) {
+              browser.test.sendMessage("result", e.message);
+            }
+          });
+        }'''))
+        self.install(extension)
+        extension.ready = False
+        self.restart_browser()
+        self.wait_reports(lambda: extension.ready, 'the signed add-on after restart')
+        extension.send_message('try')
+        self.assertEqual(extension.await_message('result'), CALLBACK + '?access_token=here+ya+go')
+
+        # Older profiles carry neither SIGNED_FIREFOX_XPI nor an unsigned
+        # warning for an install that predates signature checks.
+        extension.ready = False
+        self.browser.quit()
+        path = self.browser.profile / 'Default/Preferences'
+        prefs = json.loads(path.read_text())
+        settings = prefs['extensions']['settings'][extension.id]
+        settings['creation_flags'] &= ~(1 << 16)
+        settings.pop('firefox_xpi_unsigned', None)
+        path.write_text(json.dumps(prefs))
+        self.browser.start()
+        self.wait_reports(lambda: extension.ready, 'the older install after restart')
+        extension.send_message('try')
+        self.assertIn('signed', extension.await_message('result'))
+        extension.unload()
