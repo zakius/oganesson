@@ -1360,6 +1360,7 @@ class Server:
 
     def stop(self):
         self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 class BrowserTest(unittest.TestCase):
