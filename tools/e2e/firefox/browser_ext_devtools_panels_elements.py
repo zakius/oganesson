@@ -22,6 +22,7 @@ class DevToolsPanelsElementsTest(FirefoxTest):
             files={
                 'devtools_page.html': head_devtools.create_page('devtools_page.js'),
                 'devtools_page.js': JS('''function devtools_page() {
+                  let reportedBody = false;
                   browser.devtools.panels.elements.onSelectionChanged.addListener(
                     async () => {
                       const [evalResult, exceptionInfo] =
@@ -34,6 +35,13 @@ class DevToolsPanelsElementsTest(FirefoxTest):
                         );
                       }
 
+                      // Both the clear and select events can evaluate to the new BODY.
+                      if (evalResult === "BODY") {
+                        if (reportedBody) {
+                          return;
+                        }
+                        reportedBody = true;
+                      }
                       browser.test.sendMessage("devtools_eval_result", evalResult);
                     }
                   );
@@ -43,6 +51,7 @@ class DevToolsPanelsElementsTest(FirefoxTest):
                       case "inspectedWindow_reload": {
                         // Force a reload to test that the expected onSelectionChanged events are sent
                         // while the page is navigating and once it has been fully reloaded.
+                        reportedBody = false;
                         browser.devtools.inspectedWindow.eval("window.location.reload();");
                         break;
                       }
