@@ -1,9 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_devtools_panels_elements.js.
 
-Firefox always reports an empty selection during navigation. Chromium can
-move directly from the old body to the new one. Both paths must report the
-new body."""
+Left out: requiring an empty selection during navigation. Chromium can reset
+its tree without reporting that intermediate state, and even when it does
+report it, the asynchronous $0 evaluation may already see the new body.
+The port checks the new body in either case."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
