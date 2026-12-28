@@ -145,3 +145,61 @@ class GeturlTest(FirefoxTest):
         self.browser.close_target(content_page)
 
         extension.unload()
+
+    def test_address_round_trip(self):
+        # A browser-specific check across APIs. Keep a literal URL inside
+        # message data so that a recursive string rewrite cannot pass.
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs'], 'web_accessible_resources': ['public.txt']},
+            background=JS('''async function background() {
+              browser.runtime.onMessage.addListener((data, sender) => {
+                browser.test.sendMessage("addresses", {
+                  ...data, sender: sender.url, senderOrigin: sender.origin, tab: sender.tab.url,
+                });
+              });
+              await browser.tabs.create({url: browser.runtime.getURL("page.html")});
+            }'''),
+            files={
+                'page.html': '<script src="page.js"></script>',
+                'page.js': JS('''async function page() {
+                  const url = browser.runtime.getURL("page.html");
+                  const event = new Promise(resolve => addEventListener("message", resolve,
+                                                                      {once: true}));
+                  postMessage("hello", location.origin);
+                  const text = await (await fetch(browser.runtime.getURL("private.txt"))).text();
+                  const worker = new Worker(browser.runtime.getURL("worker.js"));
+                  const workerURL = await new Promise(resolve => {
+                    worker.onmessage = e => resolve(e.data);
+                  });
+                  worker.terminate();
+                  browser.runtime.sendMessage({
+                    href: location.href, protocol: location.protocol, document: document.URL,
+                    origin, parsed: new URL(url).origin, messageOrigin: (await event).origin,
+                    stack: new Error().stack, workerURL, text,
+                    literal: url.replace("moz-extension:", "chrome-extension:"),
+                  });
+                }'''),
+                'worker.js': 'postMessage(location.href)',
+                'private.txt': 'private',
+                'public.txt': 'public',
+            })
+        extension.startup()
+        data = extension.await_message('addresses', timeout=10)
+        origin = f'moz-extension://{extension.id}'
+        for key in ('href', 'document', 'sender', 'tab'):
+            self.assertEqual(data[key], origin + '/page.html', key)
+        for key in ('origin', 'senderOrigin', 'parsed', 'messageOrigin'):
+            self.assertEqual(data[key], origin, key)
+        self.assertEqual(data['protocol'], 'moz-extension:')
+        self.assertEqual(data['workerURL'], origin + '/worker.js')
+        self.assertIn(origin + '/page.js', data['stack'])
+        self.assertEqual(data['literal'], f'chrome-extension://{extension.id}/page.html')
+        self.assertEqual(data['text'], 'private')
+        page = self.open_tab('http://example.com/data/file_sample.html')
+        try:
+            for path in ('public.txt', 'private.txt'):
+                self.assertFalse(page.eval(
+                    f'fetch("{origin}/{path}").then(() => true, () => false)'))
+        finally:
+            self.browser.close_target(page)
+        extension.unload()
