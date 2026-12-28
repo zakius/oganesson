@@ -403,16 +403,7 @@ class FirefoxSyncTest(SyncTestBase):
 
     def test_5g_delete_all_history_replaces_deletions(self):
         self.delete_from_history(self.visit('/before-all'))
-        page = self.settings('/privacy', 'settings-privacy-page')
-        # The handler replies only once initialized.
-        page.eval("chrome.send('initializeClearBrowsingData', ['init'])")
-        # The handler answers 'cbd' once the clearing is done; catch that answer.
-        page.eval("(() => { const answer = window.cr.webUIResponse;"
-                  " window.cr.webUIResponse = (id, ...rest) =>"
-                  " id === 'cbd' ? (window.cleared = true) : answer(id, ...rest); })()")
-        page.eval("chrome.send('clearBrowsingData', "
-                  "['cbd', ['browser.clear_data.browsing_history'], 4])")  # all time
-        wait_for(lambda: page.eval('window.cleared') is True, what='history to be cleared')
+        self.browser.clear_browsing_data('browser.clear_data.browsing_history')
         # Before the deletion's sync.
         self.browser.quit()
         deletions = self.saved_deletions()
