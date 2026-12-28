@@ -147,7 +147,7 @@ class IdentityTest(head_updates.UpdateTest):
                 uri === "badrobot}" ? "redirect_uri is invalid" : "redirect_uri not allowed");
           }
         ''', OTHER, BASE.replace('.org/', '.org.evil.test/'), BASE.replace('https:', 'http:'),
-           BASE.replace('.org/', '.org:8443/'), LOOPBACK + '0')
+           BASE.replace('.org/', '.org:8443/'), LOOPBACK[:-1] + '0')
 
     def flow(self, path, interactive=False, version=2):
         self.run_addon('''
@@ -201,10 +201,12 @@ class IdentityTest(head_updates.UpdateTest):
 
     def test_loopbackRedirectURI(self):
         self.run_addon('''
-          const url = "https://example.com/oauth?redirect_uri=" + encodeURIComponent(args[0]);
-          const actual = await browser.identity.launchWebAuthFlow({interactive:true, url});
-          browser.test.assertTrue(actual.startsWith(args[0]));
-        ''', LOOPBACK)
+          for (const uri of args) {
+            const url = "https://example.com/oauth?redirect_uri=" + encodeURIComponent(uri);
+            const actual = await browser.identity.launchWebAuthFlow({interactive:true, url});
+            browser.test.assertTrue(actual.startsWith(uri));
+          }
+        ''', LOOPBACK, LOOPBACK + "/callback?state=123")
 
     def test_idle_suspend(self):
         self.flow('delay', version=3)
