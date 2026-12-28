@@ -2,7 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_proxy_documentId.js.
 
 Firefox's content page requests no favicon, a tab does: the page declares an
-empty one, so that the add-on sees only the page's own requests."""
+empty one. Chromium can preconnect to an image URL before loading the
+image. Ignore that speculative connection, which has no document."""
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -126,6 +127,9 @@ class ProxyDocumentIdTest(FirefoxTest):
 
       browser.proxy.onRequest.addListener(
         details => {
+          if (details.type === "speculative") {
+            return;
+          }
           events.set(details.url, details);
           maybeCheck();
         },
