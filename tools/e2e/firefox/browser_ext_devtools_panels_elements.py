@@ -8,7 +8,6 @@ The port checks the new body in either case."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
-from harness import wait_for
 
 
 class DevToolsPanelsElementsTest(FirefoxTest):
@@ -67,10 +66,9 @@ class DevToolsPanelsElementsTest(FirefoxTest):
         self.is_(extension.await_message('devtools_eval_result'), 'BODY',
                  'Got the expected onSelectionChanged once the inspector is selected')
 
-        # Reload the inspected tab and wait for the inspector markup view to have been
-        # fully reloaded.
+        # A BODY selection in the frontend can still be the old document’s node.
+        # Wait for the reload and use the extension’s evaluation in the new document.
         head_devtools.wait_reload(tab, lambda: extension.send_message('inspectedWindow_reload'))
-        wait_for(lambda: toolbox.selected_node() == 'BODY', what='the body to be selected again')
 
         selection = extension.await_message('devtools_eval_result')
         if selection is None:  # No node selected while the old document goes away.
