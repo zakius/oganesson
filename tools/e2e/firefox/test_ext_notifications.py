@@ -12,6 +12,7 @@ which Firefox refuses."""
 import base64
 
 from extension_test_utils import EVENT_PAGE_ARGS, JS, TEST_API_FILE, FirefoxTest
+from harness import wait_for
 
 # A 1x1 PNG image.
 IMAGE = base64.b64decode(
@@ -26,6 +27,10 @@ class NotificationsTest(FirefoxTest):
         extension = self.load_extension(
             manifest={'permissions': ['notifications'], **(manifest or {})},
             background=JS(background), files=files)
+        # Unloading the previous add-on starts the old popup's exit animation.
+        # Its bounds can still look settled while the next popup waits to slide in.
+        wait_for(lambda: not self.browser.views('MessagePopupView'),
+                 what='the previous notification popup to close')
         extension.startup()
         return extension
 
