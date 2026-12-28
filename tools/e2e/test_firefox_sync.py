@@ -45,6 +45,14 @@ FIND = """(tag) => { const walk = (root) => { for (const el of root.querySelecto
   return walk(document); }"""
 
 
+def serve_sync(cls):
+    server, base, state = fake_firefox_sync.serve()
+    for listener in (server, state.push):
+        cls.addClassCleanup(listener.server_close)
+        cls.addClassCleanup(listener.shutdown)
+    return server, base, state
+
+
 class SyncTestBase(BrowserTest):
     """One browser on a fake account of its own."""
 
@@ -52,15 +60,10 @@ class SyncTestBase(BrowserTest):
     def setUpClass(cls):
         if not fake_firefox_sync:
             raise unittest.SkipTest(f'the fake sync server needs {MISSING}')
-        cls.server, base, cls.fake = fake_firefox_sync.serve()
+        cls.server, base, cls.fake = serve_sync(cls)
         cls.browser_env = {'OGANESSON_FXA_SERVER': base,
                            'OGANESSON_PUSH_SERVER': cls.fake.push.url}
         super().setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        cls.server.shutdown()
 
     def settings(self, route, tag):
         page = self.browser.new_tab('chrome://settings' + route)
@@ -403,16 +406,7 @@ class FirefoxSyncTest(SyncTestBase):
 
     def test_5g_delete_all_history_replaces_deletions(self):
         self.delete_from_history(self.visit('/before-all'))
-        page = self.settings('/privacy', 'settings-privacy-page')
-        # The handler replies only once initialized.
-        page.eval("chrome.send('initializeClearBrowsingData', ['init'])")
-        # The handler answers 'cbd' once the clearing is done; catch that answer.
-        page.eval("(() => { const answer = window.cr.webUIResponse;"
-                  " window.cr.webUIResponse = (id, ...rest) =>"
-                  " id === 'cbd' ? (window.cleared = true) : answer(id, ...rest); })()")
-        page.eval("chrome.send('clearBrowsingData', "
-                  "['cbd', ['browser.clear_data.browsing_history'], 4])")  # all time
-        wait_for(lambda: page.eval('window.cleared') is True, what='history to be cleared')
+        self.browser.clear_browsing_data('browser.clear_data.browsing_history')
         # Before the deletion's sync.
         self.browser.quit()
         deletions = self.saved_deletions()
@@ -678,7 +672,7 @@ class FirefoxSyncContainersTest(BrowserTest):
             raise unittest.SkipTest(f'the fake sync server needs {MISSING}')
         cls.pages_server = Server({'/page': (200, {'Content-Type': 'text/html'},
                                              test_containers.PAGE)})
-        cls.server, base, cls.fake = fake_firefox_sync.serve()
+        cls.server, base, cls.fake = serve_sync(cls)
         cls.browser_env = {'OGANESSON_FXA_SERVER': base,
                            'OGANESSON_PUSH_SERVER': cls.fake.push.url}
         super().setUpClass()
@@ -688,7 +682,6 @@ class FirefoxSyncContainersTest(BrowserTest):
     def tearDownClass(cls):
         cls.other.stop(failed=cls.failed)
         super().tearDownClass()
-        cls.server.shutdown()
         cls.pages_server.stop()
 
     def url(self, path):
@@ -891,17 +884,10 @@ class FirefoxSyncFailuresTest(BrowserTest):
     def setUpClass(cls):
         if not fake_firefox_sync:
             raise unittest.SkipTest(f'the fake sync server needs {MISSING}')
-        cls.server, base, cls.fake = fake_firefox_sync.serve()
+        cls.server, base, cls.fake = serve_sync(cls)
         cls.browser_env = {'OGANESSON_FXA_SERVER': base,
                            'OGANESSON_PUSH_SERVER': cls.fake.push.url}
         super().setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        if cls.server:
-            cls.server.shutdown()
-            cls.server.server_close()
 
     def failed_sync(self, page):
         """Syncs now; returns the error it ends with."""
@@ -932,7 +918,6 @@ class FirefoxSyncFailuresTest(BrowserTest):
     def test_2_servers_gone(self):
         type(self).server.shutdown()
         type(self).server.server_close()
-        type(self).server = None
         page = self.settings('/people', 'settings-people-page')
         self.failed_sync(page)
         self.assertTrue(self.status(page).get('signedIn'))
@@ -995,16 +980,10 @@ class FirefoxSyncServerTest(BrowserTest):
     def setUpClass(cls):
         if not fake_firefox_sync:
             raise unittest.SkipTest(f'the fake sync server needs {MISSING}')
-        cls.server, cls.base, cls.fake = fake_firefox_sync.serve()
+        cls.server, cls.base, cls.fake = serve_sync(cls)
         # Not Mozilla's push server, once signed in.
         cls.browser_env = {'OGANESSON_PUSH_SERVER': cls.fake.push.url}
         super().setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        cls.server.shutdown()
-        cls.server.server_close()
 
     def element(self, page, selector):
         # The server fields are in settings-firefox-sync-servers, inside it.
@@ -1119,9 +1098,7 @@ class FirefoxSyncServerTest(BrowserTest):
     def test_7_self_hosted_sync_server(self):
         # Accounts from one server, storage from another one's token server,
         # as Mozilla's accounts with a self-hosted syncstorage-rs.
-        storage_server, storage_base, storage = fake_firefox_sync.serve()
-        self.addClassCleanup(storage_server.server_close)
-        self.addClassCleanup(storage_server.shutdown)
+        _, storage_base, storage = serve_sync(type(self))
         page = self.settings('/people', 'settings-people-page')
         self.enter_server(page, self.base)
         wait_for(lambda: self.status(page).get('server') == self.base, what='the server')

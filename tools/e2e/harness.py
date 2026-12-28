@@ -816,6 +816,18 @@ class Browser:
         self._get(f'/json/activate/{target["id"]}')
         return Page(target)
 
+    def clear_browsing_data(self, preference):
+        """Clear one category for all time through Settings. Opening the
+        dialog itself would initialize the handler again and cancel an
+        outstanding clear callback."""
+        page = self.new_tab('chrome://settings/privacy')
+        page.wait_loaded('Settings', gesture=False)
+        page.eval("import('chrome://resources/js/cr.js').then(async cr => {"
+                  " await cr.sendWithPromise('initializeClearBrowsingData');"
+                  f" return cr.sendWithPromise('clearBrowsingData', [{json.dumps(preference)}], 4);"
+                  "})", gesture=False)
+        self.close_target(page)
+
     def close_target(self, page):
         self._get(f'/json/close/{page.id}')
         wait_for(lambda: all(t['id'] != page.id for t in self.targets()), what='the tab to close')
@@ -1348,6 +1360,7 @@ class Server:
 
     def stop(self):
         self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 class BrowserTest(unittest.TestCase):

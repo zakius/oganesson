@@ -6,7 +6,6 @@ The add-ons' code is Firefox's, as it is. Firefox's Sanitizer clears its
 data" of all time, through chrome://settings' own message."""
 
 from extension_test_utils import JS, FirefoxTest
-from harness import wait_for
 
 BACKGROUND = JS(r'''function () {
   browser.test.onMessage.addListener(async (msg, args) => {
@@ -68,19 +67,6 @@ LOCAL_STORAGE_HELPERS = JS(r'''function indexedDBStorageHelpers() {
 
 
 class StorageSanitizerTest(FirefoxTest):
-    def clear_site_data(self):
-        page = self.open_tab('chrome://settings/clearBrowserData')
-        wait_for(lambda: page.eval('!!window.cr?.webUIResponse'), what='the settings page')
-        # The handler replies only once initialized, and answers "cbd" once
-        # the clearing is done.
-        page.eval("chrome.send('initializeClearBrowsingData', ['init'])")
-        page.eval("(() => { const answer = window.cr.webUIResponse;"
-                  " window.cr.webUIResponse = (id, ...rest) =>"
-                  " id === 'cbd' ? (window.cleared = true) : answer(id, ...rest); })()")
-        page.eval("chrome.send('clearBrowsingData', ['cbd', ['browser.clear_data.cookies'], 4])")
-        wait_for(lambda: page.eval('window.cleared') is True, what='the site data to be cleared')
-        self.browser.close_target(page)
-
     def check_sanitize(self, storage_helpers):
         extension = self.load_extension(
             manifest={
@@ -96,7 +82,7 @@ class StorageSanitizerTest(FirefoxTest):
         extension.send_message('get-storage-data', ['aKey', 'aValue'])
         extension.await_message('get-storage-data:done')
 
-        self.clear_site_data()
+        self.browser.clear_browsing_data('browser.clear_data.cookies')
         extension.send_message('get-storage-data', ['aKey', 'aValue'])
         extension.await_message('get-storage-data:done')
 
