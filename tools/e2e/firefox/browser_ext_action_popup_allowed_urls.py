@@ -2,7 +2,7 @@
 browser/components/extensions/test/browser/browser_ext_action_popup_allowed_urls.js.
 
 The add-ons' code is Firefox's, as it is. An add-on's own address is
-chrome-extension://<id>/ here, where Firefox has moz-extension://<uuid>/.
+moz-extension://<id>/ here, where Firefox has moz-extension://<uuid>/.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -48,10 +48,10 @@ class ActionPopupAllowedUrlsTest(FirefoxTest):
         other_extension.startup()
 
         web_page = 'https://example.com'
-        other_page = f'chrome-extension://{other_extension.id}/page.html'
+        other_page = f'moz-extension://{other_extension.id}/page.html'
 
         def own_page(extension):
-            return f'chrome-extension://{extension.id}/page.html'
+            return f'moz-extension://{extension.id}/page.html'
 
         test_cases = [
             # https urls are disallowed on mv3 but currently allowed on mv2.

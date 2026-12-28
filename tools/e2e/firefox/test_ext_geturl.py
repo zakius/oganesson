@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_geturl.js.
 
-The add-ons' code is Firefox's, with this browser's chrome-extension: in place
-of moz-extension: for the add-on's own URLs."""
+The add-ons use Firefox's scheme, with the installed ID in place of a UUID."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_mochitest import HTML, PAGES
@@ -90,7 +89,7 @@ CONTENT_SCRIPT_BACKGROUND = JS(r'''function background() {
     browser.test.assertTrue(url1 !== undefined, "url1 defined");
 
     browser.test.assertTrue(
-      url1.startsWith("chrome-extension://"),
+      url1.startsWith("moz-extension://"),
       "url1 has correct scheme"
     );
     browser.test.assertTrue(
@@ -120,7 +119,7 @@ class GeturlTest(FirefoxTest):
     def test_01_runtime_getURL(self):
         extension = self.load_extension(background=BACKGROUND)
         extension.startup()
-        self.is_(extension.await_message('check_origin'), f'chrome-extension://{extension.id}',
+        self.is_(extension.await_message('check_origin'), f'moz-extension://{extension.id}',
                  'Got expected base URL (origin)')
         extension.unload()
 
