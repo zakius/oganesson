@@ -70,6 +70,11 @@ class IdentityTest(head_updates.UpdateTest):
         cls.addClassCleanup(folder.cleanup)
         cls.sink = Server({}, tls=certificate(Path(folder.name), 'extensions.allizom.org'))
         cls.addClassCleanup(cls.sink.stop)
+        # A preconnect performs a TLS handshake without sending an HTTP
+        # request. Record ClientHello even if the peer disconnects right away.
+        cls.handshakes = []
+        cls.sink.httpd.socket.context.sni_callback = (
+            lambda sock, host, context: cls.handshakes.append(host))
         cls.host_rules = (f'MAP *.allizom.org 127.0.0.1:{cls.sink.port}',)
         super().setUpClass()
         cls.updates.routes.update({
@@ -82,7 +87,7 @@ class IdentityTest(head_updates.UpdateTest):
                 const uri = new URL(location).searchParams.get("redirect_uri");
                 onpagehide = () => navigator.sendBeacon(uri, "cancelled");
                 </script>'''),
-            '/oauth': (200, HTML, PAGE),
+            '/oauth': (200, {**HTML, 'Link': f'<{BASE}>; rel=preconnect'}, PAGE),
             '/unrelated': (200, HTML, PAGE),
             '/form': (200, HTML, PAGE),
             '/post': redirect(CALLBACK + '?access_token=here+ya+go', 303),
@@ -111,6 +116,7 @@ class IdentityTest(head_updates.UpdateTest):
         extension.await_message('done', timeout=10)
         extension.unload()
         self.assertEqual(self.sink.requests, [], 'a callback reached the network')
+        self.assertEqual(self.handshakes, [], 'a callback host saw a TLS handshake')
 
     def test_noPermission(self):
         self.run_addon('browser.test.assertEq(undefined, browser.identity);', permissions=())
