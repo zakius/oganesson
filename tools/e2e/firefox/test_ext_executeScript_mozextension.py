@@ -5,6 +5,7 @@ runtime.getURL to embed the frames. A real toolbar click grants activeTab.
 """
 from extension_test_utils import JS
 from firefox.head_mochitest import MochitestTest
+from firefox.head_userScripts import load_user_scripts_extension
 
 PAGE = 'https://example.com/?test=mozExtIframe'
 
@@ -177,6 +178,11 @@ SCRIPTING = JS(r'''async function background() {
 
 
 class ExecuteScriptMozExtensionTest(MochitestTest):
+    def load(self, manifest, **props):
+        if 'userScripts' in manifest.get('optional_permissions', []):
+            return load_user_scripts_extension(self, manifest, **props)
+        return self.load_extension(manifest=manifest, **props)
+
     def execute(self, version, *, active=False, sandbox=False, user=False):
         pages = ['extpage.html', 'extpage-sandboxed.html']
         manifest = {
@@ -195,7 +201,7 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
             manifest['sandbox'] = {'pages': pages}
         if user:
             manifest['optional_permissions'] = ['userScripts']
-        extension = self.load_extension(manifest=manifest, background=BACKGROUND, files={
+        extension = self.load(manifest=manifest, background=BACKGROUND, files={
             'extpage.html': "<script src='extpage.js'></script>",
             'extpage.js': 'window.top.postMessage("extpage:ready", "*");',
             'extpage-sandboxed.html': "<script src='extpage-sandboxed.js'></script>",
@@ -230,17 +236,17 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
                 self.browser.close_target(tab)
         extension.unload()
 
-    def testContentScriptsAndUserScriptsRegister(self):
+    def test_contentScriptsAndUserScriptsRegister(self):
         for manifest, background in [
                 ({'manifest_version': 2, 'user_scripts': {}}, REGISTER_V2),
                 ({'manifest_version': 3, 'optional_permissions': ['userScripts']}, REGISTER_V3)]:
-            extension = self.load_extension(manifest=manifest, background=background,
+            extension = self.load(manifest=manifest, background=background,
                                             files={'content-script.js': 'void 0;'})
             extension.startup()
             extension.await_message('bgpage:test-done')
             extension.unload()
 
-    def testScriptingRegister(self):
+    def test_scriptingRegister(self):
         extension = self.load_extension(
             manifest={'permissions': ['scripting']}, background=SCRIPTING,
             files={'extpage.html': '<h1>TestExtPage</h1>',
@@ -251,22 +257,22 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         self.browser.close_target(self.open_tab(f'chrome-extension://{extension.id}/extpage.html'))
         extension.unload()
 
-    def testExecuteScript_manifestV2(self):
+    def test_executeScript_manifestV2(self):
         self.execute(2)
 
-    def testExecuteScript_manifestV2_activeTabPermission(self):
+    def test_executeScript_manifestV2_activeTabPermission(self):
         self.execute(2, active=True)
 
-    def testExecuteScript_manifestV3(self):
+    def test_executeScript_manifestV3(self):
         self.execute(3)
 
-    def testExecuteScript_manifestV3_activeTabPermission(self):
+    def test_executeScript_manifestV3_activeTabPermission(self):
         self.execute(3, active=True)
 
-    def testExecuteScript_manifestV3_userScripts(self):
+    def test_executeScript_manifestV3_userScripts(self):
         self.execute(3, user=True)
 
-    def testExecuteScript_manifestV3_userScripts_activeTabPermission(self):
+    def test_executeScript_manifestV3_userScripts_activeTabPermission(self):
         self.execute(3, user=True, active=True)
 
     def test_csp_sandbox_mv2_executeScript(self):

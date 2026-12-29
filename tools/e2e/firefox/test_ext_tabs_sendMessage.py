@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_tabs_sendMessage.html.
 
-The add-ons' code is Firefox's, except that a blob: URL of an add-on starts
-with blob:chrome-extension:// here. Firefox's preference for add-ons without a
+The add-ons' code is Firefox's. Firefox's preference for add-ons without a
 process of their own (useRemoteWebExtensions) has no equal."""
 
 from extension_test_utils import JS
@@ -398,7 +397,7 @@ class MochitestTabsSendMessageTest(MochitestTest):
       browser.runtime.onMessage.addListener(async (msg, { url, origin }) => {
         browser.test.assertEq("script", msg, "expected message from script.js");
         browser.test.assertTrue(
-          url.startsWith("blob:chrome-extension://"),
+          url.startsWith("blob:moz-extension://"),
           "expected correct url"
         );
         browser.test.assertEq(

@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_chrome_ext_webrequest_mozextension.html.
 
-The add-ons' code is Firefox's, but for the pattern moz-extension://*/*, which
-is chrome-extension://*/* here. Left out: test_webRequest_no_mozextension_permission,
+The add-ons' code is Firefox's. Left out: test_webRequest_no_mozextension_permission,
 Firefox's console warnings for moz-extension: patterns in `permissions`."""
 
 from extension_test_utils import JS, FirefoxTest
@@ -33,7 +32,7 @@ class WebRequestMozExtensionTest(FirefoxTest):
       // ID for the extension in the tests.  Try to observe it to ensure we cannot.
       browser.webRequest.onBeforeRequest.addListener(details => {
         browser.test.notifyFail(`PeakAchu onBeforeRequest ${details.url}`);
-      }, {urls: ["<all_urls>", "chrome-extension://*/*"]});
+      }, {urls: ["<all_urls>", "moz-extension://*/*"]});
 
       browser.test.onMessage.addListener((msg, extensionUrl) => {
         browser.test.log(`spying for ${extensionUrl}`);

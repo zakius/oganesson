@@ -102,7 +102,7 @@ class RuntimeGetContextsBrowserTest(FirefoxTest):
         return sorted(self.extension.await_message('background-get-contexts:result'), key=order)
 
     def url(self, path):
-        return f'chrome-extension://{self.extension.id}/{path}'
+        return f'moz-extension://{self.extension.id}/{path}'
 
     def expected_context(self, context_type, document_id, path, incognito=False, frame_id=0,
                          tab_id=-1, window_id=-1):
@@ -206,8 +206,8 @@ class RuntimeGetContextsBrowserTest(FirefoxTest):
                             'Got the expected results with windowIds filter')
 
         # Test getContexts after navigating the tab
-        tab = self.browser.page(self.url('page.html?kind=tab'))
-        self.load_url(tab, self.url('page.html?kind=tab&navigated=true'))
+        tab = self.browser.page(f'chrome-extension://{extension.id}/page.html?kind=tab')
+        tab.call('Page.navigate', url=f'chrome-extension://{extension.id}/page.html?kind=tab&navigated=true')
         navigated_partial = extension.await_message('tab-loaded')
         [navigated] = self.check_contexts(
             {'contextTypes': ['TAB'], 'windowIds': [second_id]},

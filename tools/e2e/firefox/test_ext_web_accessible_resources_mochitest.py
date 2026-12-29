@@ -58,7 +58,8 @@ class WebAccessibleResourcesFramesTest(MochitestTest):
             url = f'chrome-extension://{extension.id}/{path}'
             # Sandboxed pages with an opaque origin do not get browser api.
             api = not sandbox or 'allow-same-origin' in sandbox
-            self.is_(load_frame(page, url, sandbox), {'url': url, 'api': api} if loads else None,
+            reported = f'moz-extension://{extension.id}/{path}' if api else url
+            self.is_(load_frame(page, url, sandbox), {'url': reported, 'api': api} if loads else None,
                      f'{path} with the sandbox {sandbox!r}')
 
         # The same from a frame with srcdoc, whose origin is the page's.
@@ -189,7 +190,7 @@ class WebAccessibleResourcesTabsTest(FirefoxTest):
                 'page.html': '<!DOCTYPE html><html><head><meta charset="utf-8"></head></html>',
             })
         extension.startup()
-        url = f'chrome-extension://{extension.id}/page.html'
+        url = f'moz-extension://{extension.id}/page.html'
 
         def check_tabs_action(action, target):
             extension.send_message(action, target)

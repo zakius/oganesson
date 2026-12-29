@@ -11589,9 +11589,8 @@ class FirefoxNavigatorTest(FirefoxTest):
         self.browser.close_target(tab)
         extension.unload()
 
-    def test_ublock_origin_keeps_chromiums(self):
-        """uBlock Origin tells Firefox by its pages' moz-extension: address, and
-        reads Chromium's version from the user agent when they have none."""
+    def test_ublock_origin_has_firefox_navigator(self):
+        """uBlock Origin detects Firefox through its page's protocol."""
         extension = self.load_extension(
             manifest={'browser_specific_settings': {'gecko': {'id': 'uBlock0@raymondhill.net'}}},
             background=JS("""() => {
@@ -11600,11 +11599,9 @@ class FirefoxNavigatorTest(FirefoxTest):
             }"""),
             files={'worker.js': 'postMessage(navigator.userAgent);'})
         extension.startup()
-        tab = self.browser.new_tab('about:blank')
-        user_agent, vendor = tab.eval('[navigator.userAgent, navigator.vendor]')
-        self.assertEqual(extension.await_message('navigator'),
-                         [user_agent, vendor, True, user_agent])
-        self.browser.close_target(tab)
+        agent, vendor, has_data, worker_agent = extension.await_message('navigator')
+        self.assertIn(' Firefox/', agent)
+        self.assertEqual((vendor, has_data, worker_agent), ('', False, agent))
         extension.unload()
 
 
