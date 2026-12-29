@@ -44,7 +44,8 @@ class DnrRedirectMainFrameTest(FirefoxTest):
         extension.await_message('redirect_setup')
         expected_final_url = f'chrome-extension://{extension.id}/t.htm'
         content_page = self.browser.new_tab('http://example.com/from')
-        self.is_(extension.await_message('redirect_target_loaded'), expected_final_url, 'Page at expected URL')
+        self.is_(extension.await_message('redirect_target_loaded'),
+                 f'moz-extension://{extension.id}/t.htm', 'Page at expected URL')
 
         # Test should have redirected /from elsewhere.
         self.assertNotIn('/from', self.server.requests)

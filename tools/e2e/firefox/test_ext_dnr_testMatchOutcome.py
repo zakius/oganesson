@@ -3,8 +3,8 @@ toolkit/components/extensions/test/xpcshell/test_ext_dnr_testMatchOutcome.js.
 
 The add-ons' code is Firefox's, as it is. Firefox's test turns off its test-
 only mode that makes an error of each warning of an API call
-(failOnSchemaWarnings(false)); this browser has none. Its URLs of add-ons are
-chrome-extension: ones.
+(failOnSchemaWarnings(false)); this browser has none. Other add-ons retain their
+native URLs. The caller can supply its own Firefox address.
 
 Rules are matched by Chromium's engine, which differs here:
 - upgradeScheme matches only what it can upgrade, so the dummy request is an
@@ -207,7 +207,7 @@ class DnrTestMatchOutcomeTest(FirefoxTest):
         // Supported URLs are also supported initiators.
         ...supportedUrls,
         // Note: moz-extension: has more tests in match_initiator_moz_extension.
-        `chrome-extension://${location.host}`,
+        `moz-extension://${location.host}`,
         // Note: file: has more tests in test_ext_dnr_file_access.js.
         "file:///tmp/",
         // data:-URIs have a null principal.

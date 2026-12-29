@@ -803,7 +803,10 @@ class FirefoxTest(BrowserTest):
     def load_url(self, page, url):
         """ContentPage.loadURL(): `page` goes to `url`, and loads."""
         page.call('Page.navigate', url=url)
-        wait_for(lambda: page.eval('location.href') == url
+        # DevTools navigates to the real URL. Firefox add-on pages see their
+        # own address in location, including after a same-process navigation.
+        location = url.replace('chrome-extension://', 'moz-extension://', 1) if url.startswith('chrome-extension://') else url
+        wait_for(lambda: page.eval('location.href') == location
                  and page.eval('document.readyState') == 'complete', what=f'{url} to load')
 
     def open_tab(self, url):

@@ -31,13 +31,15 @@ class BackgroundTeardownTest(FirefoxTest):
 
         extension.startup()
         background_url = extension.await_message('background-url')
-        self.assertEqual(self.backgrounds(extension), [background_url],
+        self.assertEqual(background_url, f'moz-extension://{extension.id}/_generated_background_page.html')
+        native_url = f'chrome-extension://{extension.id}/_generated_background_page.html'
+        self.assertEqual(self.backgrounds(extension), [native_url],
                          'The ExtensionContext should be the background page')
 
         extension.send_message('reload-background')
         self.assertEqual(extension.await_message('background-url'), background_url,
                          'ExtensionContext URL = background')
-        self.assertEqual(self.backgrounds(extension), [background_url],
+        self.assertEqual(self.backgrounds(extension), [native_url],
                          'Create new ExtensionContext for background page')
 
         # A third load would leave a message that no one awaits.
