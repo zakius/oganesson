@@ -102,6 +102,12 @@ ADDONS = {
     'popup-closes': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
                      {'popup.html': '<!doctype html><script src=popup.js></script>',
                       'popup.js': 'setTimeout(() => self.close(), 10);'}),
+    # The sidebar opens on install. Its script must not run again in
+    # the background check just because it happened to install last.
+    'install-sidebar': ({**BACKGROUND_MV2, 'sidebar_action': {
+        'default_panel': 'panel.html', 'open_at_install': True}}, '', 'L3',
+        {'panel.html': '<!doctype html><script src=panel.js></script>',
+         'panel.js': 'throw new Error("install UI");'}),
     'content-runs': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L3',
                      {'content.js': 'document.body.dataset.ran = location.host;'}),
     'content-throws': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L2',

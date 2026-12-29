@@ -765,6 +765,16 @@ def run_group(items, xpis, work, args=()):
         # as they did with --load-extension: while they installed, their
         # content scripts met the runner's own pages, and their errors there
         # would count at L2. A background seen during the installs counts.
+        # A sidebar opened by installation comes back at startup, but
+        # only for the last install that opened one. Close it before
+        # measuring backgrounds so grouping cannot change which UI runs.
+        if any(m and 'sidebar_action' in m for m in manifests.values()):
+            for button in browser.views('ImageButton', TooltipText='Close side panel'):
+                if button.visible:
+                    browser.click_view(button)
+                    wait_for(lambda: not any(v.visible for v in browser.views('SidePanel')),
+                             what='the install sidebar to close')
+                    break
         browser.quit()
         restart = len(browser.log_path.read_text(errors='replace'))
         browser.start()
