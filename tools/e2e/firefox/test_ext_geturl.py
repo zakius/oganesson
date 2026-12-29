@@ -252,6 +252,12 @@ class ExtensionSourceTest(FirefoxTest):
     routes = {'/policy': (200, {**HTML, 'Permissions-Policy': 'geolocation=()'}, b'''<!DOCTYPE html>
         <script>
           window.sources = [];
+          function fromPage() {
+            return new Promise(resolve => {
+              navigator.geolocation.getCurrentPosition(() => resolve(false),
+                  () => setTimeout(() => resolve(sources), 150));
+            });
+          }
           new ReportingObserver(reports => {
             for (const report of reports) sources.push(report.body.sourceFile);
           }, {types: ["permissions-policy-violation"]}).observe();
@@ -268,10 +274,7 @@ class ExtensionSourceTest(FirefoxTest):
         try:
             self.assertEqual(extension.await_message('denied'), 1)
             # A violation from the page itself must still reach the same observer.
-            self.assertEqual(page.eval('''new Promise(resolve => {
-                navigator.geolocation.getCurrentPosition(() => resolve(false),
-                    () => setTimeout(() => resolve(sources), 150));
-            })'''), [self.server.url('/policy')])
+            self.assertEqual(page.eval('fromPage()'), [self.server.url('/policy')])
         finally:
             self.browser.close_target(page)
             extension.unload()
