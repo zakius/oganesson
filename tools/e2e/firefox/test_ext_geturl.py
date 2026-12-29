@@ -475,3 +475,32 @@ class FirefoxResourceTest(FirefoxTest):
         finally:
             self.browser.close_target(page)
             extension.unload()
+
+    def test_post_message_to_another_window(self):
+        extension = self.load_extension(files={
+            'page.html': '<!doctype html><body>',
+            'child.html': '<!doctype html><script src="child.js"></script>',
+            'child.js': '''addEventListener("message", e => {
+              parent.postMessage(e.data, e.origin);
+            });''',
+        })
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        try:
+            # The target can still be its initial empty document when
+            # iframeResizer sends its first message (ZeroOmega).
+            self.assertEqual(page.eval('''(async () => {
+              const frame = document.createElement("iframe");
+              const ready = new Promise(resolve => frame.onload = resolve);
+              frame.src = "child.html";
+              document.body.append(frame);
+              frame.contentWindow.postMessage("early", location.origin);
+              await ready;
+              const answer = new Promise(resolve => addEventListener("message",
+                e => resolve([e.data, e.origin]), {once: true}));
+              frame.contentWindow.postMessage("ready", location.origin);
+              return answer;
+            })()'''), ['ready', f'moz-extension://{extension.id}'])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
