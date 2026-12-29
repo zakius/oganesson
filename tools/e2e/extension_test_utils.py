@@ -1012,7 +1012,8 @@ class FirefoxTest(BrowserTest):
         """The add-ons' last console messages other than reports, in the
         browser's log: why an add-on didn't send what a test waits for."""
         # Chromium's own extension bindings, which reject an add-on's call.
-        sources = tuple(f'chrome-extension://{e.id}/' for e in self.extensions) + ('extensions::',)
+        sources = tuple(f'{scheme}://{e.id}/' for e in self.extensions
+                        for scheme in ('chrome-extension', 'moz-extension')) + ('extensions::',)
         with open(self.browser.log_path, errors='replace') as log:
             lines = [line.split('] ', 1)[-1] for line in log.read().splitlines()
                      if ':CONSOLE' in line and '__fxtest__' not in line

@@ -216,6 +216,14 @@ class CorpusTest(unittest.TestCase):
 
 
 class CountsTest(unittest.TestCase):
+    def test_firefox_script_source(self):
+        for scheme in ('moz-extension', 'chrome-extension'):
+            line = f'[CONSOLE] "Uncaught TypeError: x", source: {scheme}://abc/test.js (1)'
+            self.assertEqual(corpus.uncaught_errors('abc', {}, line, None),
+                             ['Uncaught TypeError: x (test.js:1)'])
+            self.assertEqual(corpus.uncaught_errors('other', {}, line, None), [])
+
+
     def test_own_error(self):
         # LibRedirect's own error, let off for LibRedirect alone.
         error = ("Uncaught (in promise) TypeError: Cannot read properties of undefined "

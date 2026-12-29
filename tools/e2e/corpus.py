@@ -664,7 +664,7 @@ def install(browser, server, path, extension, extensions_page, started):
 def console_message(line):
     """A console line of browser.log, as `"<message>", source: <url> (<line>)`,
     as the message and the file and line it came from."""
-    found = re.search(r'"(.*)", source: chrome-extension://[^/]+/(\S*) \((\d+)\)', line)
+    found = re.search(r'"(.*)", source: (?:chrome|moz)-extension://[^/]+/(\S*) \((\d+)\)', line)
     return f'{found[1]} ({found[2]}:{found[3]})' if found else line.split('CONSOLE', 1)[1]
 
 
@@ -688,7 +688,9 @@ def uncaught_errors(extension, manifest, log, info):
     # Its own console lines: another add-on's error may name this one's page
     # in its message ("Cannot access contents of url").
     found = [console_message(line) for line in log.splitlines()
-             if 'CONSOLE' in line and f'", source: chrome-extension://{extension}/' in line
+             if 'CONSOLE' in line
+             and (f'", source: chrome-extension://{extension}/' in line
+                  or f'", source: moz-extension://{extension}/' in line)
              and counts(line, extension, manifest)]
     if info:
         found += [e['message'] for e in info.get('runtimeErrors', [])
