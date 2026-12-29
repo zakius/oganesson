@@ -306,8 +306,9 @@ class FirefoxSidebarTest(BrowserTest):
         call(f"setPanel({{panel: 'other.html', tabId: {tab_id}}})")
         self.wait_sidebar('This tab', 'sidebar.png')
         self.wait_panel('other.html')
-        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{address}/other.html')
-        self.assertEqual(call('getPanel({})'), f'{address}/panel.html')
+        panel_origin = f'moz-extension://{extension_id(self.unpacked)}'
+        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{panel_origin}/other.html')
+        self.assertEqual(call('getPanel({})'), f'{panel_origin}/panel.html')
 
         # The sidebar follows the active tab.
         other = self.browser.new_tab('about:blank')
@@ -423,7 +424,7 @@ class FirefoxManifestV3Test(BrowserTest):
         finally:
             background.close()
         self.assertEqual([(c['contextType'], c['documentUrl']) for c in contexts],
-                         [('BACKGROUND', f'chrome-extension://{add_on}/_generated_background_page.html')])
+                         [('BACKGROUND', f'moz-extension://{add_on}/_generated_background_page.html')])
 
 
 # Its module background imports another file.
@@ -1667,7 +1668,7 @@ class FirefoxPageActionTest(BrowserTest):
             wait_for(lambda: page.eval("document.readyState == 'complete' && document.body.innerText"),
                      what='the page')
             result = background.eval(PAGE_ACTION_CALLS)
-            base = f'chrome-extension://{add_on}/'
+            base = f'moz-extension://{add_on}/'
             self.assertEqual(result['manifest'], ['Page', base + 'page.html'])
             self.assertEqual(result['page'], ['Page for the tab', base + 'other.html'])
             self.assertEqual(result['toolbar'], ['Toolbar', base + 'toolbar.html'])
@@ -3791,7 +3792,7 @@ class FirefoxUserScriptsTest(BrowserTest):
                                   what="the user script's result")
                 self.assertEqual(json.loads(result), {
                     'unsafeWindow': True, 'name': 'Test script', 'source': True,
-                    'url': f'chrome-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
+                    'url': f'moz-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
                     'browser': 'undefined', 'escaped': ['undefined'] * 3, 'page': 'undefined',
                     'caller': True, 'blob': '[object Blob]', 'keys': 'own',
                     'stored': 1, 'node': True})
@@ -8763,7 +8764,7 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
         page = self.browser.new_tab(f'chrome-extension://{extension_id(self.folder)}/page.html')
         try:
             # The new tab's blank document is complete too, before the page commits.
-            wait_for(lambda: page.eval("location.protocol == 'chrome-extension:'"
+            wait_for(lambda: page.eval("location.protocol == 'moz-extension:'"
                                        " && document.readyState == 'complete'"),
                      what='the page')
             page.eval(js)
@@ -10574,7 +10575,9 @@ class FirefoxFindTest(FirefoxTest):
             files={'frame.html': '<!DOCTYPE html><p>needle refused</p>'
                                  '<iframe src="http://example.com/framed"></iframe>'})
         framed.startup()
-        url = framed.await_message('url')
+        self.assertEqual(framed.await_message('url'), f'moz-extension://{framed.id}/frame.html')
+        # A web page can load only the real web-accessible URL.
+        url = f'chrome-extension://{framed.id}/frame.html'
         page = self.open_tab('http://example.com/page')
         page.eval(f"""new Promise(resolve => {{
           const frame = document.createElement('iframe');

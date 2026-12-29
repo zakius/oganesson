@@ -163,6 +163,16 @@ class GeturlTest(FirefoxTest):
                 'page.html': '<script src="page.js"></script>',
                 'page.js': JS('''async function page() {
                   const url = browser.runtime.getURL("page.html");
+                  history.replaceState({}, "", url + "?first");
+                  const first = location.href;
+                  history.pushState({}, "", url + "?second");
+                  const second = navigation.currentEntry.url;
+                  let destination;
+                  navigation.addEventListener("navigate", e => {
+                    destination = e.destination.url;
+                  }, {once: true});
+                  await navigation.navigate(location.href + "#third").finished;
+                  history.replaceState({}, "", url);
                   const event = new Promise(resolve => addEventListener("message", resolve,
                                                                       {once: true}));
                   postMessage("hello", location.origin);
@@ -176,6 +186,7 @@ class GeturlTest(FirefoxTest):
                     href: location.href, protocol: location.protocol, document: document.URL,
                     origin, parsed: new URL(url).origin, messageOrigin: (await event).origin,
                     stack: new Error().stack, workerURL, text,
+                    first, second, destination, base: document.baseURI, request: new Request(url).url,
                     literal: url.replace("moz-extension:", "chrome-extension:"),
                   });
                 }'''),
@@ -186,7 +197,10 @@ class GeturlTest(FirefoxTest):
         extension.startup()
         data = extension.await_message('addresses', timeout=10)
         origin = f'moz-extension://{extension.id}'
-        for key in ('href', 'document', 'sender', 'tab'):
+        self.assertEqual(data['first'], origin + '/page.html?first')
+        self.assertEqual(data['second'], origin + '/page.html?second')
+        self.assertEqual(data['destination'], origin + '/page.html?second#third')
+        for key in ('href', 'document', 'sender', 'tab', 'base', 'request'):
             self.assertEqual(data[key], origin + '/page.html', key)
         for key in ('origin', 'senderOrigin', 'parsed', 'messageOrigin'):
             self.assertEqual(data[key], origin, key)
@@ -203,3 +217,32 @@ class GeturlTest(FirefoxTest):
         finally:
             self.browser.close_target(page)
         extension.unload()
+
+    def test_injection_files(self):
+        page = self.open_tab('http://example.com/data/file_sample.html')
+        try:
+            extension = self.load_extension(
+                manifest={'permissions': ['tabs', 'scripting', 'http://example.com/*']},
+                background=JS('''async function background() {
+                  const [tab] = await browser.tabs.query({url: "http://example.com/*"});
+                  const js = browser.runtime.getURL("injected.js");
+                  const css = browser.runtime.getURL("injected.css");
+                  const target = {tabId: tab.id};
+                  await browser.tabs.insertCSS(tab.id, {file: css});
+                  const [first] = await browser.tabs.executeScript(tab.id, {file: js});
+                  await browser.tabs.removeCSS(tab.id, {file: css});
+                  await browser.scripting.insertCSS({target, files: [css]});
+                  const [second] = await browser.scripting.executeScript({target, files: [js]});
+                  await browser.scripting.removeCSS({target, files: [css]});
+                  const [last] = await browser.tabs.executeScript(tab.id, {file: js});
+                  browser.test.sendMessage("styles", [first, second.result, last]);
+                }'''),
+                files={
+                    'injected.css': ':root { --injected: yes; }',
+                    'injected.js': 'getComputedStyle(document.documentElement).getPropertyValue("--injected").trim()',
+                })
+            extension.startup()
+            self.assertEqual(extension.await_message('styles'), ['yes', 'yes', ''])
+            extension.unload()
+        finally:
+            self.browser.close_target(page)
