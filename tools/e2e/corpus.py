@@ -26,7 +26,10 @@ L2  Its background page or service worker starts, if it has one, and nothing
     error counts, so the score errs low, but for RACES, errors whose timing
     varies between runs, and FIREFOX_TOO, errors that Firefox gives too.
     Chromium's own warnings for unknown keys don't reach chrome://extensions
-    here, hence the feature files.
+    here, hence the feature files. No sidebar is open then: an install opens
+    the add-on's sidebar, as in Firefox, but one sidebar shows at a time, so
+    the runner closes the last one and restarts the browser first. An error
+    of a sidebar's page doesn't count.
 L3  A smoke check passes, with no new uncaught error from the add-on: its
     toolbar popup, if its browser_action or action has one in its manifest,
     opens on a real click with a web page active (a new page of the add-on
@@ -716,6 +719,15 @@ def smoke_levels(browser, at_l2, manifests, installed, log):
     return levels
 
 
+def close_side_panel(browser):
+    """Closes the sidebar that an install opened, as Firefox opens one."""
+    for button in browser.views('ImageButton', TooltipText='Close side panel'):
+        if button.visible:
+            browser.click_view(button)
+    wait_for(lambda: not any(panel.visible for panel in browser.views('SidePanel')),
+             what='the side panel to close')
+
+
 def run_group(items, xpis, work, args=()):
     """Installs the add-ons `items` (corpus entries) from their .xpi files
     `xpis` in one browser, with more of its arguments `args`, and returns
@@ -763,6 +775,9 @@ def run_group(items, xpis, work, args=()):
         # as they did with --load-extension: while they installed, their
         # content scripts met the runner's own pages, and their errors there
         # would count at L2. A background seen during the installs counts.
+        # The restart would bring back the sidebar of the group's last install
+        # that opened one, so an add-on's level would depend on its group.
+        close_side_panel(browser)
         browser.quit()
         restart = len(browser.log_path.read_text(errors='replace'))
         browser.start()
