@@ -4514,9 +4514,10 @@ UPDATE_FILTER_ADD_ON = {
         listen('container', {cookieStoreId: 'firefox-container-2'});
         listen('noWindow', {windowId: 2147483647});
         listen('current', {windowId: browser.windows.WINDOW_ID_CURRENT});
-        // Patterns that don't parse here throw nothing, as in Firefox, and
-        // match no URL: Firefox's own scheme among them.
-        listen('badPatterns', {urls: ['not a pattern', 'moz-extension://*/*']});
+        // Patterns that don't parse throw nothing, as in Firefox, and match no
+        // URL: those with a scheme that add-ons can't name among them.
+        listen('badPatterns', {urls: ['not a pattern', 'resource://*/*']});
+        listen('ownPages', {urls: ['moz-extension://*/*']});
         browser.tabs.onUpdated.removeListener(listen('removed', {properties: ['status']}));
         self.errors = [];
         // A getter that throws: its exception reaches the caller, and no
@@ -4682,6 +4683,9 @@ class FirefoxUpdateFilterTest(BrowserTest):
         self.assertTrue(ours <= page_tabs)
         self.assertEqual(blank_stores, ['firefox-container-2'] * 2)
         self.assertEqual(tabs('urls'), {filtered})
+        # The add-on's own page, not the web pages.
+        self.assertEqual(len(tabs('ownPages')), 1)
+        self.assertFalse(tabs('ownPages') & ours)
         self.assertEqual(tabs(f'tab{filtered}'), {filtered})
         self.assertEqual(tabs(f'tab{other}'), {other})
         for name in ['hidden', 'removed', 'never', 'noWindow', 'badPatterns']:

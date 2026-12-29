@@ -365,7 +365,8 @@ class DevToolsPanelTest(FirefoxTest):
         for host in ('bottom' if original_host == 'right' else 'right', original_host):
             toolbox.eval(f'{dock}.setDockSide("{host}")')
             self.is_(toolbox.eval(f'{dock}.dockSide()'), host, 'The toolbox is docked there')
-            panel = self.browser.page(panel_shown_url)
+            # DevTools lists the panel at its real address.
+            panel = self.browser.page(panel_shown_url.removeprefix('moz-extension:'))
             try:
                 self.check(panel.eval('"devtools" in browser'),
                            'The devtools panel has the devtools API once the toolbox host '
