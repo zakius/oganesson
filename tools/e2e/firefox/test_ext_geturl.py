@@ -246,3 +246,32 @@ class GeturlTest(FirefoxTest):
             extension.unload()
         finally:
             self.browser.close_target(page)
+
+
+class ExtensionSourceTest(FirefoxTest):
+    routes = {'/policy': (200, {**HTML, 'Permissions-Policy': 'geolocation=()'}, b'''<!DOCTYPE html>
+        <script>
+          window.sources = [];
+          new ReportingObserver(reports => {
+            for (const report of reports) sources.push(report.body.sourceFile);
+          }, {types: ["permissions-policy-violation"]}).observe();
+        </script>''')}
+
+    def test_content_script_reports_are_private(self):
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['policy.js']}]},
+            files={'policy.js': '''navigator.geolocation.getCurrentPosition(
+                () => browser.test.fail("geolocation should be disabled"),
+                error => browser.test.sendMessage("denied", error.code));'''})
+        extension.startup()
+        page = self.open_tab(self.server.url('/policy'))
+        try:
+            self.assertEqual(extension.await_message('denied'), 1)
+            # A violation from the page itself must still reach the same observer.
+            self.assertEqual(page.eval('''new Promise(resolve => {
+                navigator.geolocation.getCurrentPosition(() => resolve(false),
+                    () => setTimeout(() => resolve(sources), 150));
+            })'''), [self.server.url('/policy')])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
