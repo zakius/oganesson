@@ -5,6 +5,7 @@ The add-ons use Firefox's scheme, with the installed ID in place of a UUID."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_mochitest import HTML, PAGES
+from harness import wait_for
 
 BACKGROUND = JS(r'''function background() {
   const origin = location.origin;
@@ -275,6 +276,99 @@ class ExtensionSourceTest(FirefoxTest):
             self.assertEqual(extension.await_message('denied'), 1)
             # A violation from the page itself must still reach the same observer.
             self.assertEqual(page.eval('fromPage()'), [self.server.url('/policy')])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+
+class FirefoxResourceTest(FirefoxTest):
+    routes = {'/resources': (200, HTML, b'<!DOCTYPE html><body>')}
+    image = '<svg xmlns="http://www.w3.org/2000/svg" width="37" height="23"/>'
+
+    def test_css_urls(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'http://127.0.0.1/*'],
+                      'web_accessible_resources': ['public.svg'],
+                      'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['styles.js']}]},
+            background=JS('''function background() {
+              browser.runtime.onMessage.addListener((message, sender) => {
+                browser.tabs.insertCSS(sender.tab.id, {
+                  code: '#injected { content: url(' + browser.runtime.getURL("public.svg") + ') }'
+                }).then(() => browser.test.sendMessage("injected"));
+              });
+            }'''),
+            files={
+                'styles.js': '''
+                  for (const id of ["inline", "style", "injected", "private"]) {
+                    const el = document.createElement("span");
+                    el.id = id;
+                    document.body.append(el);
+                  }
+                  const image = "url(" + browser.runtime.getURL("public.svg") + ")";
+                  document.querySelector("#inline").style.content = image;
+                  document.querySelector("#private").style.content =
+                    "url(" + browser.runtime.getURL("private.svg") + ")";
+                  const style = document.createElement("style");
+                  style.textContent = "#style {content:" + image + "}";
+                  document.head.append(style);
+                  browser.runtime.sendMessage("inject");
+                ''',
+                'private.svg': self.image,
+                'public.svg': self.image,
+                'test.html': '<!DOCTYPE html><link rel="stylesheet" href="own.css"><span id="own"></span>',
+            })
+        extension.startup()
+        origin = f'moz-extension://{extension.id}'
+        (extension.folder / 'own.css').write_text('#own {content: url(' + origin + '/private.svg)}')
+        page = self.open_tab(self.server.url('/resources'))
+        own = self.open_tab(f'chrome-extension://{extension.id}/test.html')
+        try:
+            extension.await_message('injected')
+            # Check the intrinsic image width, not just how CSS serializes the URL.
+            measure = 'Array.from(document.querySelectorAll("span"), e => e.offsetWidth)'
+            self.assertEqual(own.eval(measure), [37])
+            page.eval(f'''(() => {{
+              const web = document.createElement("span");
+              web.style.content = "url({origin}/public.svg)";
+              document.body.append(web);
+            }})()''')
+            wait_for(lambda: page.eval(measure)[:3] == [37, 37, 37],
+                     what='inline, style element and injected images')
+            self.assertNotIn(37, page.eval(measure)[3:])
+        finally:
+            self.browser.close_target(own)
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_request_response_url(self):
+        extension = self.load_extension(
+            background=JS('''function background() {
+              const request = new XMLHttpRequest();
+              request.open("GET", browser.runtime.getURL("file.txt#fragment"));
+              request.onloadend = () => browser.test.sendMessage("loaded",
+                  [request.responseURL, request.responseText]);
+              request.send();
+            }'''),
+            files={'file.txt': 'loaded'})
+        extension.startup()
+        self.assertEqual(extension.await_message('loaded'),
+                         [f'moz-extension://{extension.id}/file.txt', 'loaded'])
+        extension.unload()
+
+    def test_content_script_error_console(self):
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['error.js']}]},
+            files={'error.js': 'throw new Error("Firefox diagnostic marker");'})
+        extension.startup()
+        self.browser.extension_info(extension.id, collect_errors=True)
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            def reports():
+                errors = self.browser.extension_info(extension.id)['runtimeErrors']
+                return [error for error in errors if 'Firefox diagnostic marker' in error['message']]
+            report = wait_for(reports, timeout=5, what='content script error on chrome://extensions')[0]
+            self.assertEqual(report['source'], f'chrome-extension://{extension.id}/error.js')
+            self.assertEqual(report['stackTrace'][0]['url'], report['source'])
         finally:
             self.browser.close_target(page)
             extension.unload()
