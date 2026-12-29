@@ -36,10 +36,10 @@ class UrlOverridesNewtabTest(FirefoxTest):
         tab = head_page_overrides.promise_new_tab(self)
         url = head_page_overrides.location(tab)
         if extension:
-            self.is_(url, f'chrome-extension://{extension.id}/{page}',
+            self.is_(url, f'moz-extension://{extension.id}/{page}',
                      'Should open correct new tab url')
         else:
-            self.check(not url.startswith('chrome-extension://'),
+            self.check(not url.startswith(('chrome-extension://', 'moz-extension://')),
                        f'The user is now on the original New Tab URL, not {url}')
         return tab
 
@@ -125,7 +125,7 @@ class UrlOverridesNewtabTest(FirefoxTest):
 
         # Verify a private window does not open the extension page.
         page = head.open_private_window(self)
-        self.check(not head_page_overrides.location(page).startswith('chrome-extension://'),
+        self.check(not head_page_overrides.location(page).startswith(('chrome-extension://', 'moz-extension://')),
                    'newtab not used in private window')
         head.close_window(self, head.window_of(self, page))
         extension.unload()

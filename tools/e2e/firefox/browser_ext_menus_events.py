@@ -11,7 +11,7 @@ changes and Firefox's frame ID of the page's frame
 (WebNavigationFrames.getFrameId()) run in the page, and through a helper
 add-on with the webNavigation permission (frame_id()). Firefox's popup is
 the add-on's popup (Browser.open_popup()), and its pageUrl the popup's
-chrome-extension: URL for Firefox's moz-extension: one. The page action's
+moz-extension: URL. The page action's
 tasks right-click the page action's button (head.open_action_context_menu());
 the Tools menu's open the app menu's More tools (head.open_tools_menu()), and
 the all-tabs panel's right-clicks the tab's row in Tab Search
@@ -416,7 +416,7 @@ class MenusEventsTest(head.ContextMenuTest):
                 'viewType': 'popup',
                 'frameId': 0,
                 'editable': False,
-                'pageUrl': f'chrome-extension://{extension.id}/popup.html',
+                'pageUrl': f'moz-extension://{extension.id}/popup.html',
                 'targetElementId': EXPECT_TARGET_ELEMENT,
             }
 

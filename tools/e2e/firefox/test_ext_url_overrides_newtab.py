@@ -128,6 +128,6 @@ class UrlOverridesNewtabTest(FirefoxTest):
 
         ext2.unload()
         page = self.open_tab('chrome://newtab/')
-        self.check(not head_page_overrides.location(page).startswith('chrome-extension://'),
+        self.check(not head_page_overrides.location(page).startswith(('chrome-extension://', 'moz-extension://')),
                    'newTabURL url is reset to the default.')
         self.browser.close_target(page)

@@ -29,6 +29,7 @@ class BackgroundTypeModuleTest(FirefoxTest):
             types = page.eval(SCRIPT_TYPES, gesture=False)
         finally:
             page.close()
+        base = f'moz-extension://{extension.id}/'
         types.pop(base + TEST_API_FILE, None)
         self.assertEqual(types, {base + path: kind for path, kind in expected.items()},
                          'Got the expected script type from the generated background page')

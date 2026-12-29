@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_tabs_create_cookieStoreId.html.
 
-The add-ons' code is Firefox's, as it is, but the add-on's page has
-`chrome-extension:` where Firefox has `moz-extension:`. Firefox's first
+The add-ons' code is Firefox's, as it is. Firefox's first
 container, firefox-container-1, is Personal here too. https://example.com/ is a local server
 here.
 
@@ -91,7 +90,7 @@ VALID_BACKGROUND = r'''async function background(testCases) {
         // Make sure tab can load successfully
         const updated = await updatedPromise;
         browser.test.assertEq(tab.id, updated.tabId, `Expected value for tab.id`);
-        if (updated.url.startsWith("chrome-extension")) {
+        if (updated.url.startsWith("moz-extension")) {
           browser.test.assertEq(browser.runtime.getURL(url), updated.url,
             `Expected value for extension page url`);
         } else {

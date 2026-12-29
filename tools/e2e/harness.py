@@ -1066,10 +1066,10 @@ class Browser:
         info = self.extension_info(extension_id, collect_errors=True)
         errors = info['installWarnings'] + [e['message']
                                             for e in info['manifestErrors'] + info['runtimeErrors']]
-        source = f'chrome-extension://{extension_id}/'
+        sources = (f'chrome-extension://{extension_id}/', f'moz-extension://{extension_id}/')
         with open(self.log_path, errors='replace') as log:
             errors += [line for line in log.read().splitlines()
-                       if 'CONSOLE' in line and source in line]
+                       if 'CONSOLE' in line and any(source in line for source in sources)]
         return errors
 
     def open_popup(self, extension_id, title=None):
