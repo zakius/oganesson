@@ -334,6 +334,16 @@ class FirefoxResourceTest(FirefoxTest):
             }})()''')
             wait_for(lambda: page.eval(measure)[:3] == [37, 37, 37],
                      what='inline, style element and injected images')
+            # Force style resolution, then wait for the same public resource
+            # through its real address and a paint before checking the two
+            # blocked images. The success above can predate the page's write.
+            page.eval(f"""(async () => {{
+              document.body.offsetWidth;
+              const control = new Image();
+              control.src = "chrome-extension://{extension.id}/public.svg";
+              await control.decode();
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }})()""")
             self.assertNotIn(37, page.eval(measure)[3:])
         finally:
             self.browser.close_target(own)
@@ -369,6 +379,97 @@ class FirefoxResourceTest(FirefoxTest):
             report = wait_for(reports, timeout=5, what='content script error on chrome://extensions')[0]
             self.assertEqual(report['source'], f'chrome-extension://{extension.id}/error.js')
             self.assertEqual(report['stackTrace'][0]['url'], report['source'])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_fragment_and_module(self):
+        extension = self.load_extension(
+            manifest={'web_accessible_resources': ['public.svg', 'mod.js'],
+                      'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['main.js']}]},
+            files={
+                'public.svg': self.image,
+                'mod.js': 'export default [import.meta.url, import.meta.resolve("./public.svg")];',
+                'main.js': JS('''async function main() {
+                  const url = browser.runtime.getURL("public.svg");
+                  const holder = document.createElement("div");
+                  holder.innerHTML = '<a href="' + url + '">Open</a><img src="' + url + '">';
+                  document.body.append(holder);
+                  const image = holder.lastChild;
+                  const other = new Image();
+                  other.src = url;
+                  await image.decode();
+                  const mod = await import("./mod.js");
+                  browser.test.sendMessage("result", [
+                    image.currentSrc, image.getAttribute("src"), other.getAttribute("src"),
+                    other.getAttributeNS(null, "src"), holder.firstChild.href,
+                    holder.outerHTML.includes(url), image.matches('[src="' + url + '"]'),
+                    document.querySelector('[src="' + url + '"]') === image, ...mod.default,
+                  ]);
+                }'''),
+            })
+        extension.startup()
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            root = f'moz-extension://{extension.id}/'
+            image = root + 'public.svg'
+            self.assertEqual(extension.await_message('result'), [image] * 5 + [
+                True, True, True, root + 'mod.js', image])
+            self.assertEqual(page.eval('document.querySelector("a").getAttribute("href")'),
+                             f'chrome-extension://{extension.id}/public.svg')
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_address_filters(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'webNavigation']},
+            background=JS('''async function background() {
+              const base = browser.runtime.getURL("");
+              const url = base + "own.html";
+              const seen = new Set();
+              browser.tabs.onUpdated.addListener((id, change, tab) => {
+                if (tab.url === url) seen.add("tab");
+              }, {urls: [base + "*"]});
+              browser.webNavigation.onCommitted.addListener(details => {
+                if (details.url === url) seen.add("navigation");
+              }, {url: [{urlPrefix: base}]});
+              browser.tabs.onUpdated.addListener(async (id, change, tab) => {
+                if (tab.url !== url || change.status !== "complete") return;
+                const tabs = await browser.tabs.query({url: "moz-extension://*/*"});
+                browser.test.sendMessage("result", [Array.from(seen).sort(), tabs.map(t => t.url)]);
+              });
+              await browser.tabs.create({url});
+            }'''),
+            files={'own.html': '<!doctype html><title>Own page</title>'})
+        extension.startup()
+        try:
+            self.assertEqual(extension.await_message('result'), [
+                ['navigation', 'tab'], [f'moz-extension://{extension.id}/own.html']])
+        finally:
+            extension.unload()
+
+    def test_resource_addresses(self):
+        extension = self.load_extension(
+            files={'page.html': '''<!doctype html><link rel="stylesheet" href="own.css">
+                <form action="next.html"></form><img src="public.svg"><iframe></iframe>''',
+                   'public.svg': self.image, 'imported.css': 'form { width: 133px; }'})
+        extension.startup()
+        root = f'moz-extension://{extension.id}/'
+        (extension.folder / 'own.css').write_text(
+            f'@import url("{root}imported.css"); form {{background-image:url(public.svg)}}')
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        try:
+            self.assertEqual(page.eval('''(() => {
+              const form = document.forms[0];
+              const url = browser.runtime.getURL("public.svg");
+              const entries = performance.getEntriesByName(url, "resource");
+              return [form.offsetWidth, form.action, document.styleSheets[0].href,
+                      frames[0].origin, frames[0].location.ancestorOrigins[0],
+                      getComputedStyle(form).backgroundImage, entries[0]?.name,
+                      entries[0]?.toJSON().name];
+            })()'''), [133, root + 'next.html', root + 'own.css', root[:-1], root[:-1],
+                       f'url("{root}public.svg")', root + 'public.svg', root + 'public.svg'])
         finally:
             self.browser.close_target(page)
             extension.unload()
