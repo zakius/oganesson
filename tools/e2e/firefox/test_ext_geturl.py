@@ -337,6 +337,7 @@ class FirefoxResourceTest(FirefoxTest):
             # Force style resolution, then wait for the same public resource
             # through its real address and a paint before checking the two
             # blocked images. The success above can predate the page's write.
+            page.call('Page.bringToFront')
             page.eval(f"""(async () => {{
               document.body.offsetWidth;
               const control = new Image();
@@ -462,14 +463,15 @@ class FirefoxResourceTest(FirefoxTest):
         try:
             self.assertEqual(page.eval('''(() => {
               const form = document.forms[0];
-              const url = browser.runtime.getURL("public.svg");
-              const entries = performance.getEntriesByName(url, "resource");
+              // Package files don't get Resource Timing entries. The
+              // document itself has a Navigation Timing entry.
+              const entries = performance.getEntriesByName(location.href, "navigation");
               return [form.offsetWidth, form.action, document.styleSheets[0].href,
                       frames[0].origin, frames[0].location.ancestorOrigins[0],
                       getComputedStyle(form).backgroundImage, entries[0]?.name,
                       entries[0]?.toJSON().name];
             })()'''), [133, root + 'next.html', root + 'own.css', root[:-1], root[:-1],
-                       f'url("{root}public.svg")', root + 'public.svg', root + 'public.svg'])
+                       f'url("{root}public.svg")', root + 'page.html', root + 'page.html'])
         finally:
             self.browser.close_target(page)
             extension.unload()
