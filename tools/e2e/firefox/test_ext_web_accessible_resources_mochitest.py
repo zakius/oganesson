@@ -58,7 +58,7 @@ class WebAccessibleResourcesFramesTest(MochitestTest):
             url = f'chrome-extension://{extension.id}/{path}'
             # Sandboxed pages with an opaque origin do not get browser api.
             api = not sandbox or 'allow-same-origin' in sandbox
-            reported = f'moz-extension://{extension.id}/{path}' if api else url
+            reported = f'moz-extension://{extension.id}/{path}'
             self.is_(load_frame(page, url, sandbox), {'url': reported, 'api': api} if loads else None,
                      f'{path} with the sandbox {sandbox!r}')
 
@@ -88,7 +88,7 @@ class WebAccessibleResourcesFramesTest(MochitestTest):
               frame.remove();
               return message?.url ?? null;
             })''' + f'({url!r}, {sandbox!r})')
-            self.is_(message, url if loads else None, f'{path} in a frame with srcdoc')
+            self.is_(message, f'moz-extension://{extension.id}/{path}' if loads else None, f'{path} in a frame with srcdoc')
 
         self.browser.close_target(page)
         extension.unload()
