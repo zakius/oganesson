@@ -229,7 +229,6 @@ class CountsTest(unittest.TestCase):
                              ['Uncaught TypeError: x (test.js:1)'])
             self.assertEqual(corpus.uncaught_errors('other', {}, line, None), [])
 
-
     def test_own_error(self):
         # LibRedirect's own error, let off for LibRedirect alone.
         error = ("Uncaught (in promise) TypeError: Cannot read properties of undefined "
