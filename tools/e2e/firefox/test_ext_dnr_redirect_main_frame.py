@@ -60,3 +60,41 @@ class DnrRedirectMainFrameTest(FirefoxTest):
 
         self.browser.close_target(content_page)
         extension.unload()
+
+    def test_redirect_to_runtime_url(self):
+        extension = self.load_extension(
+            manifest={
+                'manifest_version': 3,
+                'permissions': ['declarativeNetRequest'],
+                'host_permissions': ['*://example.com/*'],
+                'granted_host_permissions': True,
+                'web_accessible_resources': [{'resources': ['t.htm'], 'matches': ['*://example.com/*']}],
+            },
+            background=JS('''async function background() {
+              const dnr = browser.declarativeNetRequest;
+              const url = browser.runtime.getURL("t.htm");
+              for (const kind of ["Session", "Dynamic"]) {
+                const rule = {
+                  id: 1,
+                  condition: { urlFilter: "/" + kind, resourceTypes: ["main_frame"] },
+                  action: { type: "redirect", redirect: {url} },
+                };
+                await dnr["update" + kind + "Rules"]({addRules: [rule]});
+                const [saved] = await dnr["get" + kind + "Rules"]();
+                browser.test.assertEq(url, saved.action.redirect.url);
+              }
+              browser.test.sendMessage("ready");
+            }'''),
+            files={'t.htm': '<script src="to.js"></script>',
+                   'to.js': 'browser.test.sendMessage("loaded", location.href);'})
+        extension.startup()
+        extension.await_message('ready')
+        for kind in ('Session', 'Dynamic'):
+            page = self.browser.new_tab(f'http://example.com/{kind}')
+            try:
+                self.assertEqual(extension.await_message('loaded'),
+                                 f'moz-extension://{extension.id}/t.htm')
+                self.assertNotIn('/' + kind, self.server.requests)
+            finally:
+                self.browser.close_target(page)
+        extension.unload()
