@@ -557,7 +557,9 @@ class FirefoxResourceTest(FirefoxTest):
             image.setAttribute("srcset", url + " 1x");
             const link = document.createElement("a");
             link.setAttribute("href", url);
-            pending.append(sheet, styled, image, link);
+            const picture = document.createElementNS("http://www.w3.org/2000/svg", "image");
+            picture.setAttribute("href", url);
+            pending.append(sheet, styled, image, link, picture);
           }
           if (touch) {
             dispatchEvent(new Event("touch"));
@@ -677,9 +679,30 @@ class FirefoxResourceTest(FirefoxTest):
               read.currentSrc = el.currentSrc;
               read.node = el.getAttributeNode("srcset").nodeValue;
 
-              el = document.createElementNS("http://www.w3.org/2000/svg", "image");
+              const svg = "http://www.w3.org/2000/svg";
+              el = document.createElementNS(svg, "image");
               el.href.baseVal = url;
               read.svg = el.href.baseVal;
+
+              // These two have to load as well.
+              const picture = document.createElementNS(svg, "svg");
+              document.body.append(picture);
+              const loaded = image => new Promise((resolve, reject) => {
+                image.onload = resolve;
+                image.onerror = () => reject(new Error("no image: " + image.outerHTML));
+              });
+              for (const [ns, name] of [[null, "href"], ["http://www.w3.org/1999/xlink", "xlink:href"]]) {
+                el = document.createElementNS(svg, "image");
+                const written = loaded(el);
+                el.setAttributeNS(ns, name, url);
+                picture.append(el);
+                await written;
+                read[name] = el.getAttribute(name);
+                read[name + " property"] = el.href.baseVal;
+                picture.insertAdjacentHTML("beforeend", `<image ${name}="${url}"/>`);
+                await loaded(picture.lastElementChild);
+                read[name + " markup"] = picture.innerHTML;
+              }
 
               el = document.createElement("i");
               el.style.content = image;
@@ -703,6 +726,32 @@ class FirefoxResourceTest(FirefoxTest):
             self.assertEqual(page.eval(narrow), [])
         finally:
             self.browser.close_target(page)
+            extension.unload()
+
+    def test_theme_images_and_removed_visits(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['theme', 'history']},
+            files={'public.svg': self.image}, background=JS('''async function background() {
+              const url = browser.runtime.getURL("public.svg");
+              const next = event => new Promise(resolve => event.addListener(resolve));
+              const updated = next(browser.theme.onUpdated);
+              await browser.theme.update({images: {theme_frame: "public.svg",
+                                                   additional_backgrounds: ["public.svg"]}});
+              const read = {updated: (await updated).theme.images,
+                            current: (await browser.theme.getCurrent()).images};
+              await browser.theme.reset();
+              await browser.history.addUrl({url});
+              const removed = next(browser.history.onVisitRemoved);
+              await browser.history.deleteUrl({url});
+              read.removed = (await removed).urls;
+              browser.test.sendMessage("read", [url, read]);
+            }'''))
+        extension.startup()
+        try:
+            url, read = extension.await_message('read')
+            images = {'theme_frame': url, 'additional_backgrounds': [url]}
+            self.assertEqual(read, {'updated': images, 'current': images, 'removed': [url]})
+        finally:
             extension.unload()
 
     def test_no_page_property_has_the_real_scheme(self):
