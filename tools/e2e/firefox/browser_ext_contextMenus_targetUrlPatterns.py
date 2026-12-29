@@ -1,8 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_contextMenus_targetUrlPatterns.js.
 
-The add-on's page has this browser's scheme, so the case of a link to an
-add-on's page has `chrome-extension:` where Firefox has `moz-extension:`.
+The case of a link to an add-on's page has the link's real scheme,
+`chrome-extension:`, where Firefox has `moz-extension:`: the ID in it is no
+installed add-on's, and an add-on's own ID alone is translated.
 Left out: privileged_are_allowed_to_use_restrictedSchemes, which checks that
 only a privileged add-on (Mozilla's own, with the `mozillaAddons`
 permission) gets an item on Firefox's reader view (`about:reader`), a Gecko

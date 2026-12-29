@@ -3,6 +3,8 @@ toolkit/components/extensions/test/xpcshell/test_ext_geturl.js.
 
 The add-ons use Firefox's scheme, with the installed ID in place of a UUID."""
 
+import time
+
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_mochitest import HTML, PAGES
 from harness import wait_for
@@ -501,6 +503,288 @@ class FirefoxResourceTest(FirefoxTest):
               frame.contentWindow.postMessage("ready", location.origin);
               return answer;
             })()'''), ['ready', f'moz-extension://{extension.id}'])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_page_state_is_independent_of_the_reading_world(self):
+        # A page that guesses an ID must see the same whether or not a content
+        # script of that add-on touches the page's elements.
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['read.js']}],
+                      'web_accessible_resources': ['public.svg']},
+            files={'public.svg': self.image, 'read.js': '''
+              window.addEventListener("touch", () => {
+                document.body.offsetWidth;
+                for (const el of document.querySelectorAll("#seen *")) {
+                  getComputedStyle(el).backgroundImage;
+                  getComputedStyle(el).getPropertyValue("--registered");
+                  el.outerHTML;
+                }
+                document.querySelectorAll('[style*="x"]');
+                document.body.innerHTML;
+                const seen = document.querySelector("#seen");
+                document.body.append(seen.cloneNode(true));
+                document.body.append(document.querySelector("template").content);
+                document.body.offsetWidth;
+              });
+            '''})
+        extension.startup()
+        observe = '''(async (id, touch) => {
+          const real = "chrome-extension://" + id + "/public.svg";
+          const alias = "moz-extension://" + id + "/public.svg";
+          CSS.registerProperty({name: "--registered", syntax: "<url>", inherits: false,
+                                initialValue: 'url("https://example.org/")'});
+          document.body.innerHTML = '<div id="seen"></div><template></template>';
+          const seen = document.querySelector("#seen");
+          const pending = document.querySelector("template").content;
+          for (const url of [real, alias]) {
+            const variable = document.createElement("div");
+            variable.style.setProperty("--x", "url(" + url + ")");
+            variable.style.backgroundImage = "var(--x)";
+            const registered = document.createElement("div");
+            registered.style.setProperty("--registered", "url(" + url + ")");
+            const inline = document.createElement("div");
+            inline.style.backgroundImage = "url(" + url + ")";
+            seen.append(variable, registered, inline);
+
+            const name = "sheet" + url.split(":")[0];
+            const sheet = document.createElement("style");
+            sheet.textContent = "." + name + " { background-image: url(" + url + ") }";
+            const styled = document.createElement("p");
+            styled.className = name;
+            const image = document.createElement("img");
+            image.setAttribute("srcset", url + " 1x");
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            pending.append(sheet, styled, image, link);
+          }
+          if (touch) {
+            dispatchEvent(new Event("touch"));
+          } else {
+            document.body.append(seen.cloneNode(true));
+            document.body.append(pending);
+          }
+          document.body.offsetWidth;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          return Array.from(document.querySelectorAll("body *"), el => [
+            el.localName, el.getAttribute("style"), el.style.cssText,
+            getComputedStyle(el).backgroundImage,
+            getComputedStyle(el).getPropertyValue("--registered"),
+            el.currentSrc, el.offsetWidth === 37, el.outerHTML,
+            el.sheet?.cssRules[0].cssText]);
+        })("%s", %s)'''
+        try:
+            seen = []
+            for touch in ('false', 'true'):
+                page = self.open_tab(self.server.url('/resources'))
+                seen.append(page.eval(observe % (extension.id, touch)))
+                self.browser.close_target(page)
+            for before, after in zip(*seen, strict=True):
+                self.assertEqual(before, after)
+        finally:
+            extension.unload()
+
+    def test_css_from_content_script(self):
+        # Every way a content script hands CSS or markup text to its page. The
+        # image has to load, and the add-on has to read its own address back.
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['write.js']}],
+                      'web_accessible_resources': ['public.svg']},
+            files={'public.svg': self.image, 'write.js': JS('''async function main() {
+              const url = browser.runtime.getURL("public.svg");
+              const image = 'url("' + url + '")';
+              const content = "content: " + image;
+              const add = id => {
+                const el = document.createElement("span");
+                el.id = id;
+                document.body.append(el);
+                return el;
+              };
+              const read = {};
+
+              let el = add("variable");
+              el.style.setProperty("--icon", image);
+              const style = document.createElement("style");
+              style.textContent = "#variable { content: var(--icon) } #late { color: red }";
+              document.head.append(style);
+              read.variable = el.style.getPropertyValue("--icon");
+
+              el = add("property");
+              el.style.content = image;
+              read.property = el.style.content;
+              read.computed = getComputedStyle(el).content;
+
+              el = add("cssText");
+              el.style.cssText = content;
+              read.cssText = el.style.cssText;
+
+              el = add("attribute");
+              el.setAttribute("style", content);
+              read.attribute = el.getAttribute("style");
+              read.selected = document.querySelector('#attribute[style*="' + url + '"]') ? url : "";
+
+              const holder = document.createElement("div");
+              holder.innerHTML = '<span id="markup" style="content: url(' + url + ')"></span>';
+              document.body.append(holder);
+              read.markup = holder.innerHTML;
+
+              add("text");
+              const later = document.createElement("style");
+              document.head.append(later);
+              later.append(document.createTextNode("#text { " + content + " }"));
+              read.text = later.sheet.cssRules[0].cssText;
+
+              add("inserted");
+              style.sheet.insertRule("#inserted { " + content + " }");
+              read.inserted = style.sheet.cssRules[0].style.content;
+
+              add("rule");
+              style.sheet.cssRules[2].style.setProperty("--late", image);
+              add("late").style.content = "var(--late)";
+
+              add("grouped");
+              style.sheet.insertRule("@media all {}");
+              style.sheet.cssRules[0].insertRule("#grouped { " + content + " }");
+
+              for (const id of ["replaced", "replacedSync"]) {
+                add(id);
+                const sheet = new CSSStyleSheet();
+                const text = "#" + id + " { " + content + " }";
+                if (id === "replaced") {
+                  await sheet.replace(text);
+                } else {
+                  sheet.replaceSync(text);
+                }
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+              }
+
+              add("typed").attributeStyleMap.set("content", image);
+              el = document.createElement("i");
+              el.attributeStyleMap.set("background", image);
+              read.typedShorthand = el.style.backgroundImage;
+              if (!el.style.cssText.includes(url)) read.typedShorthand = "";
+              add("parsed").attributeStyleMap.set("content", CSSStyleValue.parse("content", image));
+              add("animated").animate([{content: image}, {content: image}],
+                                      {duration: 1, fill: "forwards"});
+
+              el = document.createElement("img");
+              el.id = "srcset";
+              el.srcset = url + " 1x";
+              document.body.append(el);
+              await el.decode();
+              read.srcset = el.srcset;
+              read.currentSrc = el.currentSrc;
+              read.node = el.getAttributeNode("srcset").nodeValue;
+
+              el = document.createElementNS("http://www.w3.org/2000/svg", "image");
+              el.href.baseVal = url;
+              read.svg = el.href.baseVal;
+
+              el = document.createElement("i");
+              el.style.content = image;
+              read.keyframes = el.animate([{content: image}], 1).effect.getKeyframes()[0].content;
+              read.removed = el.style.removeProperty("content");
+
+              browser.test.sendMessage("wrote", [url, read]);
+            }''')})
+        extension.startup()
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            url, read = extension.await_message('wrote')
+            self.assertEqual(url, f'moz-extension://{extension.id}/public.svg')
+            for name, value in read.items():
+                self.assertIn(url, value, name)
+            narrow = '''Array.from(document.querySelectorAll("[id]"))
+                .filter(el => el.offsetWidth !== 37 && el.id !== "rule").map(el => el.id)'''
+            deadline = time.monotonic() + 5
+            while page.eval(narrow) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(page.eval(narrow), [])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_no_page_property_has_the_real_scheme(self):
+        # A new Chromium API shows an add-on its real address until its getter
+        # goes through dubna's firefox_url.h. Look at every string that the
+        # page's objects hold, so that such an API fails here.
+        extension = self.load_extension(
+            manifest={'permissions': ['bookmarks']},
+            files={'page.html': '''<!doctype html><link rel="stylesheet" href="own.css">
+                <body background="public.svg"><script src="page.js"></script>
+                <a href="next.html">Next</a><img src="public.svg" srcset="public.svg 1x">
+                <map name="map"><area href="next.html" shape="default"></map>
+                <form action="next.html"><button formaction="other.html">Go</button>
+                <input type="image" src="public.svg" formaction="other.html"></form>
+                <video src="none.webm" poster="public.svg"></video><audio src="none.ogg"></audio>
+                <iframe src="next.html"></iframe><embed src="next.html"><object data="next.html"></object>
+                <blockquote cite="next.html"></blockquote><ins cite="next.html"></ins>
+                <svg><image href="public.svg"/><a href="next.html"></a></svg>
+                <div style="background-image: url(public.svg)"></div>''',
+                   'own.css': 'p { background: url(public.svg) }', 'next.html': '<!doctype html>',
+                   'other.html': '', 'page.js': '', 'public.svg': self.image})
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        try:
+            found = page.eval('''(async real => {
+              // Absolute addresses as well, written by the page's script.
+              const url = browser.runtime.getURL("public.svg");
+              const own = document.createElement("div");
+              own.innerHTML = `<img src="${url}" srcset="${url} 1x"><a href="${url}"></a>
+                <iframe srcdoc="<img src='${url}'>"></iframe><video><source srcset="${url} 1x"></video>
+                <svg><image href="${url}"/></svg><link imagesrcset="${url} 1x">
+                <div style="background-image: url(${url})"></div>`;
+              document.body.append(own);
+              own.lastElementChild.style.setProperty("--image", `url(${url})`);
+              history.replaceState({}, "", browser.runtime.getURL("page.html") + "?a");
+              let parentId;
+              for (let depth = 0; depth < 6; depth++) {
+                parentId = (await browser.bookmarks.create({parentId, title: "folder"})).id;
+              }
+              await browser.bookmarks.create({parentId, title: "deep", url});
+              const extra = {
+                bookmarks: await browser.bookmarks.getTree(),
+                entries: performance.getEntries().map(e => e.toJSON()),
+                computed: Array.from(document.querySelectorAll("*"), el => getComputedStyle(el).cssText),
+                background: getComputedStyle(own.lastElementChild).backgroundImage,
+                variable: getComputedStyle(own.lastElementChild).getPropertyValue("--image"),
+                request: new Request(url), response: await fetch(url), url: new URL(url),
+                blob: URL.createObjectURL(new Blob([])),
+                animation: own.animate([{backgroundImage: `url(${url})`}, {}], 1).effect.getKeyframes(),
+                stack: new Error().stack,
+              };
+              const found = [], seen = new Set();
+              let queue = [["window", window], ["extra", extra]];
+              for (let depth = 0; depth < 7 && queue.length; depth++) {
+                const next = [];
+                for (const [path, object] of queue) {
+                  const names = new Set();
+                  for (let o = object; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+                    Object.getOwnPropertyNames(o).forEach(name => names.add(name));
+                  }
+                  for (const name of names) {
+                    let value;
+                    try {
+                      value = object[name];
+                    } catch {
+                      continue;
+                    }
+                    if (typeof value === "string") {
+                      if (value.includes(real)) found.push(path + "." + name + ": " + value.slice(0, 200));
+                    } else if (value && typeof value === "object" && !seen.has(value) &&
+                               !(ArrayBuffer.isView(value))) {
+                      seen.add(value);
+                      next.push([path + "." + name, value]);
+                    }
+                  }
+                }
+                queue = next;
+              }
+              return [seen.size, found];
+            })("chrome-extension://%s")''' % extension.id)
+            self.assertGreater(found[0], 1000)
+            self.assertEqual(found[1], [], "\n".join(found[1]))
         finally:
             self.browser.close_target(page)
             extension.unload()

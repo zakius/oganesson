@@ -73,15 +73,22 @@ class DnrRedirectMainFrameTest(FirefoxTest):
             background=JS('''async function background() {
               const dnr = browser.declarativeNetRequest;
               const url = browser.runtime.getURL("t.htm");
+              const regexSubstitution = url + "?from=\\\\0";
               for (const kind of ["Session", "Dynamic"]) {
-                const rule = {
+                const addRules = [{
                   id: 1,
                   condition: { urlFilter: "/" + kind, resourceTypes: ["main_frame"] },
                   action: { type: "redirect", redirect: {url} },
-                };
-                await dnr["update" + kind + "Rules"]({addRules: [rule]});
-                const [saved] = await dnr["get" + kind + "Rules"]();
-                browser.test.assertEq(url, saved.action.redirect.url);
+                }, {
+                  id: 2,
+                  condition: { regexFilter: "^http://example\\\\.com/Regex" + kind + "$",
+                               resourceTypes: ["main_frame"] },
+                  action: { type: "redirect", redirect: {regexSubstitution} },
+                }];
+                await dnr["update" + kind + "Rules"]({addRules});
+                const saved = await dnr["get" + kind + "Rules"]();
+                browser.test.assertEq(url, saved[0].action.redirect.url);
+                browser.test.assertEq(regexSubstitution, saved[1].action.redirect.regexSubstitution);
               }
               browser.test.sendMessage("ready");
             }'''),
@@ -89,12 +96,14 @@ class DnrRedirectMainFrameTest(FirefoxTest):
                    'to.js': 'browser.test.sendMessage("loaded", location.href);'})
         extension.startup()
         extension.await_message('ready')
-        for kind in ('Session', 'Dynamic'):
-            page = self.browser.new_tab(f'http://example.com/{kind}')
+        for path, query in (('/Session', ''), ('/Dynamic', ''),
+                            ('/RegexSession', '?from=http://example.com/RegexSession'),
+                            ('/RegexDynamic', '?from=http://example.com/RegexDynamic')):
+            page = self.browser.new_tab('http://example.com' + path)
             try:
                 self.assertEqual(extension.await_message('loaded'),
-                                 f'moz-extension://{extension.id}/t.htm')
-                self.assertNotIn('/' + kind, self.server.requests)
+                                 f'moz-extension://{extension.id}/t.htm{query}')
+                self.assertNotIn(path, self.server.requests)
             finally:
                 self.browser.close_target(page)
         extension.unload()
