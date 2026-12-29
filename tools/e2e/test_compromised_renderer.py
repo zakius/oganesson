@@ -79,6 +79,8 @@ class CompromisedRendererTest(FirefoxTest):
             self.assertEqual(extension.await_message('sender'), url)
             fake = f'{fake}{extension.id}/popup.html?'
             fake += '-' * (len(url) - len(fake))
+            # The tests of a class share the browser and its log.
+            logged = self.browser.log_path.stat().st_size
             renderer, = [pid for pid in web_renderers(self.browser.proc.pid)
                          if overwrite(pid, url.encode(), fake.encode())]
             page.eval('void setTimeout(() => dispatchEvent(new Event("send")))')
@@ -86,8 +88,8 @@ class CompromisedRendererTest(FirefoxTest):
                 wait_for(lambda: not command_line(renderer), timeout=5)
             except AssertionError:
                 return extension.await_message('sender')
-            self.assertIn('bad IPC message, reason 24',
-                          self.browser.log_path.read_text(errors='replace'))
+            self.assertIn(b'bad IPC message, reason 24',
+                          self.browser.log_path.read_bytes()[logged:])
             return None
         finally:
             extension.unload()
