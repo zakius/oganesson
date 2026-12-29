@@ -8760,11 +8760,11 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
-    def extension_page_eval(self, js):
+    def extension_page_eval(self, protocol, js):
         page = self.browser.new_tab(f'chrome-extension://{extension_id(self.folder)}/page.html')
         try:
             # The new tab's blank document is complete too, before the page commits.
-            wait_for(lambda: page.eval("location.protocol == 'moz-extension:'"
+            wait_for(lambda: page.eval(f"location.protocol == '{protocol}'"
                                        " && document.readyState == 'complete'"),
                      what='the page')
             page.eval(js)
@@ -8800,7 +8800,7 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
             self.browser.close_target(page)
 
     def test_cleared_patterns_after_restart(self):
-        self.extension_page_eval('''new Promise(done => chrome.contextMenus.create({
+        self.extension_page_eval('chrome-extension:', '''new Promise(done => chrome.contextMenus.create({
             id: "link", title: "link item", contexts: ["link"],
             targetUrlPatterns: ["https://example.com/*"]}, done))''')
         manifest = {**STORED_MENUS_ADD_ON['manifest.json'],
@@ -8811,7 +8811,7 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
         wait_for(lambda: 'link item' in self.link_menu_labels('https://example.com/a'),
                  what='the stored item')
         self.assertNotIn('link item', self.link_menu_labels('https://example.org/'))
-        self.extension_page_eval('browser.menus.update("link", {targetUrlPatterns: []})')
+        self.extension_page_eval('moz-extension:', 'browser.menus.update("link", {targetUrlPatterns: []})')
         self.restart()
         wait_for(lambda: 'link item' in self.link_menu_labels('https://example.org/'),
                  what='the item on any link')
