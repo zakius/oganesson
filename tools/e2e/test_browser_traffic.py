@@ -533,11 +533,17 @@ class DrmDownloadTest(DrmTest):
             self.skipTest("Google's update server is unreachable")
         wait_for(lambda: list((self.browser.profile / 'WidevineCdm').glob('*/manifest.json')),
                  timeout=300, what='Widevine downloaded and installed')
-        # One click, past the prompt's input protection (click_button): it
-        # ends this browser.
+        # Until it takes, as click_button, whose look at the button afterwards
+        # would find no browser.
         relaunch = self.wait_button('Relaunch', timeout=60)
-        time.sleep(2)
-        self.browser.click_view(relaunch)
+        for _ in range(5):
+            time.sleep(1)
+            self.browser.click_view(relaunch)
+            try:
+                self.browser.proc.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                pass
         self.browser.follow_relaunch()
         page = self.browser.page('/drm.html', timeout=60)
         self.assertEqual(wait_for(lambda: page.eval('window.drm'), what='the answer'),
