@@ -93,6 +93,9 @@ class DevToolsPanelsElementsSidebarTest(FirefoxTest):
                     "Optional Root Object Title"
                   );
 
+                  browser.test.assertThrows(
+                    () => sidebar4.setPage(browser.runtime.getURL("sidebar.html")),
+                    /must be a relative URL/, "Sidebar pages take relative paths");
                   sidebar4.setPage("sidebar.html");
 
                   browser.test.sendMessage("devtools_page_loaded");

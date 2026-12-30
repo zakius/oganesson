@@ -266,6 +266,18 @@ class ExtensionSourceTest(FirefoxTest):
           }, {types: ["permissions-policy-violation"]}).observe();
         </script>''')}
 
+    def test_coop_report_endpoint_disabled(self):
+        # Both browsers build without network reporting. If that changes,
+        # check the source address in DOMWindow::ReportCoopAccess before
+        # allowing a page's endpoint to receive content script locations.
+        page = self.open_tab(self.server.url('/policy'))
+        try:
+            page.call('Network.enable')
+            with self.assertRaisesRegex(RuntimeError, 'Internal error'):
+                page.call('Network.enableReportingApi', enable=True)
+        finally:
+            self.browser.close_target(page)
+
     def test_content_script_reports_are_private(self):
         extension = self.load_extension(
             manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['policy.js']}]},
@@ -434,6 +446,18 @@ class FirefoxResourceTest(FirefoxTest):
               const base = browser.runtime.getURL("");
               const url = base + "own.html";
               const seen = new Set();
+              for (const [name, condition] of Object.entries({
+                scheme: {schemes: ["moz-extension"]},
+                mixed: {schemes: ["https", "moz-extension"]},
+                wrongHost: {schemes: ["https", "moz-extension"], hostEquals: "example.com"},
+                wrongScheme: {schemes: ["http"], urlMatches: "^moz-extension://"},
+                regex: {urlMatches: "^moz-extension://.*/own[.]html$"},
+                path: {originAndPathMatches: "^" + base + "own[.]html$"},
+              })) {
+                browser.webNavigation.onCommitted.addListener(details => {
+                  if (details.url === url) seen.add(name);
+                }, {url: [condition]});
+              }
               browser.tabs.onUpdated.addListener((id, change, tab) => {
                 if (tab.url === url) seen.add("tab");
               }, {urls: [base + "*"]});
@@ -451,7 +475,8 @@ class FirefoxResourceTest(FirefoxTest):
         extension.startup()
         try:
             self.assertEqual(extension.await_message('result'), [
-                ['navigation', 'tab'], [f'moz-extension://{extension.id}/own.html']])
+                ['mixed', 'navigation', 'path', 'regex', 'scheme', 'tab'],
+                [f'moz-extension://{extension.id}/own.html']])
         finally:
             extension.unload()
 
@@ -664,7 +689,21 @@ class FirefoxResourceTest(FirefoxTest):
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
               }
 
-              add("typed").attributeStyleMap.set("content", image);
+              el = add("typed");
+              el.attributeStyleMap.set("content", image);
+              read.typed = String(el.attributeStyleMap.get("content"));
+              el.style.setProperty("--icon", image);
+              const unparsed = el.attributeStyleMap.get("--icon");
+              read.unparsed = String(unparsed);
+              read.segment = unparsed[0];
+              read.iterated = [...unparsed].join("");
+              unparsed[0] = unparsed[0];
+              el.attributeStyleMap.set("--assigned", unparsed);
+              el.attributeStyleMap.set("--copied", new CSSUnparsedValue([...unparsed]));
+              el.attributeStyleMap.set("background", new CSSUnparsedValue([...unparsed]));
+              read.background = el.style.backgroundImage;
+              read.assigned = el.style.getPropertyValue("--assigned");
+              read.copied = el.style.getPropertyValue("--copied");
               el = document.createElement("i");
               el.attributeStyleMap.set("background", image);
               read.typedShorthand = el.style.backgroundImage;
@@ -721,6 +760,13 @@ class FirefoxResourceTest(FirefoxTest):
             self.assertEqual(url, f'moz-extension://{extension.id}/public.svg')
             for name, value in read.items():
                 self.assertIn(url, value, name)
+            self.assertEqual(page.eval("""(() => {
+              const el = document.getElementById("typed");
+              const values = el.attributeStyleMap;
+              return [el.style.backgroundImage, String(values.get("content")), String(values.get("--icon")),
+                      values.get("--icon")[0], el.style.getPropertyValue("--assigned"),
+                      el.style.getPropertyValue("--copied")].every(s => s.includes("chrome-extension://"));
+            })()"""), True)
             narrow = '''Array.from(document.querySelectorAll("[id]"))
                 .filter(el => el.offsetWidth !== 37 && el.id !== "rule").map(el => el.id)'''
             deadline = time.monotonic() + 5
