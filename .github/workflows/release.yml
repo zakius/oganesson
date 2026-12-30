@@ -70,9 +70,15 @@ jobs:
       # "Firefox add-ons only"): about a second, no browser.
       - name: Firefox add-ons only
         run: cd "$MAIN" && python3 dubna/tools/firefox_gates.py
+      # The other checkouts' work/ links to this one's, so a build of theirs replaces the browser in
+      # the tree as soon as this step gives up the lock. Before that, the step copies the browser it
+      # built and tested: the later steps test (OGANESSON_BINARY) and pack that copy.
       - name: Linux build, unit tests and browser tests
         if: steps.retry.outputs.linux != 'yes'
-        run: cd "$MAIN" && flock "$BUILDS_LOCK" sh -c './oganesson.py build --release && ./oganesson.py test --release'
+        run: |
+          cd "$MAIN"
+          flock "$BUILDS_LOCK" sh -c './oganesson.py build --release && ./oganesson.py test --release && linux/keep-build.sh work/release-build/out/Release'
+          echo "OGANESSON_BINARY=$MAIN/work/release-build/out/Release/oganesson" >> "$GITHUB_ENV"
       # All of Firefox's ported WebExtensions tests (dubna's webextensions/README.md, "Test
       # score"), before Windows takes the builds lock: a test that passed in the score committed
       # in dubna and fails now stops the release (exit 3). The run takes the lock itself. It
@@ -109,9 +115,9 @@ jobs:
         if: steps.retry.outputs.linux != 'yes'
         run: |
           cd "$MAIN"
-          linux/pack.sh
+          linux/pack.sh work/release-build/out/Release
           dubna/tools/release_notes.py . --skip docs/ '*.md' .github/ tools/ oganesson.py \
-              linux/container-build.sh linux/pack.sh linux/publish-repo.sh windows/container-build.sh \
+              linux/container-build.sh linux/keep-build.sh linux/pack.sh linux/publish-repo.sh windows/container-build.sh \
               windows/build-sync-lib.sh windows/make_toolchain.py windows/publish.sh windows/Dockerfile \
               windows/vm/ > work/release-notes.md
           linux="work/dl/$VERSION-$RELEASE"
