@@ -21,6 +21,8 @@ BAZ_QUUX = (255, 0, 0)
 
 
 class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
+    hosts = ('example.com',)
+    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(FOO_BAR))}
 
     # Test that an error is thrown when providing invalid icon sizes
     def test_01_invalid_icon_sizes(self):
@@ -161,6 +163,21 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
                 `Load of '${url}' should fail.`
               )
             );
+            // Also a path that isn't chosen, as imageData has every size.
+            promises.push(
+              browser.test.assertRejects(
+                browser[api].setIcon({
+                  tabId, path: {19: url},
+                  imageData: {
+                    16: new ImageData(16, 16),
+                    32: new ImageData(32, 32),
+                    48: new ImageData(48, 48),
+                  },
+                }),
+                /Illegal URL/,
+                `Mixed icon with '${url}' should fail.`
+              )
+            );
           }
         }
 
@@ -190,3 +207,26 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
                 with self.assertRaisesRegex(RuntimeError, 'match the format "strictRelativeUrl"',
                                             msg=f'{api} icon url: {url}'):
                     extension.startup()
+
+    def test_05_mixed_icons_settle(self):
+        """Not Firefox's: path beside imageData, with another site's image,
+        whose pixels the page can't read (Firefox shows it, here the call
+        rejects), and with an empty path."""
+        extension = self.load_extension(
+            manifest={'browser_action': {}, 'page_action': {}},
+            background=JS('''async function () {
+      let [{ id: tabId }] = await browser.tabs.query({ active: true, currentWindow: true });
+      let pixels = new ImageData(16, 16);
+      for (let api of ["pageAction", "browserAction"]) {
+        await browser.test.assertRejects(
+          browser[api].setIcon({ tabId, path: "http://example.com/icon.png", imageData: pixels }),
+          /Could not load action icon/,
+          `${api}: another site's image`
+        );
+        await browser[api].setIcon({ tabId, path: "", imageData: { 19: pixels, 38: pixels } });
+      }
+      browser.test.notifyPass("mixed icons");
+    }'''))
+        extension.startup()
+        extension.await_finish('mixed icons')
+        extension.unload()

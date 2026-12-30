@@ -1,7 +1,8 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_request_permissions.js.
 
-The add-ons' code is Firefox's, as it is. The prompt is this browser's, which
+The hidden tab logs when the simulated gesture reaches it (dubna#486).
+The other add-on code is Firefox's. The prompt is this browser's, which
 stays Chromium's: the port checks that it shows, names each domain and answers
 the add-on. Chromium shows the prompt of a page in a background tab over its
 window at once, where Firefox waits until the tab is active, so the port
@@ -21,11 +22,17 @@ class RequestPermissionsTest(FirefoxTest):
     def allow_until(self, extension, name):
         """The user clicks Allow until the add-on sends the message `name`;
         its value."""
+        clicks = []
+
         def allowed():
             for button in visible_buttons(self, 'Allow')[:1]:
+                clicks.append(button.center)
                 self.browser.click_view(button)
             return any(message[0] == name for message in extension.messages)
-        self.wait_reports(allowed, f'the message {name!r}')
+        try:
+            self.wait_reports(allowed, f'the message {name!r}')
+        except AssertionError as error:
+            raise AssertionError(f'{error}. Allow clicks: {len(clicks)} at {set(clicks)}') from None
         return extension.await_message(name)
 
     def test_01_permissions_prompt(self):
@@ -78,6 +85,7 @@ class RequestPermissionsTest(FirefoxTest):
           if (msg === "request-perms-hiddenTab") {
             let granted = await new Promise(resolve => {
               browser.test.withHandlingUserInput(() => {
+                console.log("Hidden tab received the gesture for bookmarks");
                 resolve(
                   browser.permissions.request({ permissions: ["bookmarks"] })
                 );
