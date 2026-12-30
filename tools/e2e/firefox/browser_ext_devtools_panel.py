@@ -395,6 +395,9 @@ class DevToolsPanelTest(FirefoxTest):
 
                   // Invalid panel urls (validated by the schema wrappers, throws on invalid urls).
                   const invalid_panels = [
+                    { panel: browser.runtime.getURL("panel.html"), icon: "", expectError: matchInvalidPanelURL },
+                    { panel: "moz-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html",
+                      icon: "", expectError: matchInvalidPanelURL },
                     {
                       panel: "about:about",
                       icon: "icon.png",
