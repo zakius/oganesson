@@ -62,7 +62,7 @@ From its import on, a script that imports this module and what it starts
 run with the CPUs and memory of the build containers (build_slice.py).
 
 Needs Python 3, Xvfb, xdotool and xwd (screen pixels), labwc or docker for
-Wayland, openssl for signed .xpi files, and pdftotext (poppler) for printed pages.
+Wayland, bwrap (bubblewrap) for a browser with policies, openssl for signed .xpi files, and pdftotext (poppler) for printed pages.
 Stdlib only.
 """
 
@@ -606,10 +606,15 @@ class Xvfb:
 LABWC_IMAGE = 'oganesson-e2e-labwc'
 
 
+@functools.cache
 def has_labwc():
     """Whether the tests that need Wayland can run: labwc is installed, or
-    docker, which runs it from an image."""
-    return bool(shutil.which('labwc') or shutil.which('docker'))
+    docker runs, which starts it from an image."""
+    if shutil.which('labwc'):
+        return True
+    return bool(shutil.which('docker')) and subprocess.run(
+        ['docker', 'info'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        check=False).returncode == 0
 
 
 @functools.cache
@@ -623,7 +628,7 @@ def labwc_image():
 class Labwc:
     """labwc nested in an Xvfb display, without the user's configuration. Where
     it isn't installed, it runs in a container, which shares only the display's
-    socket and the folder with labwc's own socket."""
+    socket, the configuration and the folder with labwc's own socket."""
 
     def __init__(self, xvfb, root):
         self.runtime = root / 'xdg'
@@ -638,16 +643,24 @@ class Labwc:
         if not shutil.which('labwc'):
             # --sig-proxy, docker's default, hands on the SIGTERM of stop() and
             # of die_with_harness(), and --rm then removes the container.
+            x11_socket = f'/tmp/.X11-unix/X{xvfb.display[1:]}'
             command = ['docker', 'run', '--rm', '--init', '--network=none',
                        '--security-opt=label=disable', f'--user={os.getuid()}:{os.getgid()}',
-                       '--volume=/tmp/.X11-unix:/tmp/.X11-unix', f'--volume={root}:{root}',
+                       f'--volume={x11_socket}:{x11_socket}', f'--volume={config}:{config}:ro',
+                       f'--volume={self.runtime}:{self.runtime}', '--env=HOME=/tmp',
                        *(f'--env={name}={env[name]}' for name in (
-                           'HOME', 'DISPLAY', 'XDG_RUNTIME_DIR', 'WLR_BACKENDS', 'WLR_RENDERER')),
+                           'DISPLAY', 'XDG_RUNTIME_DIR', 'WLR_BACKENDS', 'WLR_RENDERER')),
                        labwc_image(), *command]
+            env = None  # docker's client reads its own configuration.
         self.proc = subprocess.Popen(command, env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      preexec_fn=die_with_harness)
-        wait_for(lambda: (self.runtime / 'wayland-0').exists(), what='labwc')
+
+        def started():
+            if self.proc.poll() is not None:
+                raise AssertionError(f'labwc exited with {self.proc.returncode}')
+            return (self.runtime / 'wayland-0').exists()
+        wait_for(started, what='labwc')
 
     def stop(self):
         self.proc.terminate()

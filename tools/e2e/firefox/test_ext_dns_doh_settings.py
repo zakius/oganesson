@@ -26,7 +26,8 @@ where Firefox clears first.
 
 A locked pref is the DnsOverHttpsMode policy, which the browser reads as it
 starts (harness.Browser.policies), so test_locked_prefs restarts it with the
-policy and again without.
+policy and again without. Its add-on stays over the restarts, so that the
+prefs are checked while it is still there, as in Firefox.
 
 Left out, as this browser has no equal:
 - network.trr.excluded-domains: Chromium's DoH exclusion list is ChromeOS's
@@ -540,7 +541,7 @@ class DnsDohSettingsTest(FirefoxTest):
         self.browser.policies = {'DnsOverHttpsMode': 'automatic'}
         self.restart_browser()
         try:
-            extension = self.start_extension()
+            extension = self.start_extension(use_addon_manager='permanent')
 
             result = self.call(extension, 'get').get('result')
             self.is_(result['levelOfControl'], 'not_controllable',
@@ -549,11 +550,12 @@ class DnsDohSettingsTest(FirefoxTest):
             error = self.call(extension, 'set', {'mode': 'doh-only'}).get('error')
             self.is_(error, 'DNS over HTTPS settings are being managed by the Policies manager.',
                      'set rejects when a pref is locked')
-            extension.unload()
         finally:
             self.browser.policies = {}
             self.restart_browser()
+        extension.await_message('ready')
         self.check_prefs_unset('after locked set')
+        extension.unload()
 
     def test_07_requires_proxy(self):
         extension = self.start_extension(permissions=['dns'])

@@ -35,6 +35,7 @@ from firefox import (head, head_browserAction, head_containers, head_contentscri
                      head_userScripts)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
+from firefox.head_omnibox import OmniboxTest, enter_keyword, type_text
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
 from firefox.test_ext_webRequest_filterTypes import RESOURCE_TYPES
@@ -1137,6 +1138,66 @@ class FirefoxTimesAndTextsTest(FirefoxTest):
         extension.startup()
         extension.await_finish('times-and-texts')
         extension.unload()
+
+
+class FirefoxOmniboxWorkerTest(OmniboxTest):
+    """Suggestions from a service worker (dubna#493): the text is plain, as from
+    a page, a hole in the list is an error for the add-on and not for its
+    process, and the events come although the manifest asks for Chromium's
+    asynchronous listener registration."""
+
+    def test_plain_text(self):
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'omnibox': {'keyword': 'fxw'},
+                      'background': {'service_worker': 'sw.js',
+                                     'async_listener_registration': True}},
+            files={'sw.js': JS("""function () {
+              browser.omnibox.setDefaultSuggestion({description: "Q&A <1>"});
+              browser.omnibox.onInputChanged.addListener((text, suggest) => {
+                const holes = [{content: "a", description: "a"}];
+                holes.length = 2;
+                browser.test.assertThrows(() => suggest(holes), /./, "a hole throws");
+                suggest([{content: "att", description: "AT&T <b>"}]);
+              });
+              browser.test.sendMessage("ready");
+            }""")})
+        extension.startup()
+        extension.await_message('ready')
+        self.open_debug_page()
+        enter_keyword(self, 'fxw')
+        type_text(self, 'x')
+        wait_for(lambda: [match['contents'] for match in self.matches('fxw x') or []]
+                 == ['Q&A <1>', 'AT&T <b>'], what='the suggestions')
+        extension.unload()
+
+
+class FirefoxSplitPrivateWindowTest(FirefoxTest):
+    """windows.create() of a private window by an add-on with "split", which
+    Chromium keeps from its other profile (dubna#493)."""
+
+    def test_allowed_and_not(self):
+        for allowed in (True, False):
+            with self.subTest(allowed=allowed):
+                extension = self.load_extension(
+                    manifest={'incognito': 'split'},
+                    incognito_override='spanning' if allowed else None,
+                    background=JS("""async function () {
+                      if (browser.extension.inIncognitoContext) {
+                        return;
+                      }
+                      const error = await browser.windows.create({incognito: true})
+                        .then(() => null, e => e.message);
+                      browser.test.sendMessage("created", error);
+                    }"""))
+                before = {target['id'] for target in self.browser.targets()}
+                extension.startup()
+                self.is_(extension.await_message('created'), None if allowed else
+                         'Extension does not have permission for incognito mode', 'the error')
+                if allowed:
+                    self.browser.close_window(next(
+                        target['id'] for target in self.browser.targets()
+                        if target['type'] == 'page' and target['id'] not in before))
+                extension.unload()
 
 
 class FirefoxSafeIntegerTest(FirefoxTest):
@@ -2706,6 +2767,7 @@ class FirefoxThemeIncognitoTest(FirefoxThemeTest):
             finally:
                 self.browser.close_target(page)
         background = self.browser.extension_background(add_on, timeout=30)
+        user_window = None
         try:
             wait_for(lambda: background.eval('self.started === true'
                                              ' && browser.extension.isAllowedIncognitoAccess()')
@@ -2723,10 +2785,12 @@ class FirefoxThemeIncognitoTest(FirefoxThemeTest):
                     what='the incognito window')
             else:
                 # Its own windows.create() is refused: the user opens it.
-                windows = len(self.browser.views('BrowserView'))
+                before = {target['id'] for target in self.browser.targets()}
                 self.browser.key('ctrl+shift+n')
-                wait_for(lambda: len(self.browser.views('BrowserView')) > windows,
-                         what='the incognito window')
+                user_window = wait_for(
+                    lambda: next((target['id'] for target in self.browser.targets()
+                                  if target['type'] == 'page' and target['id'] not in before), None),
+                    what='the incognito window')
             background.eval('self.updates.length = 0')
             self.set_color_scheme(settings, 'kDark')
             regular = f'browser.theme.getCurrent({window})'
@@ -2743,6 +2807,8 @@ class FirefoxThemeIncognitoTest(FirefoxThemeTest):
                 windows.filter(w => w.incognito).map(w => browser.windows.remove(w.id))))
                 .then(() => true)''')
             background.close()
+            if user_window:
+                self.browser.close_window(user_window)
 
 
 THEME_UPDATE_ADD_ON = {

@@ -153,11 +153,16 @@ class AllApisTest(MochitestTest):
                 'js': ['contentscript.js'],
                 'run_at': 'document_start',
             }]},
-            files={'contentscript.js': SEND_ALL_APIS})
+            files={'contentscript.js': JS(f'''function () {{
+        {SEND_ALL_APIS}
+        browser.test.sendMessage("lastErrors", [browser.runtime, browser.extension].map(
+          api => "lastError" in api && api.lastError));
+      }}''')})
         extension.startup()
 
         page = self.open_tab(f'http://mochi.test:8888{DIR}/file_sample.html')
         self.check_apis(extension, COMMON, set(), True, 'content script APIs')
+        self.is_(extension.await_message('lastErrors'), [None, None], 'lastError')
         self.browser.close_target(page)
         extension.unload()
 

@@ -30,6 +30,7 @@ class ServiceWorkerMessagingTest(FirefoxTest):
 
         page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
         extension.await_message('page-ready')
+        self.is_(page.eval('browser.runtime.id'), extension.id, 'runtime.id')
         extension.send_message(method)
         extension.await_message('page-done')
         self.browser.close_target(page)
