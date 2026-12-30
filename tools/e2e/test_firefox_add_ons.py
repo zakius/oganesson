@@ -306,8 +306,9 @@ class FirefoxSidebarTest(BrowserTest):
         call(f"setPanel({{panel: 'other.html', tabId: {tab_id}}})")
         self.wait_sidebar('This tab', 'sidebar.png')
         self.wait_panel('other.html')
-        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{address}/other.html')
-        self.assertEqual(call('getPanel({})'), f'{address}/panel.html')
+        panel_origin = f'moz-extension://{extension_id(self.unpacked)}'
+        self.assertEqual(call(f'getPanel({{tabId: {tab_id}}})'), f'{panel_origin}/other.html')
+        self.assertEqual(call('getPanel({})'), f'{panel_origin}/panel.html')
 
         # The sidebar follows the active tab.
         other = self.browser.new_tab('about:blank')
@@ -423,7 +424,7 @@ class FirefoxManifestV3Test(BrowserTest):
         finally:
             background.close()
         self.assertEqual([(c['contextType'], c['documentUrl']) for c in contexts],
-                         [('BACKGROUND', f'chrome-extension://{add_on}/_generated_background_page.html')])
+                         [('BACKGROUND', f'moz-extension://{add_on}/_generated_background_page.html')])
 
 
 # Its module background imports another file.
@@ -1667,7 +1668,7 @@ class FirefoxPageActionTest(BrowserTest):
             wait_for(lambda: page.eval("document.readyState == 'complete' && document.body.innerText"),
                      what='the page')
             result = background.eval(PAGE_ACTION_CALLS)
-            base = f'chrome-extension://{add_on}/'
+            base = f'moz-extension://{add_on}/'
             self.assertEqual(result['manifest'], ['Page', base + 'page.html'])
             self.assertEqual(result['page'], ['Page for the tab', base + 'other.html'])
             self.assertEqual(result['toolbar'], ['Toolbar', base + 'toolbar.html'])
@@ -3791,7 +3792,7 @@ class FirefoxUserScriptsTest(BrowserTest):
                                   what="the user script's result")
                 self.assertEqual(json.loads(result), {
                     'unsafeWindow': True, 'name': 'Test script', 'source': True,
-                    'url': f'chrome-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
+                    'url': f'moz-extension://{add_on}/x', 'sum': 3, 'handedOver': 'undefined',
                     'browser': 'undefined', 'escaped': ['undefined'] * 3, 'page': 'undefined',
                     'caller': True, 'blob': '[object Blob]', 'keys': 'own',
                     'stored': 1, 'node': True})
@@ -4513,9 +4514,10 @@ UPDATE_FILTER_ADD_ON = {
         listen('container', {cookieStoreId: 'firefox-container-2'});
         listen('noWindow', {windowId: 2147483647});
         listen('current', {windowId: browser.windows.WINDOW_ID_CURRENT});
-        // Patterns that don't parse here throw nothing, as in Firefox, and
-        // match no URL: Firefox's own scheme among them.
-        listen('badPatterns', {urls: ['not a pattern', 'moz-extension://*/*']});
+        // Patterns that don't parse throw nothing, as in Firefox, and match no
+        // URL: those with a scheme that add-ons can't name among them.
+        listen('badPatterns', {urls: ['not a pattern', 'resource://*/*']});
+        listen('ownPages', {urls: ['moz-extension://*/*']});
         browser.tabs.onUpdated.removeListener(listen('removed', {properties: ['status']}));
         self.errors = [];
         // A getter that throws: its exception reaches the caller, and no
@@ -4681,6 +4683,9 @@ class FirefoxUpdateFilterTest(BrowserTest):
         self.assertTrue(ours <= page_tabs)
         self.assertEqual(blank_stores, ['firefox-container-2'] * 2)
         self.assertEqual(tabs('urls'), {filtered})
+        # The add-on's own page, not the web pages.
+        self.assertEqual(len(tabs('ownPages')), 1)
+        self.assertFalse(tabs('ownPages') & ours)
         self.assertEqual(tabs(f'tab{filtered}'), {filtered})
         self.assertEqual(tabs(f'tab{other}'), {other})
         for name in ['hidden', 'removed', 'never', 'noWindow', 'badPatterns']:
@@ -8759,11 +8764,11 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
         super().tearDownClass()
         shutil.rmtree(cls.folder)
 
-    def extension_page_eval(self, js):
+    def extension_page_eval(self, protocol, js):
         page = self.browser.new_tab(f'chrome-extension://{extension_id(self.folder)}/page.html')
         try:
             # The new tab's blank document is complete too, before the page commits.
-            wait_for(lambda: page.eval("location.protocol == 'chrome-extension:'"
+            wait_for(lambda: page.eval(f"location.protocol == '{protocol}'"
                                        " && document.readyState == 'complete'"),
                      what='the page')
             page.eval(js)
@@ -8799,7 +8804,7 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
             self.browser.close_target(page)
 
     def test_cleared_patterns_after_restart(self):
-        self.extension_page_eval('''new Promise(done => chrome.contextMenus.create({
+        self.extension_page_eval('chrome-extension:', '''new Promise(done => chrome.contextMenus.create({
             id: "link", title: "link item", contexts: ["link"],
             targetUrlPatterns: ["https://example.com/*"]}, done))''')
         manifest = {**STORED_MENUS_ADD_ON['manifest.json'],
@@ -8810,7 +8815,7 @@ class FirefoxMenusStoredPatternsTest(BrowserTest):
         wait_for(lambda: 'link item' in self.link_menu_labels('https://example.com/a'),
                  what='the stored item')
         self.assertNotIn('link item', self.link_menu_labels('https://example.org/'))
-        self.extension_page_eval('browser.menus.update("link", {targetUrlPatterns: []})')
+        self.extension_page_eval('moz-extension:', 'browser.menus.update("link", {targetUrlPatterns: []})')
         self.restart()
         wait_for(lambda: 'link item' in self.link_menu_labels('https://example.org/'),
                  what='the item on any link')
@@ -10574,7 +10579,9 @@ class FirefoxFindTest(FirefoxTest):
             files={'frame.html': '<!DOCTYPE html><p>needle refused</p>'
                                  '<iframe src="http://example.com/framed"></iframe>'})
         framed.startup()
-        url = framed.await_message('url')
+        self.assertEqual(framed.await_message('url'), f'moz-extension://{framed.id}/frame.html')
+        # A web page can load only the real web-accessible URL.
+        url = f'chrome-extension://{framed.id}/frame.html'
         page = self.open_tab('http://example.com/page')
         page.eval(f"""new Promise(resolve => {{
           const frame = document.createElement('iframe');
@@ -11589,9 +11596,8 @@ class FirefoxNavigatorTest(FirefoxTest):
         self.browser.close_target(tab)
         extension.unload()
 
-    def test_ublock_origin_keeps_chromiums(self):
-        """uBlock Origin tells Firefox by its pages' moz-extension: address, and
-        reads Chromium's version from the user agent when they have none."""
+    def test_ublock_origin_has_firefox_navigator(self):
+        """uBlock Origin detects Firefox through its page's protocol."""
         extension = self.load_extension(
             manifest={'browser_specific_settings': {'gecko': {'id': 'uBlock0@raymondhill.net'}}},
             background=JS("""() => {
@@ -11600,11 +11606,9 @@ class FirefoxNavigatorTest(FirefoxTest):
             }"""),
             files={'worker.js': 'postMessage(navigator.userAgent);'})
         extension.startup()
-        tab = self.browser.new_tab('about:blank')
-        user_agent, vendor = tab.eval('[navigator.userAgent, navigator.vendor]')
-        self.assertEqual(extension.await_message('navigator'),
-                         [user_agent, vendor, True, user_agent])
-        self.browser.close_target(tab)
+        agent, vendor, has_data, worker_agent = extension.await_message('navigator')
+        self.assertIn(' Firefox/', agent)
+        self.assertEqual((vendor, has_data, worker_agent), ('', False, agent))
         extension.unload()
 
 

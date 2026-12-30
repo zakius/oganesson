@@ -44,7 +44,8 @@ class DnrRedirectMainFrameTest(FirefoxTest):
         extension.await_message('redirect_setup')
         expected_final_url = f'chrome-extension://{extension.id}/t.htm'
         content_page = self.browser.new_tab('http://example.com/from')
-        self.is_(extension.await_message('redirect_target_loaded'), expected_final_url, 'Page at expected URL')
+        self.is_(extension.await_message('redirect_target_loaded'),
+                 f'moz-extension://{extension.id}/t.htm', 'Page at expected URL')
 
         # Test should have redirected /from elsewhere.
         self.assertNotIn('/from', self.server.requests)
@@ -58,4 +59,51 @@ class DnrRedirectMainFrameTest(FirefoxTest):
         self.is_(history['currentIndex'], 0, 'No pre-redirect history entries')
 
         self.browser.close_target(content_page)
+        extension.unload()
+
+    def test_redirect_to_runtime_url(self):
+        extension = self.load_extension(
+            manifest={
+                'manifest_version': 3,
+                'permissions': ['declarativeNetRequest'],
+                'host_permissions': ['*://example.com/*'],
+                'granted_host_permissions': True,
+                'web_accessible_resources': [{'resources': ['t.htm'], 'matches': ['*://example.com/*']}],
+            },
+            background=JS('''async function background() {
+              const dnr = browser.declarativeNetRequest;
+              const url = browser.runtime.getURL("t.htm");
+              const regexSubstitution = url + "?from=\\\\0";
+              for (const kind of ["Session", "Dynamic"]) {
+                const addRules = [{
+                  id: 1,
+                  condition: { urlFilter: "/" + kind, resourceTypes: ["main_frame"] },
+                  action: { type: "redirect", redirect: {url} },
+                }, {
+                  id: 2,
+                  condition: { regexFilter: "^http://example\\\\.com/Regex" + kind + "$",
+                               resourceTypes: ["main_frame"] },
+                  action: { type: "redirect", redirect: {regexSubstitution} },
+                }];
+                await dnr["update" + kind + "Rules"]({addRules});
+                const saved = await dnr["get" + kind + "Rules"]();
+                browser.test.assertEq(url, saved[0].action.redirect.url);
+                browser.test.assertEq(regexSubstitution, saved[1].action.redirect.regexSubstitution);
+              }
+              browser.test.sendMessage("ready");
+            }'''),
+            files={'t.htm': '<script src="to.js"></script>',
+                   'to.js': 'browser.test.sendMessage("loaded", location.href);'})
+        extension.startup()
+        extension.await_message('ready')
+        for path, query in (('/Session', ''), ('/Dynamic', ''),
+                            ('/RegexSession', '?from=http://example.com/RegexSession'),
+                            ('/RegexDynamic', '?from=http://example.com/RegexDynamic')):
+            page = self.browser.new_tab('http://example.com' + path)
+            try:
+                self.assertEqual(extension.await_message('loaded'),
+                                 f'moz-extension://{extension.id}/t.htm{query}')
+                self.assertNotIn(path, self.server.requests)
+            finally:
+                self.browser.close_target(page)
         extension.unload()

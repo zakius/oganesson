@@ -2,8 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_dnr_redirect_transform.js.
 
 The add-ons' code is Firefox's but for these: a refused fetch() has Chromium's
-text, "Failed to fetch" (head_dnr.py), the scheme of an add-on's URL is
-chrome-extension, and testFetch() and testNavigate() skip a URL with embedded
+text, "Failed to fetch" (head_dnr.py), and
+testFetch() and testNavigate() skip a URL with embedded
 credentials. Chromium loads neither a frame nor a fetch() from one, also after
 a redirect, whatever an add-on's rule asks for. createHttpServer() is the
 class's server (head_dnr.py).
@@ -153,7 +153,7 @@ class DnrRedirectTransformTest(FirefoxTest):
       );
 
       await setRedirectTransform({
-        scheme: "chrome-extension",
+        scheme: "moz-extension",
         host: location.hostname,
       });
       await testFetch(

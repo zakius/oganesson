@@ -90,7 +90,7 @@ class ContentScriptErrorsTest(FirefoxTest):
             text = log.read()
         found = {}
         for message, name in re.findall(
-                rf'CONSOLE.*?\] "(Uncaught .*)", source: chrome-extension://{extension.id}/(\S+)', text):
+                rf'CONSOLE.*?\] "(Uncaught .*)", source: moz-extension://{extension.id}/(\S+)', text):
             found.setdefault(name, []).append(message)
         self.assertEqual({name: sorted(messages) for name, messages in found.items()}, ERRORS,
                          'Got the expected errors')

@@ -3,8 +3,7 @@ toolkit/components/extensions/test/xpcshell/test_ext_dnr_session_rules.js.
 
 The add-ons' code is Firefox's, as it is. Left out: the look at Gecko's rule
 manager of the add-on before and after it unloads
-(ExtensionDNR.getRuleManager()). The moz-extension scheme of a redirect is
-chrome-extension here.
+(ExtensionDNR.getRuleManager()).
 
 Gecko's getSessionRules() gives a rule with null for each key that the add-on
 left out; Chromium's has no such key, so makeRuleOutput() and testValidRule()
@@ -804,7 +803,7 @@ class DnrSessionRulesTest(FirefoxTest):
       // redirect.transform.scheme
       await testValidTransform({ scheme: "http" });
       await testValidTransform({ scheme: "https" });
-      await testValidTransform({ scheme: "chrome-extension" });
+      await testValidTransform({ scheme: "moz-extension" });
       await testInvalidTransform(
         { scheme: "HTTPS" },
         /scheme: Invalid enumeration value "HTTPS"/,

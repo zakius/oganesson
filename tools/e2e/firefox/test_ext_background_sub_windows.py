@@ -1,8 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_background_sub_windows.js.
 
-The add-ons' code is Firefox's, as it is. moz-extension: URLs are
-chrome-extension: ones here. Firefox loads the second add-on twice, from its
+The add-ons see moz-extension: URLs. DevTools opens the real URL. Firefox loads the second add-on twice, from its
 packed file and unpacked: DevTools and --load-extension load only a folder,
 so the port has the unpacked load, the one that failed in Firefox (bug
 1926106), and leaves out the packed one.
@@ -78,14 +77,14 @@ class BackgroundSubWindowsTest(FirefoxTest):
                 'extpage.html': '<!DOCTYPE html><html><body>extpage</body></html>',
             })
         ext_unpacked.startup()
-        base = f'chrome-extension://{ext_unpacked.id}/'
+        base = f'moz-extension://{ext_unpacked.id}/'
         self.assertEqual(
             ext_unpacked.await_message('frame-load-result'),
             {'type': 'load', 'url': f'{base}iframe.html'},
             'Expect moz-extension subframe to be loaded successfully in unpacked extension')
 
         # Test _generated_background_page.html set as subframe url
-        extpage = self.open_tab(f'{base}extpage.html')
+        extpage = self.open_tab(f'chrome-extension://{ext_unpacked.id}/extpage.html')
         result = extpage.eval('''new Promise(resolve => {
       const doc = document;
       const frame = doc.createElement("iframe");

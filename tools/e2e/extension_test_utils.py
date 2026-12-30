@@ -803,7 +803,10 @@ class FirefoxTest(BrowserTest):
     def load_url(self, page, url):
         """ContentPage.loadURL(): `page` goes to `url`, and loads."""
         page.call('Page.navigate', url=url)
-        wait_for(lambda: page.eval('location.href') == url
+        # DevTools navigates to the real URL. Firefox add-on pages see their
+        # own address in location, including after a same-process navigation.
+        location = url.replace('chrome-extension://', 'moz-extension://', 1) if url.startswith('chrome-extension://') else url
+        wait_for(lambda: page.eval('location.href') == location
                  and page.eval('document.readyState') == 'complete', what=f'{url} to load')
 
     def open_tab(self, url):
@@ -1012,7 +1015,8 @@ class FirefoxTest(BrowserTest):
         """The add-ons' last console messages other than reports, in the
         browser's log: why an add-on didn't send what a test waits for."""
         # Chromium's own extension bindings, which reject an add-on's call.
-        sources = tuple(f'chrome-extension://{e.id}/' for e in self.extensions) + ('extensions::',)
+        sources = tuple(f'{scheme}://{e.id}/' for e in self.extensions
+                        for scheme in ('chrome-extension', 'moz-extension')) + ('extensions::',)
         with open(self.browser.log_path, errors='replace') as log:
             lines = [line.split('] ', 1)[-1] for line in log.read().splitlines()
                      if ':CONSOLE' in line and '__fxtest__' not in line

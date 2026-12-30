@@ -847,7 +847,7 @@ def serialize_color(color):
 
 def icon_name(url):
     """The image file of an icon's URL; Firefox's generic icon is none."""
-    if url.startswith('chrome-extension://'):
+    if url.startswith('moz-extension://'):
         return url.rsplit('/', 1)[1]
     return None
 

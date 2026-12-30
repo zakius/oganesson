@@ -81,7 +81,7 @@ class RuntimeGetContextsTest(FirefoxTest):
         bg_document_url = background.eval('location.href')
         background.close()
 
-        document_origin = f'chrome-extension://{extension.id}'
+        document_origin = f'moz-extension://{extension.id}'
         tab_document_url = f'{document_origin}/tab.html?fistOpenedTab=true'
 
         expected_background = {
@@ -110,7 +110,7 @@ class RuntimeGetContextsTest(FirefoxTest):
         actual_background = res[0]
         self.assert_valid_context_id(actual_background['contextId'])
 
-        page = self.open_tab(tab_document_url)
+        page = self.open_tab(f'chrome-extension://{extension.id}/tab.html?fistOpenedTab=true')
         tab = page.eval('''browser.tabs.getCurrent().then(
             tab => ({documentId: browser.runtime.getDocumentId(window),
                      tabId: tab.id, windowId: tab.windowId}))''')

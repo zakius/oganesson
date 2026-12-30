@@ -550,7 +550,7 @@ def add_on_files(pages, images):
 
 def icon_name(url):
     """The image file of an icon's URL; Firefox's generic icon is none."""
-    return url.rsplit('/', 1)[1] if url.startswith('chrome-extension://') else None
+    return url.rsplit('/', 1)[1] if url.startswith('moz-extension://') else None
 
 
 class SidebarActionContextTest(FirefoxTest):

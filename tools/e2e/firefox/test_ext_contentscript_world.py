@@ -118,7 +118,7 @@ class ContentScriptWorldTest(FirefoxTest):
         # minimize information leakage, the script sources are anonymous.
         stack = page.eval('mainResult')
         self.assertIn('fileExtractFilename', stack)
-        for leak in ('chrome-extension', extension.id, 'file_leak_me'):
+        for leak in ('chrome-extension', 'moz-extension', extension.id, 'file_leak_me'):
             self.assertNotIn(leak, stack, "world:MAIN script should not leak the extension's URL")
         self.browser.close_target(page)
         extension.unload()

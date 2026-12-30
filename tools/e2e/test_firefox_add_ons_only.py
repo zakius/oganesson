@@ -153,6 +153,10 @@ RESULTS = {
     })""",
     "Firefox's navigator.userAgent":
         "/; rv:\\d+\\.0\\) Gecko\\/\\S+ Firefox\\//.test(navigator.userAgent)",
+    'Firefox location': "location.protocol === 'moz-extension:'",
+    'Firefox document': "document.URL.startsWith('moz-extension://')",
+    'Firefox runtime URL': "chrome.runtime.getURL('').startsWith('moz-extension://')",
+    'Firefox origin': "origin.startsWith('moz-extension://')",
     'navigator.oscpu': "'oscpu' in navigator",
     'no navigator.userAgentData': "!('userAgentData' in navigator)",
 }
@@ -279,6 +283,24 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
             new Worker(script).onmessage = event => resolve(event.data);
         }})'''), 'undefined')
+
+    def test_url_isolation(self):
+        for folder in (self.firefox, self.chrome):
+            own = extension_id(folder)
+            other = extension_id(self.chrome if folder == self.firefox else self.firefox)
+            page = self.browser.extension_background(own)
+            try:
+                for host in (other, own + '.example.com', own + '@example.com', own + ':443'):
+                    self.assertFalse(page.eval(
+                        f'fetch("moz-extension://{host}/probe.js").then(() => true, () => false)'))
+                self.assertEqual(page.eval(
+                    f'fetch("moz-extension://{own}/probe.js").then(r => r.ok, () => false)'),
+                    folder == self.firefox)
+                self.assertEqual(page.eval(
+                    f'fetch("chrome-extension://{own}/probe.js").then(r => r.ok, () => false)'),
+                    True)
+            finally:
+                page.close()
 
     def test_sender_tab(self):
         backgrounds = {folder: self.browser.extension_background(extension_id(folder), timeout=30)

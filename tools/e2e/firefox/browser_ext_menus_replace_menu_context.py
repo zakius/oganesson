@@ -267,6 +267,9 @@ class MenusReplaceMenuContextTest(head.ContextMenuTest):
         setup = extension.await_message('setup_ready')
         bookmark_id, tab_id, http_url, extension_url = (
             setup[name] for name in ('bookmarkId', 'tabId', 'httpUrl', 'extensionUrl'))
+        self.assertEqual(extension_url, f'moz-extension://{extension.id}/tab.html')
+        # The second add-on sees a different extension's real origin.
+        other_view = f'chrome-extension://{extension.id}/tab.html'
         page = head.extension_tab(self, extension, 'tab.html')
 
         # Test case 1: context=tab
@@ -283,7 +286,7 @@ class MenusReplaceMenuContextTest(head.ContextMenuTest):
                     ],
                     'contexts': ['tab'],
                     # No pageUrl, because extension has no host permissions.
-                    'frameUrl': extension_url,
+                    'frameUrl': extension_url if ext is extension else other_view,
                     'tabId': tab_id,
                 },
                 'Expected onShown details after changing context to tab')
@@ -303,7 +306,7 @@ class MenusReplaceMenuContextTest(head.ContextMenuTest):
             'frameUrl': extension_url,
             'tabId': tab_id,
         }
-        self.assertEqual(other_extension.await_message('onClicked'), clicked,
+        self.assertEqual(other_extension.await_message('onClicked'), {**clicked, 'frameUrl': other_view},
                          'Expected onClicked details after changing context to tab')
 
         self.check_tab_access(
@@ -338,7 +341,7 @@ class MenusReplaceMenuContextTest(head.ContextMenuTest):
                     'menuIds': items,
                     'contexts': ['bookmark'],
                     'bookmarkId': bookmark_id,
-                    'frameUrl': extension_url,
+                    'frameUrl': extension_url if ext is extension else other_view,
                 },
                 'Expected onShown details after changing context to bookmark')
         self.check_menu(menu, items)

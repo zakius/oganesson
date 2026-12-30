@@ -1,7 +1,6 @@
 """Port of Firefox's toolkit/components/extensions/test/xpcshell/test_ext_i18n.js.
 
-The add-ons' code is Firefox's, but for the add-on's own URL, which is
-`chrome-extension:` for Firefox's `moz-extension:`. Firefox's locale prefs
+The add-ons' code is Firefox's. Firefox's locale prefs
 take this browser's form. `Services.locale.requestedLocales` is the browser's
 UI language: the harness starts the browser with `--lang`, so a task that
 requests another restarts the browser with it. `intl.accept_languages` is the
@@ -52,7 +51,7 @@ I18N_RUN_TESTS = r'''function runTests(assertEq) {
     let url = browser.runtime.getURL("/");
     assertEq(
       url,
-      `chrome-extension://${_("@@extension_id")}/`,
+      `moz-extension://${_("@@extension_id")}/`,
       "@@extension_id builtin message"
     );
 

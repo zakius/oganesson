@@ -78,7 +78,10 @@ class WindowPostMessageTest(MochitestTest):
         iframe_url = extension.await_message('iframe-url')
         test_url = f'http://mochi.test:8888{DIR}/file_sample.html'
 
-        for url in (iframe_url, test_url):
+        # The web page addresses the exposed frame by its real URL. Only
+        # the add-on sees its own moz-extension: address in the reply.
+        for url, expected in ((f'chrome-extension://{extension.id}/iframe.html', iframe_url),
+                              (test_url, test_url)):
             pong = self.tab.eval(f'''(async () => {{
                 const url = {json.dumps(url)};
                 const iframe = await ({CREATE_IFRAME})(url);
@@ -87,6 +90,6 @@ class WindowPostMessageTest(MochitestTest):
                 iframe.remove();
                 return pong.pong;
             }})()''')
-            self.is_(pong, url, 'Got expected pong')
+            self.is_(pong, expected, 'Got expected pong')
 
         extension.unload()

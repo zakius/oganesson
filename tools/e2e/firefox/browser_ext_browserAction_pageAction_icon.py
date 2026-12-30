@@ -559,7 +559,7 @@ class BrowserActionPageActionIconTest(FirefoxTest):
         # The ImageData icons by their data: URLs: the first one is red.
         data_urls = [url for test in tests for urls in test['resolutions'].values()
                      for url in urls.values() if url.startswith('data:')]
-        base = f'chrome-extension://{extension.id}'
+        base = f'moz-extension://{extension.id}'
         icons = {base + path: colour for path, colour in ICONS.items()}
         icons.update({url: GREEN for url in data_urls})
         icons[data_urls[0]] = RED
