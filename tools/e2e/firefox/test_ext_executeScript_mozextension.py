@@ -257,6 +257,42 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         self.browser.close_target(self.open_tab(f'chrome-extension://{extension.id}/extpage.html'))
         extension.unload()
 
+    def test_extension_patterns_on_web_pages(self):
+        # Extra coverage for Chromium: an empty pattern set would match every
+        # site. A second script must still run on its ordinary web match.
+        extension = self.load_extension(
+            manifest={'permissions': ['scripting', 'https://example.com/*']},
+            background=JS(r"""async function background() {
+              const own = browser.runtime.getURL("*");
+              const web = "https://example.com/*";
+              const scripts = [
+                {id: "only", matches: ["moz-extension://*/*"], js: ["only.js"]},
+                {id: "mixed", matches: [own, web], excludeMatches: [own], js: ["mixed.js"]},
+              ];
+              await browser.scripting.registerContentScripts(
+                scripts.map(s => ({...s, runAt: "document_end"})));
+              const registered = await browser.scripting.getRegisteredContentScripts();
+              for (const script of scripts) {
+                const found = registered.find(s => s.id === script.id);
+                browser.test.assertDeepEq(script.matches, found.matches, "matches round trip");
+                if (script.excludeMatches) {
+                  browser.test.assertDeepEq(script.excludeMatches, found.excludeMatches,
+                                            "excluded patterns round trip");
+                }
+              }
+              browser.test.sendMessage("registered");
+            }"""),
+            files={'only.js': 'document.documentElement.dataset.only = "ran";',
+                   'mixed.js': 'document.documentElement.dataset.mixed = "ran";'})
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab(PAGE)
+        try:
+            self.assertEqual(page.eval('({...document.documentElement.dataset})'), {'mixed': 'ran'})
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
     def test_executeScript_manifestV2(self):
         self.execute(2)
 
