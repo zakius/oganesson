@@ -161,6 +161,16 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
                 `Load of '${url}' should fail.`
               )
             );
+            // Check every path even if imageData supplies the preferred size.
+            promises.push(
+              browser.test.assertRejects(
+                browser[api].setIcon({
+                  tabId, path: {128: url}, imageData: {16: new ImageData(16, 16)},
+                }),
+                /Illegal URL/,
+                `Mixed icon with '${url}' should fail.`
+              )
+            );
           }
         }
 
