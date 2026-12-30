@@ -49,9 +49,9 @@ class BrowserActionPageActionIconTest(FirefoxTest):
 
     def shown_icon(self, button, icons):
         """The name in `icons` ({name: (r, g, b)}) of the icon that `button`
-        shows, by the colour of the icon's top left quarter. At 1x, the pixel
-        four places left and up from the centre of a 16px icon already
-        blends the 2x2 ImageData's colour with its transparent neighbours.
+        shows, by the colour of the icon's top left quarter, five places left
+        and up from the centre: nearer, at 1x, a 16px icon drawn from the 2x2
+        ImageData blends its colour with the transparent pixels beside it.
         UI DevTools gives places before scaling, the screen has the scaled pixels."""
         x, y = button.center
         pixel = self.browser.pixel((x - 5) * self.scale, (y - 5) * self.scale)
