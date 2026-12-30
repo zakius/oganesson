@@ -578,12 +578,15 @@ class View:
 
 class Xvfb:
     """A private X display. Xvfb picks a free number itself (-displayfd), so
-    parallel runs don't collide, and writes it once it takes clients."""
+    parallel runs don't collide, and writes it once it takes clients. Without
+    -noreset it resets when its last client leaves, and refuses one that is
+    connecting then, such as a browser that relaunched itself."""
 
     def __init__(self):
         reader, writer = os.pipe()
         self.proc = subprocess.Popen(
-            ['Xvfb', '-displayfd', str(writer), '-screen', '0', '1400x900x24', '-nolisten', 'tcp'],
+            ['Xvfb', '-displayfd', str(writer), '-screen', '0', '1400x900x24', '-nolisten', 'tcp',
+             '-noreset'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(writer,),
             preexec_fn=die_with_harness)
         os.close(writer)
