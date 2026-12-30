@@ -250,7 +250,6 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         extension = self.load_extension(
             manifest={'permissions': ['scripting']}, background=SCRIPTING,
             files={'extpage.html': '<h1>TestExtPage</h1>',
-                   # The harness only adds browser.test to manifest scripts.
                    # At document_start the root element may not exist yet.
                    'content-script.js': """
                      document.addEventListener("DOMContentLoaded", () => {
