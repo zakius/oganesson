@@ -25,7 +25,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from harness import BrowserTest, Page, Server, extension_id, wait_for
+from harness import BrowserTest, Page, Server, extension_id, has_labwc, wait_for
 
 
 APP_PAGE = b'''<!doctype html><link rel="manifest" href="/app/manifest.json">
@@ -1379,8 +1379,8 @@ class ActivationTokenTest(WebAppTest):
 
     @classmethod
     def setUpClass(cls):
-        if not shutil.which('labwc'):
-            raise unittest.SkipTest('needs labwc')
+        if not has_labwc():
+            raise unittest.SkipTest('needs labwc or docker')
         super().setUpClass()
 
     def test_middle_click_opens_without_token(self):
@@ -1423,9 +1423,9 @@ class ActivationTokenTest(WebAppTest):
 class LeavePageDialogTest(WebAppTest):
     """A "Leave this page?" dialog in a regular window leaves an app window
     usable (issue #16): it takes clicks and keys. On Wayland, where the issue
-    was seen, when labwc is installed, else on X11, which blocks the same way."""
+    was seen, when labwc can run, else on X11, which blocks the same way."""
 
-    wayland = bool(shutil.which('labwc'))
+    wayland = has_labwc()
 
     def test_leave_page_dialog_leaves_app_window_usable(self):
         tab = self.browser.new_tab(self.server.url('/out.html'))
@@ -1453,8 +1453,9 @@ class LeavePageDialogTest(WebAppTest):
                  + ' style="position: fixed; inset: 0; width: 100%; height: 100%">');
                  addEventListener('mousedown', () => window.pressed = true)""", gesture=False)
         wait_for(lambda: app.eval('innerWidth', gesture=False) > 1000, what='the app maximized')
-        # Bottom left, away from the dialog in the middle of the other window.
-        self.browser.xdotool('mousemove', '200', '800', 'click', '1')
+        # Bottom left, away from the dialog in the middle of the other window,
+        # and in the app window also before it shows maximized.
+        self.browser.xdotool('mousemove', '200', '600', 'click', '1')
         wait_for(lambda: app.eval('window.pressed === true', gesture=False),
                  what='the click in the app window')
         if self.wayland:

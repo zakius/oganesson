@@ -61,8 +61,8 @@ TMPDIR=../../work/tmp that starts `harness.Browser()`; add-on errors are the
 From its import on, a script that imports this module and what it starts
 run with the CPUs and memory of the build containers (build_slice.py).
 
-Needs Python 3, Xvfb, xdotool and xwd (screen pixels), labwc for Wayland,
-openssl for signed .xpi files, and pdftotext (poppler) for printed pages.
+Needs Python 3, Xvfb, xdotool and xwd (screen pixels), labwc or docker for
+Wayland, openssl for signed .xpi files, and pdftotext (poppler) for printed pages.
 Stdlib only.
 """
 
@@ -603,8 +603,27 @@ class Xvfb:
         self.proc.wait()
 
 
+LABWC_IMAGE = 'oganesson-e2e-labwc'
+
+
+def has_labwc():
+    """Whether the tests that need Wayland can run: labwc is installed, or
+    docker, which runs it from an image."""
+    return bool(shutil.which('labwc') or shutil.which('docker'))
+
+
+@functools.cache
+def labwc_image():
+    """The image of labwc/Dockerfile, built when it isn't there yet."""
+    subprocess.run(['docker', 'build', '-q', '-t', LABWC_IMAGE, str(Path(__file__).resolve().parent / 'labwc')],
+                   check=True, stdout=subprocess.DEVNULL)
+    return LABWC_IMAGE
+
+
 class Labwc:
-    """labwc nested in an Xvfb display, without the user's configuration."""
+    """labwc nested in an Xvfb display, without the user's configuration. Where
+    it isn't installed, it runs in a container, which shares only the display's
+    socket and the folder with labwc's own socket."""
 
     def __init__(self, xvfb, root):
         self.runtime = root / 'xdg'
@@ -615,7 +634,17 @@ class Labwc:
         env = {k: v for k, v in os.environ.items() if k in ('PATH', 'USER', 'LANG')}
         env.update(HOME=str(root), DISPLAY=xvfb.display, XDG_RUNTIME_DIR=str(self.runtime),
                    WLR_BACKENDS='x11', WLR_RENDERER='pixman')
-        self.proc = subprocess.Popen(['labwc', '-C', str(config)], env=env,
+        command = ['labwc', '-C', str(config)]
+        if not shutil.which('labwc'):
+            # --sig-proxy, docker's default, hands on the SIGTERM of stop() and
+            # of die_with_harness(), and --rm then removes the container.
+            command = ['docker', 'run', '--rm', '--init', '--network=none',
+                       '--security-opt=label=disable', f'--user={os.getuid()}:{os.getgid()}',
+                       '--volume=/tmp/.X11-unix:/tmp/.X11-unix', f'--volume={root}:{root}',
+                       *(f'--env={name}={env[name]}' for name in (
+                           'HOME', 'DISPLAY', 'XDG_RUNTIME_DIR', 'WLR_BACKENDS', 'WLR_RENDERER')),
+                       labwc_image(), *command]
+        self.proc = subprocess.Popen(command, env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      preexec_fn=die_with_harness)
         wait_for(lambda: (self.runtime / 'wayland-0').exists(), what='labwc')
@@ -629,7 +658,7 @@ class Browser:
     """The oganesson binary on an Xvfb display, with a throwaway profile and HOME."""
 
     def __init__(self, args=(), first_run=False, prefs=None, env=None, pipe=False,
-                 wayland=WAYLAND, local_state=None, wait_ubo=False):
+                 wayland=WAYLAND, local_state=None, wait_ubo=False, window_flags=True):
         if not BINARY.is_file():
             raise unittest.SkipTest(f'no browser binary at {BINARY!s}; run ./oganesson.py build --release')
         # A test may start another copy of the browser on the profile.
@@ -664,6 +693,9 @@ class Browser:
         # (PWA); see pipe_call().
         self.pipe = pipe
         self.wait_ubo = wait_ubo
+        self.window_flags = window_flags
+        # Policies (name: value) that the next start sets.
+        self.policies = {}
         self.proc = None
         self.log_offset = 0
         BROWSERS.add(self)
@@ -685,6 +717,23 @@ class Browser:
             env.update(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR=str(self.labwc.runtime))
         return env
 
+    def policy_command(self):
+        """The command that runs the browser with `policies`. It reads them
+        only from /etc/oganesson, so it gets an /etc of its own: the system's
+        entries and that folder."""
+        if not self.policies:
+            return []
+        managed = self.root / 'policies/managed'
+        managed.mkdir(parents=True, exist_ok=True)
+        (managed / 'test.json').write_text(json.dumps(self.policies))
+        command = ['bwrap', '--die-with-parent', '--dev-bind', '/', '/', '--tmpfs', '/etc']
+        for entry in Path('/etc').iterdir():
+            if entry.is_symlink():
+                command += ['--symlink', os.readlink(entry), str(entry)]
+            elif entry.name != 'oganesson':
+                command += ['--ro-bind', str(entry), str(entry)]
+        return [*command, '--ro-bind', str(managed.parent), '/etc/oganesson/policies']
+
     def start(self):
         """Starts (or restarts, with the same profile) the browser."""
         for name in ('DevToolsActivePort', 'UIDevToolsActivePort'):
@@ -705,11 +754,16 @@ class Browser:
                        str(self.binary), '--remote-debugging-pipe']
             self.pipe_next_id, self.pipe_buffer = 0, b''
         self.proc = subprocess.Popen(
-            [*command, f'--ozone-platform={"wayland" if self.labwc else "x11"}',
+            [*self.policy_command(), *command, f'--ozone-platform={"wayland" if self.labwc else "x11"}',
              f'--user-data-dir={self.profile}',
              '--remote-debugging-port=0', '--enable-ui-devtools=0', '--lang=en-US',
              '--password-store=basic', '--enable-logging=stderr',
-             f'--window-size={WINDOW[0]},{WINDOW[1]}', '--window-position=0,0', *self.args],
+             # Not on Wayland, where the first window gets maximized (below):
+             # these also set the size, position and state of every new window,
+             # whatever windows.create() asks for.
+             *([f'--window-size={WINDOW[0]},{WINDOW[1]}', '--window-position=0,0']
+               if self.window_flags and not self.labwc else []),
+             *self.args],
             env=self.env(), stdout=log, stderr=subprocess.STDOUT, pass_fds=pass_fds,
             preexec_fn=die_with_harness)
         log.close()
@@ -1376,6 +1430,9 @@ class BrowserTest(unittest.TestCase):
     browser_env = None
     debugging_pipe = False
     wayland = WAYLAND
+    # Whether the browser starts with --window-size and --window-position, which
+    # also decide where every window that an add-on opens goes.
+    window_flags = True
     # Whether a start waits until the bundled uBlock Origin filters, about a
     # second: on a new profile it restarts itself, then loads its lists. It
     # runs either way, as shipped. Without the wait, a page loaded in the
@@ -1387,7 +1444,7 @@ class BrowserTest(unittest.TestCase):
         cls.browser = Browser(cls.browser_args, first_run=cls.first_run, prefs=cls.prefs,
                               env=cls.browser_env, pipe=cls.debugging_pipe,
                               wayland=cls.wayland, local_state=cls.local_state,
-                              wait_ubo=cls.wait_ubo)
+                              wait_ubo=cls.wait_ubo, window_flags=cls.window_flags)
         cls.failed = False
 
     @classmethod

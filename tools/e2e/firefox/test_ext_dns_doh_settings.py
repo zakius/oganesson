@@ -24,6 +24,10 @@ removes the secure DNS prefs from its Local State, and starts it again
 (clear_trr_prefs()); in test_get_defaults the add-on unloads before that,
 where Firefox clears first.
 
+A locked pref is the DnsOverHttpsMode policy, which the browser reads as it
+starts (harness.Browser.policies), so test_locked_prefs restarts it with the
+policy and again without.
+
 Left out, as this browser has no equal:
 - network.trr.excluded-domains: Chromium's DoH exclusion list is ChromeOS's
   only (DnsOverHttpsExcludedDomains). Its checks are left out of
@@ -33,12 +37,6 @@ Left out, as this browser has no equal:
 - doh-rollout.disable-heuristics: Chromium has no DoH rollout. All of
   test_rollout_heuristics_pref's checks are of that pref, so the task is left
   out.
-- test_locked_prefs: a locked pref here is the DnsOverHttpsMode policy, which
-  the harness can't set: Linux reads policies only from /etc (root), the
-  command-line policy provider is Android's only, and chrome://policy/test's
-  local test policies apply to a profile's prefs, not Local State. The task
-  fails with that reason, so that the file doesn't pass without the check
-  until the harness can set the policy.
 
 Left out, as Gecko internals: network.dns.native-is-localhost (add_setup),
 AddonTestUtils' start of Gecko's add-on manager and overrideCertDB(),
@@ -539,8 +537,23 @@ class DnsDohSettingsTest(FirefoxTest):
         extension.unload()
 
     def test_06_locked_prefs(self):
-        self.fail('the DnsOverHttpsMode policy, which locks the setting here, '
-                  "can't be set by the harness yet (see the module's docstring)")
+        self.browser.policies = {'DnsOverHttpsMode': 'automatic'}
+        self.restart_browser()
+        try:
+            extension = self.start_extension()
+
+            result = self.call(extension, 'get').get('result')
+            self.is_(result['levelOfControl'], 'not_controllable',
+                     'The setting is not controllable when a pref is locked')
+
+            error = self.call(extension, 'set', {'mode': 'doh-only'}).get('error')
+            self.is_(error, 'DNS over HTTPS settings are being managed by the Policies manager.',
+                     'set rejects when a pref is locked')
+            extension.unload()
+        finally:
+            self.browser.policies = {}
+            self.restart_browser()
+        self.check_prefs_unset('after locked set')
 
     def test_07_requires_proxy(self):
         extension = self.start_extension(permissions=['dns'])

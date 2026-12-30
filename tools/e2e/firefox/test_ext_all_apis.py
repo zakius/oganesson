@@ -4,8 +4,9 @@ toolkit/components/extensions/test/mochitest/test_ext_all_apis.js that it runs.
 
 The add-ons' code and the lists of APIs are Firefox's. Four things differ,
 and the port allows for each before it compares the lists. The null lastError of
-runtime and extension isn't their own property (firefox_last_error.h), so
-Firefox's code doesn't list it: the port asks for it by its name. Chromium's events
+runtime and extension is an own property, which Firefox's code lists, only of
+a Manifest V2 add-on's browser (firefox_last_error.h, firefox_browser_object.cc):
+the port asks for it by its name. Chromium's events
 also have hasListeners() and dispatch(), so Firefox's code goes into them as
 into a namespace, and the port puts them together again. Chromium's enum types
 that Firefox lacks, such as runtime.PlatformNaclArch, stay (dubna's
@@ -49,6 +50,22 @@ BACKGROUND = COMMON + '''
     runtime.reload runtime.setUninstallURL runtime.OnPerformanceWarningCategory
     runtime.OnPerformanceWarningSeverity theme.getCurrent theme.onUpdated
     types.LevelOfControl types.SettingScope
+    tabs.MutedInfoReason tabs.SPLIT_VIEW_ID_NONE tabs.TAB_ID_NONE tabs.TabStatus
+    tabs.UpdatePropertyName tabs.WindowType tabs.ZoomSettingsMode
+    tabs.ZoomSettingsScope tabs.connect tabs.create tabs.detectLanguage
+    tabs.duplicate tabs.discard tabs.executeScript tabs.get tabs.getCurrent
+    tabs.getZoom tabs.getZoomSettings tabs.goBack tabs.goForward tabs.group
+    tabs.highlight tabs.insertCSS tabs.move tabs.moveInSuccession
+    tabs.onActivated tabs.onAttached tabs.onCreated tabs.onDetached
+    tabs.onHighlighted tabs.onMoved tabs.onRemoved tabs.onReplaced
+    tabs.onUpdated tabs.onZoomChange tabs.print tabs.printPreview tabs.query
+    tabs.reload tabs.remove tabs.removeCSS tabs.saveAsPDF tabs.sendMessage
+    tabs.setZoom tabs.setZoomSettings tabs.toggleReaderMode tabs.ungroup
+    tabs.update tabs.warmup windows.CreateType windows.WINDOW_ID_CURRENT
+    windows.WINDOW_ID_NONE windows.WindowState windows.WindowType windows.create
+    windows.get windows.getAll windows.getCurrent windows.getLastFocused
+    windows.onCreated windows.onFocusChanged windows.onRemoved windows.remove
+    windows.update
 '''.split()
 
 # APIs that are exposed to MV2 by default, but not to MV3.
@@ -58,6 +75,9 @@ MV2_ONLY = '''
 '''.split()
 
 KEPT = {'runtime.requestUpdateCheck', 'tabs.createSplit', 'tabs.unsplit'}
+
+# See check_last_error().
+LAST_ERROR = {'runtime.lastError', 'extension.lastError'}
 
 SEND_ALL_APIS = JS(r'''function sendAllApis() {
   function isEvent(key, val) {
@@ -103,7 +123,7 @@ SEND_ALL_APIS = JS(r'''function sendAllApis() {
 
 EVENT_MEMBER = re.compile(
     r'(\.on[A-Z]\w*)\.(addListener|dispatch|hasListener|hasListeners|removeListener)$')
-ENUM_TYPE = re.compile(r'\.[A-Z][a-z]\w*$')
+ENUM_TYPE = re.compile(r'\.[A-Z]\w*[a-z]\w*$')
 
 
 class AllApisTest(MochitestTest):
@@ -114,7 +134,7 @@ class AllApisTest(MochitestTest):
             found = {path.removeprefix(f'{name}.') for path in actual
                      if path.startswith(f'{name}.') and not path.startswith(f'{name}.test.')}
             self.is_(sorted(set(expected) - found), [], f"{message}: {name} lacks Firefox's")
-            self.is_(sorted(path for path in found - set(expected) - kept
+            self.is_(sorted(path for path in found - set(expected) - kept - LAST_ERROR
                             if not ENUM_TYPE.search(path)), [],
                      f"{message}: {name} has more than Firefox's")
         self.is_(extension.await_message('namespaces'), same_object, 'namespaces are same object')

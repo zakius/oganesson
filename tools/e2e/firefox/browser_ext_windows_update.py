@@ -9,9 +9,12 @@ Wayland. The other tasks, focus and position, run on X11, where a window has
 a position.
 
 A window's state is the one DevTools gives, its position the one it has on the
-screen, and the focused window is the one whose page has the focus."""
+screen, and the focused window is the one that has the X11 focus: a new
+window's page doesn't have it while its address bar does."""
+""
 
 import json
+import subprocess
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head
@@ -27,10 +30,12 @@ STATES = {
 
 class WindowsUpdateTest(FirefoxTest):
     wayland = False
+    window_flags = False
 
     def test_01_focused(self):
         window1 = Page(next(target for target in self.browser.targets()
                             if target['type'] == 'page'))
+        x11_window1, = head.screen_windows(self)
         window2 = head.open_new_browser_window(self)
 
         extension = self.load_extension(
@@ -56,7 +61,10 @@ class WindowsUpdateTest(FirefoxTest):
         extension.startup()
         extension.await_message('check')
 
-        wait_for(lambda: window1.eval('document.hasFocus()', gesture=False),
+        def focused():
+            return int(subprocess.run(['xdotool', 'getwindowfocus'], env=self.browser.env(),
+                                      capture_output=True, text=True, check=True).stdout)
+        wait_for(lambda: focused() == x11_window1,
                  what='the correct window to be focused')
         window1.close()
 
