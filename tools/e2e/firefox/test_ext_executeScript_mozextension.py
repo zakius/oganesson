@@ -250,12 +250,23 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         extension = self.load_extension(
             manifest={'permissions': ['scripting']}, background=SCRIPTING,
             files={'extpage.html': '<h1>TestExtPage</h1>',
-                   'content-script.js': 'browser.test.fail("Script executed on " + location);'})
+                   # The harness only adds browser.test to manifest scripts.
+                   # At document_start the root element may not exist yet.
+                   'content-script.js': """
+                     document.addEventListener("DOMContentLoaded", () => {
+                       document.documentElement.dataset.injected = "yes";
+                     });
+                   """})
         extension.startup()
         url = extension.await_message('bgpage:script-registered')
         self.assertEqual(url, f'moz-extension://{extension.id}/extpage.html')
-        self.browser.close_target(self.open_tab(f'chrome-extension://{extension.id}/extpage.html'))
-        extension.unload()
+        page = self.open_tab(f'chrome-extension://{extension.id}/extpage.html')
+        try:
+            self.assertEqual(page.eval('document.querySelector("h1").textContent'), 'TestExtPage')
+            self.assertFalse(page.eval('document.documentElement.hasAttribute("data-injected")'))
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
 
     def test_extension_patterns_on_web_pages(self):
         # Extra coverage for Chromium: an empty pattern set would match every
