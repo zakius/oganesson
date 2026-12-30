@@ -2,7 +2,9 @@
 browser/components/extensions/test/browser/browser_ext_windows_create_url.js.
 
 The add-on's code is Firefox's, but that create() also sees a window whose tabs
-have loaded before windows.create() answers.
+have loaded before windows.create() answers, and that tab.url has another
+add-on's page at chrome-extension:. An add-on sees only its own addresses at
+moz-extension:.
 
 Left out: the URLs of the add-ons' protocol_handlers (ext+foo:, ext+bar:), alone
 and in the lists, and the prompts they show: this browser doesn't have the
@@ -96,7 +98,7 @@ class WindowsCreateUrlTest(FirefoxTest):
         // browser_ext_chrome_settings_overrides_home.js.
         name: "Single, absolute, other extension URL",
         url: OTHER_PAGE,
-        expect: [OTHER_PAGE],
+        expect: [OTHER_PAGE.replace("moz-", "chrome-")],
       },
       {
         // This is oddly inconsistent with the non-array case, but here we are
@@ -181,7 +183,7 @@ class WindowsCreateUrlTest(FirefoxTest):
       browser.test.fail(`${e} :: ${e.stack}`);
       browser.test.notifyFail("window-create-url");
     }
-  }''', f'"chrome-extension://{page_ext.id}/page.html"'),
+  }''', f'"moz-extension://{page_ext.id}/page.html"'),
             files={
                 'test.html': '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>',
             })

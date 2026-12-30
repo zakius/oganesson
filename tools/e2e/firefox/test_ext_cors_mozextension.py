@@ -39,7 +39,7 @@ class CorsMozextensionTest(FirefoxTest):
                 'deny.js': "window.status = 'unexpected load'",
             })
         extension.startup()
-        base_url = f'chrome-extension://{extension.id}'
+        base_url = f'moz-extension://{extension.id}'
         for name in ('ok.js', 'deny.js'):
             self.routes[f'/redir/{name}'] = (302, {
                 'Access-Control-Allow-Origin': 'http://example.com',

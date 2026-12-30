@@ -50,13 +50,13 @@ class ContentScriptModuleImportTest(FirefoxTest):
 
     def assert_page_cannot_import(self, extension, page, *files):
         for file in files:
-            url = f'chrome-extension://{extension.id}/{file}'
+            url = f'moz-extension://{extension.id}/{file}'
             self.assertIn('Failed to fetch dynamically imported module',
                           page.eval(f'import("{url}").then(() => "", e => e.message)'),
                           'Cannot import script that is not web-accessible')
 
     def check_modules_in_page(self, extension, page):
-        base = f'chrome-extension://{extension.id}'
+        base = f'moz-extension://{extension.id}'
         self.assertEqual(page.eval(f'import("{base}/module1.js").then('
                                    'mod => [mod.bar, mod.counter(), mod.counter()])'),
                          [2, 0, 1], 'Counter should be fresh')
@@ -136,7 +136,7 @@ class ContentScriptModuleImportTest(FirefoxTest):
         self.check_modules_in_page(extension, page)
         extension.send_message('import')
         extension.await_message('done')
-        self.assertEqual(page.eval(f'import("chrome-extension://{extension.id}/module1.js").then('
+        self.assertEqual(page.eval(f'import("moz-extension://{extension.id}/module1.js").then('
                                    'mod => mod.counter())'), 2,
                          'Counter should have been incremented by page')
         self.end(extension, page)

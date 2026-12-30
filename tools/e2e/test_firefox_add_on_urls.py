@@ -7,14 +7,18 @@ here compares the two: each route, for a public file, one that isn't, an ID
 that isn't installed, a Chrome extension and a disabled add-on, must give a page
 the same result for both, down to what the page can see of a failure."""
 
+import itertools
 import json
 import re
+import tempfile
 import unittest
 import urllib.parse
+from pathlib import Path
 
 from extension_test_utils import FirefoxTest
 from firefox.head_dnr import serve_every_method
-from harness import Page, wait_for
+from harness import Page, Server, wait_for
+from test_browser_traffic import certificate
 
 UNKNOWN = 'abcdefghijklmnopabcdefghijklmnop'
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"></svg>'
@@ -27,6 +31,8 @@ FILES = {
     '%s.svg': SVG.decode(),
     '%s.html': '<!DOCTYPE html><title>add-on page</title><script src="frame.js"></script>',
 }
+# In the web page that opens it, the end of what an earlier frame says.
+LAST = b'<!DOCTYPE html><script>parent.postMessage("last", "*")</script>'
 FRAME_JS = '(opener || parent).postMessage("loaded", "*"); top.document;'
 MANIFEST = {'manifest_version': 2, 'name': 'Addresses', 'version': '1.0',
             'web_accessible_resources': ['public.*']}
@@ -43,19 +49,32 @@ const add = (tag, attributes, parent = document.body) => new Promise(resolve => 
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds, 'nothing'));
 const said = () => new Promise(
   resolve => addEventListener('message', event => resolve(event.data), {once: true}));
+// What the frames of this page have said once one that starts now has spoken.
+// A frame's page speaks before the frame's load event, so nothing of a frame
+// that has loaded is still to come then.
+const heard = [];
+addEventListener('message', event => heard.push(event.data));
+const allSaid = async () => {
+  const last = document.createElement('iframe');
+  last.src = '/last';
+  document.body.append(last);
+  while (!heard.includes('last')) await said();
+  last.remove();
+  return heard.splice(0).filter(message => message != 'last').sort();
+};
 const frame = async (attributes, tag = 'iframe') => {
-  const message = said();
+  heard.length = 0;
   const element = document.createElement(tag);
   const loaded = new Promise(resolve => {
     element.onload = element.onerror = event => resolve(event.type);
   });
   document.body.append(Object.assign(element, attributes));
   // A frame at an address that no browser knows fires nothing.
-  const event = await Promise.race([loaded, pause(1500)]);
+  const known = /^(http|(moz|chrome)-extension:\/\/[a-p]{32}\/)/.test(attributes.src || attributes.data);
+  const event = await (known ? loaded : Promise.race([loaded, pause(1500)]));
   let access;
   try { access = String(element.contentWindow.location.href); } catch (error) { access = error.name; }
-  // The page in the frame speaks before the frame's load event.
-  const result = [event, await Promise.race([message, pause(200)]), access];
+  const result = [event, (await allSaid()).join() || 'nothing', access];
   element.remove();
   return result;
 };
@@ -120,6 +139,7 @@ const probes = {
   iframe: url => frame({src: url}),
   sandboxedFrame: url => frame({sandbox: 'allow-scripts', src: url}),
   object: url => frame({type: 'text/html', data: url}, 'object'),
+  embed: url => frame({type: 'text/html', src: url}, 'embed'),
   worker: url => {
     try {
       new Worker(url.replace('.html', '.js'));
@@ -139,11 +159,12 @@ const probes = {
         error => parent.postMessage(error.name, '*'))<\/script>`});
     return message;
   },
-  dataFrameInside: url => {
-    const message = said();
-    add('iframe', {src: `data:text/html,<iframe src=${JSON.stringify(url)}
-        onload="parent.postMessage('load', '*')"></iframe>`});
-    return message;
+  dataFrameInside: async url => {
+    heard.length = 0;
+    add('iframe', {src: `data:text/html,<script>onmessage = event => parent.postMessage(event.data, '*')<\/script>
+        <iframe src=${JSON.stringify(url)} onload="parent.postMessage('load', '*')"></iframe>`});
+    while (!heard.includes('load')) await said();
+    return allSaid();
   },
   blobFrame: url => {
     const message = said();
@@ -178,10 +199,14 @@ LOADED = {
     'xhr': [200, True], 'image': ['load', 7], 'corsImage': 'load', 'markupImage': 'load',
     'script': 'load', 'module': 'module', 'stylesheet': ['load', True],
     'cssImport': ['load', True], 'preload': 'load', 'iframe': ['load', 'loaded', 'SecurityError'],
-    'object': ['load', 'loaded', 'SecurityError'],
+    'sandboxedFrame': ['load', 'loaded', 'SecurityError'],
+    'object': ['load', 'loaded', 'SecurityError'], 'embed': ['load', 'loaded', 'TypeError'],
+    'fetchManual': ['basic', 200, False, True],
     'fetchInWorker': ['basic', 200, False, True], 'importScripts': 'ran',
-    'dataFrame': 'basic', 'blobFrame': 'load',
+    'dataFrame': 'basic', 'dataFrameInside': ['load', 'loaded'], 'blobFrame': 'load',
 }
+# What no page gets of any add-on's file, public or not.
+REFUSED = {'fetchSameOrigin': ['threw', 'TypeError', 'Failed to fetch'], 'worker': 'SecurityError'}
 # Chromium gives a page's worker a disabled extension's public files, at the
 # chrome-extension: address as well: only a document asks the renderer's
 # ResourceRequestPolicy, which knows enabled ones alone.
@@ -209,13 +234,23 @@ class FirefoxAddOnURLsTest(FirefoxTest):
                              "default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; form-action 'self'"}, PAGE),
               '/coep': (200, {'Content-Type': 'text/html',
                               'Cross-Origin-Embedder-Policy': 'require-corp'}, PAGE),
+              '/last': (200, {'Content-Type': 'text/html',
+                              'Cross-Origin-Embedder-Policy': 'require-corp',
+                              'Cross-Origin-Resource-Policy': 'cross-origin'}, LAST),
               '/plain': (200, {'Content-Type': 'text/html'}, TOP.encode()),
               '/redirect': redirect}
 
     @classmethod
     def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.secure = Server(cls.routes, tls=certificate(Path(folder.name), 'secure.example'))
+        cls.addClassCleanup(cls.secure.stop)
+        cls.host_rules = (f'MAP secure.example 127.0.0.1:{cls.secure.port}',)
+        cls.browser_args = (*cls.browser_args, '--ignore-certificate-errors')
         super().setUpClass()
-        serve_every_method(cls.server)  # A route reads its query.
+        for server in (cls.server, cls.secure):
+            serve_every_method(server)  # A route reads its query.
 
     def load(self, manifest=None, gecko=True):
         """Loads an add-on with a public and a private copy of FILES, and gives
@@ -257,10 +292,11 @@ class FirefoxAddOnURLsTest(FirefoxTest):
         text = re.sub(r'(moz|chrome)-extension((://|%3A%2F%2F)[a-p]{32})?', 'SCHEME', text)
         return json.loads(re.sub('(public|private)', 'FILE', text))
 
-    def compare(self, path, addresses, wrap=lambda address: address, routes=None):
+    def compare(self, path, addresses, wrap=lambda address: address, routes=None,
+                site='http://example.com'):
         """Every route from the page at `path` gives the same for the two
         schemes. Returns each one's result, by route and by name in `addresses`."""
-        page = self.open_tab(f'http://example.com{path}')
+        page = self.open_tab(site + path)
         found = {}
         for route in routes or page.eval('routes'):
             for name, rest in addresses.items():
@@ -272,16 +308,16 @@ class FirefoxAddOnURLsTest(FirefoxTest):
         self.browser.close_target(page)
         return found
 
-    def check_only_public_loads(self, found, loaded):
+    def check_only_public_loads(self, found, loaded, refused=REFUSED):
         for (route, name), outcome in found.items():
             with self.subTest(route=route, address=name):
                 result = without_addresses(outcome['result'])
-                if name in ('public', "Chrome extension's public"):
-                    self.assertEqual(result, loaded.get(route, result))
-                else:
-                    if name == 'disabled' and route in WORKER_ROUTES:
-                        continue
-                    self.assertNotEqual(result, loaded.get(route), 'a file that no page may load')
+                if route in refused:
+                    self.assertEqual(result, refused[route])
+                elif name in ('public', "Chrome extension's public"):
+                    self.assertEqual(result, loaded[route])
+                elif name != 'disabled' or route not in WORKER_ROUTES:
+                    self.assertNotEqual(result, loaded[route], 'a file that no page may load')
         # A page can't tell these apart.
         for route in {route for route, _ in found}:
             for name in ('private', 'disabled', "Chrome extension's private"):
@@ -307,7 +343,13 @@ class FirefoxAddOnURLsTest(FirefoxTest):
         self.check_only_public_loads(found, LOADED)
 
     def test_page_with_coep(self):
-        self.compare('/coep', self.addresses())
+        found = self.compare('/coep', self.addresses())
+        self.check_only_public_loads(found, LOADED)
+
+    def test_https_page(self):
+        # An add-on's file isn't mixed content.
+        found = self.compare('/page', self.addresses(), site='https://secure.example')
+        self.check_only_public_loads(found, LOADED)
 
     def test_server_redirect(self):
         found = self.compare('/page', self.addresses(),
@@ -315,7 +357,8 @@ class FirefoxAddOnURLsTest(FirefoxTest):
                              + urllib.parse.quote(address, safe=''))
         # A fetch() that followed a redirect says so.
         self.check_only_public_loads(found, {
-            **LOADED, **dict.fromkeys(('fetch', 'fetchNoCors', 'fetchInWorker'), ['basic', 200, True, True])})
+            **LOADED, **dict.fromkeys(('fetch', 'fetchNoCors', 'fetchInWorker'), ['basic', 200, True, True])},
+            {**REFUSED, 'fetchManual': REFUSED['fetchSameOrigin']})
 
     def test_response_url(self):
         # Firefox's own tests look at it (test_ext_redirects.js).
@@ -377,6 +420,43 @@ class FirefoxAddOnURLsTest(FirefoxTest):
         self.assertTrue(page.eval(f'fetch("chrome-extension://{chrome}/public.js").then(() => true, () => false)'))
         page.close()
 
+    def test_chrome_extension_frames_and_navigations(self):
+        chrome = self.load(gecko=False)
+        folder = self.browser.root / 'add-ons' / f'{self._testMethodName}-0'
+        (folder / 'sandboxed.html').write_text('<script src="sandboxed.js"></script>')
+        (folder / 'sandboxed.js').write_text('''
+          Promise.all(["moz", "chrome"].map(scheme =>
+              fetch(`${scheme}-extension://${location.host}/public.js`).then(() => true, () => false)))
+              .then(loads => parent.postMessage(loads, "*"));''')
+        page = self.open_tab(f'chrome-extension://{chrome}/public.html')
+        # The title of the page in each frame, once the last one has loaded.
+        titles = page.eval(f'''new Promise(resolve => {{
+          const frames = ["moz", "chrome"].map(scheme => {{
+            const frame = document.createElement("iframe");
+            frame.src = `${{scheme}}-extension://{chrome}/public.html`;
+            return document.body.appendChild(frame);
+          }});
+          frames[1].onload = () => resolve(frames.map(frame => frame.contentDocument?.title));
+        }})''')
+        self.assertEqual(titles, ['', 'add-on page'])
+        self.assertEqual(page.eval('''new Promise(resolve => {
+          const frame = document.createElement("iframe");
+          onmessage = event => { if (Array.isArray(event.data)) resolve(event.data); };
+          frame.sandbox = "allow-scripts";
+          frame.src = "sandboxed.html";
+          document.body.append(frame);
+        })'''), [False, True])
+        # The page is still there when a frame that started later has loaded.
+        self.assertEqual(page.eval(f'''new Promise(resolve => {{
+          location.href = "moz-extension://{chrome}/private.html";
+          const frame = document.createElement("iframe");
+          frame.src = "public.html";
+          frame.onload = () => resolve(location.pathname);
+          document.body.append(frame);
+        }})'''), '/public.html')
+        page.eval(f'void setTimeout(() => location.href = "chrome-extension://{chrome}/private.html")')
+        wait_for(lambda: page.eval('location.pathname') == '/private.html', what='the real address')
+
     # Navigations.
 
     def test_navigation_from_a_page(self):
@@ -389,20 +469,22 @@ class FirefoxAddOnURLsTest(FirefoxTest):
                        '{httpEquiv: "refresh", content: `0;url=${url}`}))',
             'redirect': 'location.href = "/redirect?to=" + encodeURIComponent(url)',
         }
-        for name, way in ways.items():
+        for site, (name, way) in itertools.product(('http://example.com', 'https://secure.example'),
+                                                   ways.items()):
             ends = {}
             for file in ('public', 'private'):
                 for scheme in ('moz', 'chrome'):
-                    page = self.open_tab('http://example.com/plain')
+                    page = self.open_tab(f'{site}/plain')
                     url = f'{scheme}-extension://{add_on}/{file}.html'
                     page.eval(f'void setTimeout(url => {{ {way} }}, 0, {json.dumps(url)})')
                     wait_for(lambda page=page: page.eval('document.title') != 'web page',
                              what=f'{name} to {url}')
                     ends[file, scheme] = (page.eval('document.title'), next(
-                        t['url'] for t in self.browser.targets() if t['id'] == page.id))
+                        t['url'] for t in self.browser.targets() if t['id'] == page.id),
+                        page.eval('document.referrer'))
                     self.browser.close_target(page)
-            with self.subTest(way=name):
-                self.assertEqual(ends['public', 'moz'],
+            with self.subTest(site=site, way=name):
+                self.assertEqual(ends['public', 'moz'][:2],
                                  ('add-on page', f'chrome-extension://{add_on}/public.html'
                                   + ('?' if name == 'form' else '')))
                 self.assertEqual(ends['public', 'moz'], ends['public', 'chrome'])
@@ -460,6 +542,30 @@ class FirefoxAddOnURLsTest(FirefoxTest):
             target = wait_for(opened, what=f'the bookmark of {address}')
             self.browser.close_target(Page(target))
             self.browser.close_target(bookmarks)
+
+    def test_debugger(self):
+        # Page.navigate of an extension's debugger can't open another's page.
+        add_on = self.load()
+        chrome = self.load({'manifest_version': 3, 'web_accessible_resources': [],
+                            'permissions': ['debugger'],
+                            'background': {'service_worker': 'public.js'}}, gecko=False)
+        worker = self.browser.extension_background(chrome)
+        tab = self.open_tab('http://example.com/plain')
+        answers = worker.eval(f'''(async () => {{
+          const [{{id: targetId}}] = (await chrome.debugger.getTargets())
+              .filter(target => target.url == "http://example.com/plain");
+          await chrome.debugger.attach({{targetId}}, "1.3");
+          const answers = [];
+          for (const scheme of ["chrome", "moz"]) {{
+            answers.push(await chrome.debugger.sendCommand({{targetId}}, "Page.navigate",
+                {{url: `${{scheme}}-extension://{add_on}/private.html`}}).then(JSON.stringify, String));
+          }}
+          return answers;
+        }})()''')
+        self.assertIn('Not allowed', answers[0])
+        self.assertEqual(answers[1], answers[0])
+        self.assertEqual(tab.eval('document.title'), 'web page')
+        worker.close()
 
     def test_download(self):
         # downloads.download() of another add-on's file.
