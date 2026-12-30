@@ -1400,13 +1400,30 @@ class BrowserTest(unittest.TestCase):
         super().run(result)
         if len(result.failures) + len(result.errors) > before:
             type(self).failed = True
-            # The screen at the failure, kept with the log (ImageMagick's
-            # import, if installed).
-            if shutil.which('import'):
-                subprocess.run(['import', '-window', 'root',
-                                str(self.browser.root / f'{self._testMethodName}.png')],
-                               env=self.browser.env(), check=False)
+            # A failed subtest or tearDown has no picture yet.
+            if not self.failure_picture().exists():
+                self.keep_failure_picture()
         return result
+
+    def _callTestMethod(self, method):
+        try:
+            super()._callTestMethod(method)
+        except unittest.SkipTest:
+            raise
+        except Exception:
+            # Before tearDown, which closes what the test had open: a prompt
+            # that a test waited for is gone after it.
+            self.keep_failure_picture()
+            raise
+
+    def failure_picture(self):
+        return self.browser.root / f'{self._testMethodName}.png'
+
+    def keep_failure_picture(self):
+        """The screen, kept with the log (ImageMagick's import, if installed)."""
+        if shutil.which('import'):
+            subprocess.run(['import', '-window', 'root', str(self.failure_picture())],
+                           env=self.browser.env(), check=False)
 
     def tearDown(self):
         fatal = self.browser.new_fatal_lines()
