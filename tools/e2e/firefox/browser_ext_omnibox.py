@@ -5,8 +5,9 @@ The add-ons' code is Firefox's, as it is. Keys and clicks are real ones.
 What differs from Firefox:
 - onInputChanged also fires with "" when the keyword becomes active. The test
   passes over it, and over the texts between two that it waits for.
-- Ctrl and a click opens a background tab, and Ctrl+Shift a foreground one.
-  Firefox has the two the other way round.
+- A suggestion opens in a new background tab with a middle click, and in a
+  new foreground tab with Alt+Enter. Firefox takes a click with Ctrl or
+  Ctrl+Shift, which Chromium's suggestions ignore.
 - An address bar that lost the focus keeps the keyword and the typed text. The
   test leaves the keyword before it types the next one.
 
@@ -60,7 +61,8 @@ class OmniboxApiTest(OmniboxTest):
     def suggestions(self, char, count):
         """waitForResult(): the texts of the suggestions, once there are `count`."""
         def found():
-            matches = self.matches(f'{KEYWORD} {char}')
+            # chrome://omnibox reports the keyword as the browser keeps it.
+            matches = self.matches(f'{KEYWORD.lower()} {char}')
             return matches and len(matches) >= count and [match['contents'] for match in matches]
         return wait_for(found, what=f'{count} suggestions')
 
@@ -169,9 +171,11 @@ class OmniboxApiTest(OmniboxTest):
         """testDisposition()."""
         char = self.start_input_session(extension)
         self.suggestions(char, suggestion_index + 1)
-        modifiers = {'currentTab': (), 'newForegroundTab': ('ctrl', 'shift'),
-                     'newBackgroundTab': ('ctrl',)}[expected_disposition]
-        self.click_suggestion(suggestion_index, *modifiers)
+        if expected_disposition == 'newForegroundTab':
+            self.browser.xdotool('key', *['Down'] * suggestion_index, 'alt+Return')
+        else:
+            button = {'currentTab': 1, 'newBackgroundTab': 2}[expected_disposition]
+            self.click_suggestion(suggestion_index, button)
         self.expect_event(extension, 'on-input-entered-fired', expected_text, expected_disposition)
 
     def check_suggestions(self, extension, test, suggestions):

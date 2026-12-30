@@ -3,7 +3,8 @@ toolkit/components/extensions/test/xpcshell/test_ext_service_worker_messaging.js
 
 The add-ons' code is Firefox's. The test API of extension_test_utils.py runs
 the add-on's sw.js from a worker of its own, fxtest-worker.js, so that is the
-sender's URL.
+sender's URL. The sender's id is runtime.id, which stays Chromium's ID of the
+add-on, not its manifest's (dubna's webextensions/README.md).
 
 Left out: the sender's contextId and envType, Gecko's own.
 """
@@ -29,6 +30,7 @@ class ServiceWorkerMessagingTest(FirefoxTest):
 
         page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
         extension.await_message('page-ready')
+        self.is_(page.eval('browser.runtime.id'), extension.id, 'runtime.id')
         extension.send_message(method)
         extension.await_message('page-done')
         self.browser.close_target(page)
@@ -53,7 +55,7 @@ class ServiceWorkerMessagingTest(FirefoxTest):
           const otherProps = sender;
           browser.test.assertDeepEq(
             {
-              id: "@test-messaging",
+              id: browser.runtime.id,
               origin: self.origin,
               url: browser.runtime.getURL("fxtest-worker.js"),
             },
@@ -80,7 +82,7 @@ class ServiceWorkerMessagingTest(FirefoxTest):
           const otherProps = port.sender;
           browser.test.assertDeepEq(
             {
-              id: "@test-messaging",
+              id: browser.runtime.id,
               origin: self.origin,
               url: browser.runtime.getURL("fxtest-worker.js"),
             },

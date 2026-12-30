@@ -28,9 +28,11 @@ from harness import Page, wait_for
 def close_page_action(test, extension):
     """closePageAction(): the add-on's popup closes. Its tab.html stays open."""
     def panels():
-        return [target for target in head_pageAction.popup_targets(test, extension)
-                if target['url'].endswith('/panel.html')]
-    for target in panels():
+        # Not head_pageAction.popup_targets(): it leaves out the sidebar's page,
+        # which panel.html is too. The sidebar isn't open yet.
+        return [target for target in test.browser.targets()
+                if target['url'] == f'chrome-extension://{extension.id}/panel.html']
+    for target in wait_for(panels, what="the add-on's popup"):
         test.browser.close_target(Page(target))
     wait_for(lambda: head_pageAction.popup_view(test) is None and not panels(),
              what="the add-on's popup to close")

@@ -6,8 +6,9 @@ waits for the popup's page and its bubble, and closeBrowserAction() closes the
 page (head_pageAction.await_extension_panel(),
 head_browserAction.close_browser_action()). Firefox's pref
 extensions.openPopupWithoutUserGesture.enabled is on by default and has no
-equal here: openPopup() needs no user gesture. test_02 fails on the harness's
-X11 display: it has no window manager, so no window there is ever minimized.
+equal here: openPopup() needs no user gesture. The port runs on Wayland
+(labwc): the harness's X11 display has no window manager, so no window there
+is ever minimized, as test_02's is.
 """
 
 from extension_test_utils import JS, FirefoxTest
@@ -28,6 +29,7 @@ MANIFEST = {
 
 
 class BrowserActionOpenPopupWindowIdTest(FirefoxTest):
+    wayland = True
 
     def test_01_browserAction_openPopup_window_inactive(self):
         # Test that browserAction.openPopup({windowId}) works with the current window,

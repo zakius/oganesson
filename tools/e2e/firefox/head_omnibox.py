@@ -36,17 +36,11 @@ class OmniboxTest(FirefoxTest):
         return sorted((view for view in self.browser.views('OmniboxResultView') if view.visible),
                       key=lambda view: view.bounds['y'])
 
-    def click_suggestion(self, index, *modifiers):
-        """promiseClickOnItem(): a real click on a row, with `modifiers` held."""
+    def click_suggestion(self, index, button=1):
+        """promiseClickOnItem(): a real click on a row."""
         row = self.browser.wait_settled(
             lambda: (self.suggestion_views()[index:] or [None])[0], what=f'suggestion {index}')
-        for modifier in modifiers:
-            self.browser.xdotool('keydown', modifier)
-        try:
-            self.browser.click_view(row)
-        finally:
-            for modifier in modifiers:
-                self.browser.xdotool('keyup', modifier)
+        self.browser.click_view(row, button)
 
 
 def type_text(test, text):
