@@ -644,7 +644,7 @@ class DnrWithoutWebrequestTest(FirefoxTest):
             files={'war.txt': 'war_ext_res', 'nonwar.txt': 'non_war_ext_res'})
         extension.startup()
         extension.await_finish()
-        ext_prefix = f'chrome-extension://{extension.id}'
+        ext_prefix = f'moz-extension://{extension.id}'
 
         # Request from origin in host_permissions, for web-accessible resource.
         self.is_(content_fetch(self, 'http://dummy/', 'http://redir/never_reached', {'method': 'post'}), {'status': 200, 'url': f'{ext_prefix}/war.txt?1', 'body': 'war_ext_res'}, 'Should have got redirect to web_accessible_resources (war.txt)')

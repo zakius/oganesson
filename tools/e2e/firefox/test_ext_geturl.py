@@ -214,9 +214,9 @@ class GeturlTest(FirefoxTest):
         self.assertEqual(data['text'], 'private')
         page = self.open_tab('http://example.com/data/file_sample.html')
         try:
-            for path in ('public.txt', 'private.txt'):
-                self.assertFalse(page.eval(
-                    f'fetch("{origin}/{path}").then(() => true, () => false)'))
+            for path, loads in (('public.txt', True), ('private.txt', False)):
+                self.assertEqual(page.eval(
+                    f'fetch("{origin}/{path}").then(() => true, () => false)'), loads, path)
         finally:
             self.browser.close_target(page)
         extension.unload()
@@ -330,15 +330,18 @@ class FirefoxResourceTest(FirefoxTest):
             measure = 'Array.from(document.querySelectorAll("span"), e => e.offsetWidth)'
             self.assertEqual(own.eval(measure), [37])
             page.eval(f'''(() => {{
-              const web = document.createElement("span");
-              web.style.content = "url({origin}/public.svg)";
-              document.body.append(web);
+              for (const name of ["private", "public"]) {{
+                const web = document.createElement("span");
+                web.style.content = `url({origin}/${{name}}.svg)`;
+                document.body.append(web);
+              }}
             }})()''')
-            wait_for(lambda: page.eval(measure)[:3] == [37, 37, 37],
-                     what='inline, style element and injected images')
-            # Force style resolution, then wait for the same public resource
-            # through its real address and a paint before checking the two
-            # blocked images. The success above can predate the page's write.
+            # The spans: three with the public image and one with the private
+            # one from the add-on, then the page's own private and public ones.
+            wait_for(lambda: [page.eval(measure)[i] for i in (0, 1, 2, 5)] == [37] * 4,
+                     what="inline, style element, injected and the page's own images")
+            # Give the two private images the time a public one takes to load
+            # and paint before checking that they stay blocked.
             page.call('Page.bringToFront')
             page.eval(f"""(async () => {{
               document.body.offsetWidth;
@@ -347,7 +350,7 @@ class FirefoxResourceTest(FirefoxTest):
               await control.decode();
               await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             }})()""")
-            self.assertNotIn(37, page.eval(measure)[3:])
+            self.assertNotIn(37, page.eval(measure)[3:5])
         finally:
             self.browser.close_target(own)
             self.browser.close_target(page)
