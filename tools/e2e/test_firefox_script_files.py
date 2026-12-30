@@ -38,11 +38,15 @@ REGISTER = r'''(async () => {
   }
   if (chrome.runtime.getManifest().manifest_version === 2) {
     await check("content", file => chrome.contentScripts.register({matches, js: [{file}]}));
+    await check("css", file => chrome.contentScripts.register({matches, css: [{file}]}));
     await check("legacy", file => chrome.userScripts.register({matches, js: [{file}]}));
   } else {
     await check("user", (file, id) => chrome.userScripts.register([{id, matches, js: [{file}]}]));
     await check("script", (file, id) =>
       chrome.scripting.registerContentScripts([{id, matches, js: [file]}]));
+    await check("userUpdate", file => chrome.userScripts.update([{id: "user0", js: [{file}]}]));
+    await check("cssUpdate", file =>
+      chrome.scripting.updateContentScripts([{id: "script0", css: [file]}]));
   }
   return results;
 })()'''
@@ -106,7 +110,9 @@ class ChromeScriptFilesTest(BrowserTest):
             # An accepted registration says nothing about access to the file.
             self.assertEqual(page.eval(REGISTER), {
                 'user': ['accepted', 'accepted', 'accepted'],
-                'script': ['accepted', 'accepted', 'accepted']})
+                'script': ['accepted', 'accepted', 'accepted'],
+                'userUpdate': ['accepted', 'accepted', 'accepted'],
+                'cssUpdate': ['accepted', 'accepted', 'accepted']})
         finally:
             self.browser.close_target(page)
 
