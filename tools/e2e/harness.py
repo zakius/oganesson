@@ -811,9 +811,7 @@ class Browser:
 
     def new_tab(self, url):
         # DevTools reads the query as parameters, unescaped, so a raw `&`
-        # would end the URL. An add-on's own moz-extension: address only opens
-        # at its real one.
-        url = re.sub('^moz-extension:', 'chrome-extension:', url)
+        # would end the URL.
         target = self._get('/json/new?' + urllib.parse.quote(url, safe=''), method='PUT')
         self._get(f'/json/activate/{target["id"]}')
         return Page(target)
