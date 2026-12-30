@@ -700,6 +700,8 @@ class FirefoxResourceTest(FirefoxTest):
               unparsed[0] = unparsed[0];
               el.attributeStyleMap.set("--assigned", unparsed);
               el.attributeStyleMap.set("--copied", new CSSUnparsedValue([...unparsed]));
+              el.attributeStyleMap.set("background", new CSSUnparsedValue([...unparsed]));
+              read.background = el.style.backgroundImage;
               read.assigned = el.style.getPropertyValue("--assigned");
               read.copied = el.style.getPropertyValue("--copied");
               el = document.createElement("i");
@@ -761,7 +763,7 @@ class FirefoxResourceTest(FirefoxTest):
             self.assertEqual(page.eval("""(() => {
               const el = document.getElementById("typed");
               const values = el.attributeStyleMap;
-              return [String(values.get("content")), String(values.get("--icon")),
+              return [el.style.backgroundImage, String(values.get("content")), String(values.get("--icon")),
                       values.get("--icon")[0], el.style.getPropertyValue("--assigned"),
                       el.style.getPropertyValue("--copied")].every(s => s.includes("chrome-extension://"));
             })()"""), True)
