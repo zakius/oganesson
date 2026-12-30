@@ -115,8 +115,11 @@ def frame_pixels(browser):
     """The screen's colours of the frame beside the tabs, where a theme's images
     show: at the left, in the middle and at the right of the window. An image
     two fifths as wide as the window reaches one of them at most."""
-    tab = max((view.bounds for view in browser.views('Tab') if view.visible),
-              key=lambda bounds: bounds['x'])
+    # views() leaves out a view that is replaced while it reads them, as the
+    # tabs' can be while a theme applies.
+    tabs = wait_for(lambda: [view.bounds for view in browser.views('Tab') if view.visible],
+                    what='the tabs')
+    tab = max(tabs, key=lambda bounds: bounds['x'])
     y = tab['y'] + tab['height'] // 2
     width = browser.wait_view('ContentsWebView').bounds['width']
     return [browser.pixel(x, y)
