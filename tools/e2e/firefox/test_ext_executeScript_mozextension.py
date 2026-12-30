@@ -250,12 +250,58 @@ class ExecuteScriptMozExtensionTest(MochitestTest):
         extension = self.load_extension(
             manifest={'permissions': ['scripting']}, background=SCRIPTING,
             files={'extpage.html': '<h1>TestExtPage</h1>',
-                   'content-script.js': 'browser.test.fail("Script executed on " + location);'})
+                   # At document_start the root element may not exist yet.
+                   'content-script.js': """
+                     document.addEventListener("DOMContentLoaded", () => {
+                       document.documentElement.dataset.injected = "yes";
+                     });
+                   """})
         extension.startup()
         url = extension.await_message('bgpage:script-registered')
         self.assertEqual(url, f'moz-extension://{extension.id}/extpage.html')
-        self.browser.close_target(self.open_tab(f'chrome-extension://{extension.id}/extpage.html'))
-        extension.unload()
+        page = self.open_tab(f'chrome-extension://{extension.id}/extpage.html')
+        try:
+            self.assertEqual(page.eval('document.querySelector("h1").textContent'), 'TestExtPage')
+            self.assertFalse(page.eval('document.documentElement.hasAttribute("data-injected")'))
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_extension_patterns_on_web_pages(self):
+        # Extra coverage for Chromium: an empty pattern set would match every
+        # site. A second script must still run on its ordinary web match.
+        extension = self.load_extension(
+            manifest={'permissions': ['scripting', 'https://example.com/*']},
+            background=JS(r"""async function background() {
+              const own = browser.runtime.getURL("*");
+              const web = "https://example.com/*";
+              const scripts = [
+                {id: "only", matches: ["moz-extension://*/*"], js: ["only.js"]},
+                {id: "mixed", matches: [own, web], excludeMatches: [own], js: ["mixed.js"]},
+              ];
+              await browser.scripting.registerContentScripts(
+                scripts.map(s => ({...s, runAt: "document_end"})));
+              const registered = await browser.scripting.getRegisteredContentScripts();
+              for (const script of scripts) {
+                const found = registered.find(s => s.id === script.id);
+                browser.test.assertDeepEq(script.matches, found.matches, "matches round trip");
+                if (script.excludeMatches) {
+                  browser.test.assertDeepEq(script.excludeMatches, found.excludeMatches,
+                                            "excluded patterns round trip");
+                }
+              }
+              browser.test.sendMessage("registered");
+            }"""),
+            files={'only.js': 'document.documentElement.dataset.only = "ran";',
+                   'mixed.js': 'document.documentElement.dataset.mixed = "ran";'})
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab(PAGE)
+        try:
+            self.assertEqual(page.eval('({...document.documentElement.dataset})'), {'mixed': 'ran'})
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
 
     def test_executeScript_manifestV2(self):
         self.execute(2)
