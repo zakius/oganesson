@@ -40,9 +40,14 @@ class SessionsRestoreTabTest(head.HttpsTest):
         first_tab = tab_at(URL)
         first_tab.wait_loaded('the first tab')
         extension.send_message('change-tab')
-        wait_for(lambda: first_tab.eval('location.href') == content_script_tab_url
-                 and first_tab.eval('document.readyState') == 'complete',
-                 what='the changed address')
+
+        def changed():
+            try:
+                return first_tab.eval('[location.href, document.readyState]') == [
+                    content_script_tab_url, 'complete']
+            except RuntimeError:  # the context of the page that goes away
+                return False
+        wait_for(changed, what='the changed address')
         self.browser.close_target(first_tab)
 
         self.browser.key('ctrl+shift+t')
