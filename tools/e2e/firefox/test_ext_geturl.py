@@ -697,6 +697,11 @@ class FirefoxResourceTest(FirefoxTest):
               read.unparsed = String(unparsed);
               read.segment = unparsed[0];
               read.iterated = [...unparsed].join("");
+              unparsed[0] = unparsed[0];
+              el.attributeStyleMap.set("--assigned", unparsed);
+              el.attributeStyleMap.set("--copied", new CSSUnparsedValue([...unparsed]));
+              read.assigned = el.style.getPropertyValue("--assigned");
+              read.copied = el.style.getPropertyValue("--copied");
               el = document.createElement("i");
               el.attributeStyleMap.set("background", image);
               read.typedShorthand = el.style.backgroundImage;
@@ -754,9 +759,11 @@ class FirefoxResourceTest(FirefoxTest):
             for name, value in read.items():
                 self.assertIn(url, value, name)
             self.assertEqual(page.eval("""(() => {
-              const values = document.getElementById("typed").attributeStyleMap;
+              const el = document.getElementById("typed");
+              const values = el.attributeStyleMap;
               return [String(values.get("content")), String(values.get("--icon")),
-                      values.get("--icon")[0]].every(s => s.includes("chrome-extension://"));
+                      values.get("--icon")[0], el.style.getPropertyValue("--assigned"),
+                      el.style.getPropertyValue("--copied")].every(s => s.includes("chrome-extension://"));
             })()"""), True)
             narrow = '''Array.from(document.querySelectorAll("[id]"))
                 .filter(el => el.offsetWidth !== 37 && el.id !== "rule").map(el => el.id)'''
