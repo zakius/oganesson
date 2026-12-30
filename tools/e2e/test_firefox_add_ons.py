@@ -2716,11 +2716,17 @@ class FirefoxThemeIncognitoTest(FirefoxThemeTest):
                 .then(theme => theme.colors.toolbar)''') == background.eval(
                     f'browser.theme.getCurrent({window}).then(theme => theme.colors.toolbar)'),
                      what="the regular window's theme")
-            background.eval('browser.windows.create({incognito: true}).then(() => true)')
             if allowed:
+                background.eval('browser.windows.create({incognito: true}).then(() => true)')
                 wait_for(lambda: background.eval(
                     'browser.windows.getLastFocused().then(window => window.incognito)'),
                     what='the incognito window')
+            else:
+                # Its own windows.create() is refused: the user opens it.
+                windows = len(self.browser.views('BrowserView'))
+                self.browser.key('ctrl+shift+n')
+                wait_for(lambda: len(self.browser.views('BrowserView')) > windows,
+                         what='the incognito window')
             background.eval('self.updates.length = 0')
             self.set_color_scheme(settings, 'kDark')
             regular = f'browser.theme.getCurrent({window})'
