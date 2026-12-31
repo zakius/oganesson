@@ -21,13 +21,13 @@ DIALOG = f"({FIND})('settings-import-data-dialog')"
 PAGE_URL = 'https://example.org/imported'
 
 
-def png(rgb):
-    """A 16x16 PNG of one colour."""
+def png(rgb, size=16):
+    """A square PNG of one colour."""
     def chunk(kind, data):
         return (struct.pack('>I', len(data)) + kind + data
                 + struct.pack('>I', zlib.crc32(kind + data)))
-    rows = b''.join(b'\0' + bytes(rgb) * 16 for _ in range(16))
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 16, 16, 8, 2, 0, 0, 0))
+    rows = b''.join(b'\0' + bytes(rgb) * size for _ in range(size))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
