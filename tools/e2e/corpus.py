@@ -191,8 +191,12 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
 # then reads the cart's markup without checking that the page has it, so it
 # throws on the runner's page in every browser; whether that falls inside the
 # smoke check depends on how fast Steam answers.
+# ColorfulTabs asks for each tab that changes and reads the answer without
+# checking that there is one, so it throws in every browser when the tab has
+# closed meanwhile, as the runner's do.
 OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
-              '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'"}
+              '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'",
+              '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'"}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
