@@ -19,11 +19,14 @@ from test_importer import png
 FOO_BAR = (0, 0, 255)
 BAZ_QUUX = (255, 0, 0)
 DEFAULT = (0, 192, 0)
+SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+       b'<rect width="24" height="24" fill="#c000c0"/></svg>')
 
 
 class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
     hosts = ('example.com',)
-    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(FOO_BAR))}
+    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(FOO_BAR)),
+              '/icon.svg': (200, {'Content-Type': 'image/svg+xml'}, SVG)}
 
     # Test that an error is thrown when providing invalid icon sizes
     def test_01_invalid_icon_sizes(self):
@@ -258,11 +261,13 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
         extension.startup()
         extension.await_message('ready')
 
-        colours = {'default': DEFAULT, 'other site': FOO_BAR, 'large': BAZ_QUUX}
+        colours = {'default': DEFAULT, 'other site': FOO_BAR, 'large': BAZ_QUUX,
+                   'svg': (192, 0, 192)}
         icon = 'http://example.com/icon.png'
         for path, expected in ((icon, 'other site'), ('large.png', 'large'),
                                ({'38': icon}, 'other site'), ({'512': 'large.png'}, 'large'),
-                               ({'16': icon, '32': icon}, 'other site')):
+                               ({'16': icon, '32': icon}, 'other site'),
+                               ('http://example.com/icon.svg', 'svg')):
             extension.send_message(path)
             extension.await_message('set')
             self.is_(head.action_button_state(self, colours)['icon'], expected,
@@ -272,3 +277,19 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
                      f'page action image for {path}')
 
         extension.unload()
+
+    def test_07_no_declarative_content(self):
+        """Not Firefox's: declarativeContent.SetIcon loads its image with
+        setIcon()'s code and gives the extension an object with the pixels, so
+        an add-on that had it could read another site's image."""
+        for key in ('permissions', 'optional_permissions'):
+            extension = self.load_extension(
+                manifest={key: ['declarativeContent'], 'browser_action': {}},
+                background=JS('''async function () {
+      await browser.permissions.request({ permissions: ["declarativeContent"] }).catch(() => {});
+      browser.test.assertEq(undefined, chrome.declarativeContent, "no declarativeContent");
+      browser.test.notifyPass("no declarativeContent");
+    }'''))
+            extension.startup()
+            extension.await_finish('no declarativeContent')
+            extension.unload()

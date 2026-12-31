@@ -257,6 +257,8 @@ class CountsTest(unittest.TestCase):
         self.assertFalse(corpus.counts(
             'Uncaught (in promise) Error: Content script with id "a" is already registered.',
             'a' * 32, {}))
+        self.assertTrue(corpus.counts(
+            'Uncaught Error: The menu "a" is already registered.', 'a' * 32, {}))
         error = 'Uncaught (in promise) Error: No such native application a'
         self.assertFalse(corpus.counts(error, 'a' * 32, {'permissions': ['nativeMessaging']}))
         self.assertTrue(corpus.counts(error, 'a' * 32, {}))

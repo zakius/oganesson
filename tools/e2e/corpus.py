@@ -181,7 +181,8 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
                'Missing host permission for the tab',
-               '" is already registered.', "reading 'showEagleNotOpenedDialog'")
+               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
+REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered')
 # The same for one add-on, as its text is too common to let off for all.
 # LibRedirect's popup reads the service of the active tab's page without
 # checking that there is one, so it throws in every browser on a page of no
@@ -235,6 +236,7 @@ def counts(message, extension, manifest):
         manifest.get('optional_permissions') or [])
     own = OWN_ERRORS.get(gecko_id(manifest))
     return ('Uncaught' in message and not any(text in message for text in RACES + FIREFOX_TOO)
+            and not REGISTERED_TWICE.search(message)
             and not (other_page and other_page[1] != extension)
             and not (native and any(text in message for text in NATIVE_HOST_GONE))
             and not (own and own in message))
