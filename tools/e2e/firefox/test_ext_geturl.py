@@ -811,6 +811,35 @@ class FirefoxResourceTest(FirefoxTest):
             self.browser.close_target(page)
             extension.unload()
 
+    def test_elements_of_a_removed_frame(self):
+        # Their document has no window left whose origin could be asked.
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            self.assertTrue(page.eval('''(() => {
+              for (const url of ["/a", "moz-extension://abcdefghijklmnopabcdefghijklmnop/a"]) {
+                const frame = document.createElement("iframe");
+                document.body.append(frame);
+                const inner = frame.contentDocument;
+                inner.body.innerHTML = "<style>p {}</style><img><iframe></iframe><script></script>";
+                const {sheet} = inner.querySelector("style");
+                const [image, nested, script, base] =
+                    ["img", "iframe", "script", "base"].map(name => inner.createElement(name));
+                frame.remove();
+                sheet.insertRule(`@import url("${url}")`);
+                image.src = url;
+                nested.allow = "fullscreen";
+                nested.src = url;
+                script.type = "module";
+                script.src = url;
+                base.href = url;
+                inner.head.append(image, nested, script, base);
+                [image.currentSrc, sheet.href, inner.baseURI];
+              }
+              return true;
+            })()'''))
+        finally:
+            self.browser.close_target(page)
+
     def test_own_page_with_a_base_and_blobs(self):
         extension = self.load_extension(files={
             'page.html': '<!doctype html><head></head><body>', 'public.svg': self.image,
