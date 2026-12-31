@@ -27,9 +27,8 @@ class GeolocationTest(FirefoxTest):
         extension.await_message('ready')
         if tab:
             page = self.browser.page(f'chrome-extension://{extension.id}/tab.html')
-            self.browser.browser_call('Browser.setPermission', permission={'name': 'geolocation'},
-                                      setting='granted', origin=f'chrome-extension://{extension.id}')
-            self.addCleanup(self.browser.browser_call, 'Browser.resetPermissions')
+            page.call('Browser.setPermission', permission={'name': 'geolocation'},
+                      setting='granted', origin=f'chrome-extension://{extension.id}')
         else:
             page = self.browser.extension_background(extension.id)
         try:

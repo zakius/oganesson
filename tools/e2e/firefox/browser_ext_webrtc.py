@@ -12,9 +12,11 @@ class WebRTCTest(FirefoxTest):
     browser_args = (*FirefoxTest.browser_args, '--use-fake-device-for-media-stream')
 
     def grant(self, extension):
-        self.browser.browser_call('Browser.setPermission', permission={'name': 'audioCapture'},
-                                  setting='granted', origin=f'chrome-extension://{extension.id}')
-        self.addCleanup(self.browser.browser_call, 'Browser.resetPermissions')
+        # Closing the DevTools session also revokes its grants.
+        page = self.browser.extension_background(extension.id)
+        self.addCleanup(page.close)
+        page.call('Browser.setPermission', permission={'name': 'microphone'},
+                  setting='granted', origin=f'chrome-extension://{extension.id}')
 
     def test_background_request(self):
         extension = self.load_extension(background=JS('''async function () {

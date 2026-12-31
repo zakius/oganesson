@@ -13,7 +13,8 @@ from firefox.head_storage_managed import managed_extension
 ID = 'test-storage-managed@mozilla.com'
 DATA = {'null': None, 'str': 'hello', 'obj': {'a': [2, 3], 'b': True}}
 PROPERTIES = {
-    'null': {'type': 'null'},
+    # No null type in Chromium's schema. Supply the null value anyway.
+    'null': {'type': 'string'},
     'str': {'type': 'string'},
     'obj': {'type': 'object', 'properties': {
         'a': {'type': 'array', 'items': {'type': 'integer'}},

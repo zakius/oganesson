@@ -26,6 +26,9 @@ class BrowsingDataPasswordsTest(FirefoxTest):
             page.eval("chrome.passwordsPrivate.addPassword({"
                       f"url: '{host}/', username: 'username', password: 'password', "
                       "note: '', useAccountStore: false})")
+        wait_for(lambda: page.eval('chrome.passwordsPrivate.getSavedPasswordList().then(logins => '
+                                   'logins.flatMap(login => login.affiliatedDomains).length)') == 3,
+                 what='all three saved logins')
         self.browser.quit()
         reference = int(time.time() * 1000)
         try:

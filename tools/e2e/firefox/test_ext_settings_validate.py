@@ -33,9 +33,12 @@ class SettingsValidateTest(FirefoxTest):
 
     def test_settings_validated(self):
         extension = self.install()
+        # Persist the installed location while the manifest is still there.
+        self.restart_from_profile()
         self.browser.quit()
         extension.folder.rename(extension.folder.with_suffix('.removed'))
         self.extensions.remove(extension)
+        self.permanent.remove(extension.folder)
         self.restart_from_profile()
         self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
 

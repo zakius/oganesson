@@ -44,7 +44,7 @@ class ContentScriptCanvasTest(MochitestTest):
         first.unload()
         second.unload()
         self.assertEqual(error, 'error')
-        self.is_(success, 'success', f'Canvas with <all_urls>: {value}')
+        self.assertEqual(success, 'success', f'Canvas with <all_urls>: {value}')
         return value, message
 
     def test_draw_window(self):

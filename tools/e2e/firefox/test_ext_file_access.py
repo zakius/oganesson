@@ -174,7 +174,9 @@ class FileAccessTest(FirefoxTest):
         path = self.browser.root / 'file_do_load_script_subresource.html'
         path.write_text('<!DOCTYPE html><body><script src="http://example.net/intercept_by_webRequest.js"></script>')
         page = self.open_tab(path.as_uri())
-        self.addCleanup(self.browser.close_target, page)
-        extension.await_message('webRequest_redirect_completed', timeout=10)
+        try:
+            extension.await_message('webRequest_redirect_completed', timeout=10)
+        finally:
+            self.browser.close_target(page)
         extension.unload()
         other.unload()

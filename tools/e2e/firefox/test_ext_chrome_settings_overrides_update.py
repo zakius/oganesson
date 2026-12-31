@@ -52,14 +52,18 @@ class SettingsOverridesUpdateTest(UpdateTest):
         return extension
 
     def upgrade(self, extension, overrides):
-        self.serve_xpi('/update.xpi', self.package('2.0', overrides).files)
+        files = self.package('2.0', overrides).files
+        self.serve_xpi('/update.xpi', files)
         self.updates.routes['/test_update.json'] = (
             200, {'Content-Type': 'application/json'}, json.dumps({
                 'addons': {self.identifier: {'updates': [{
                     'version': '2.0', 'update_link': 'https://example.com/update.xpi',
                 }]}},
             }).encode())
+        self.updates.requests.clear()
         self.check_for_updates(extension)
+        wait_for(lambda: '/update.xpi' in self.updates.requests, timeout=10,
+                 what='the update download')
         wait_for(lambda: self.version(extension) == '2.0', interval=1, timeout=30,
                  what='The updated addon to have the expected version')
         self.check(not buttons(self, KEEP_HOME), 'Should not prompt on update')
