@@ -5440,6 +5440,7 @@ class FirefoxProxyDetailsTest(BrowserTest):
                 self.assertEqual(details['type'], kind)
                 self.assertEqual(details['method'], method)
                 self.assertEqual(details['thirdParty'], third_party)
+                self.assertEqual(details['urlClassification'], {'firstParty': [], 'thirdParty': []})
                 self.assertEqual(details['tabId'], tab)
                 self.assertEqual(details['frameId'], 0)
                 self.assertEqual(details['cookieStoreId'], 'firefox-container-2')
