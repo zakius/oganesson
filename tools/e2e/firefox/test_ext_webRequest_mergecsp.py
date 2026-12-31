@@ -3,8 +3,7 @@ toolkit/components/extensions/test/xpcshell/test_ext_webRequest_mergecsp.js.
 
 The add-on's code is Firefox's, as it is.
 
-Left out: the cases with a Manifest V3 add-on, which has no blocking listeners
-here (dubna#66), and cspJSON, Gecko's list of a document's policies.
+Left out: cspJSON, Gecko's list of a document's policies.
 
 A difference kept on purpose: when one add-on sets a policy and another removes
 the page's, the first add-on's stays. In Firefox it depends on the order of the
@@ -61,7 +60,13 @@ BACKGROUND = JS(r'''function background() {
       ["blocking", "responseHeaders"]
     );
   }''')
-MANIFEST = {'permissions': ['webRequest', 'webRequestBlocking', '*://example.net/*']}
+MV2 = {'permissions': ['webRequest', 'webRequestBlocking', '*://example.net/*']}
+MV3 = {
+    'manifest_version': 3,
+    'permissions': ['webRequest', 'webRequestBlocking'],
+    'host_permissions': ['*://example.net/*'],
+    'granted_host_permissions': True,
+}
 
 
 class WebRequestMergeCspTest(FirefoxTest):
@@ -73,12 +78,12 @@ class WebRequestMergeCspTest(FirefoxTest):
         '/data/file_image_good.svg': IMAGE,
     }
 
-    def check_cases(self, cases):
-        """test_csp() for each case: the site's policy, the first and the second
+    def check_cases(self, cases, manifests=(MV2, MV2)):
+        """test_csp() for each case, with an add-on of each manifest: the site's policy, the first and the second
         add-on's ('' removes the page's, None leaves it), and whether the first
         party's image, the third party's, and each one's script load."""
-        extensions = [self.load_extension(manifest=MANIFEST, background=BACKGROUND)
-                      for _ in range(2)]
+        extensions = [self.load_extension(manifest=manifest, background=BACKGROUND)
+                      for manifest in manifests]
         for extension in extensions:
             extension.startup()
         for site_csp, *csps, expected in cases:
@@ -101,14 +106,17 @@ class WebRequestMergeCspTest(FirefoxTest):
             extension.unload()
 
     def test_01_webRequest_mergecsp(self):
-        self.check_cases([
+        cases = [
             ('default-src *', "script-src 'none'", None, [True, True, False, False]),
             (None, "script-src 'none'", None, [True, True, False, False]),
             ('default-src *', "script-src 'none'", "img-src 'none'", [False] * 4),
             (None, "script-src 'none'", "img-src 'none'", [False] * 4),
             ('default-src *', 'img-src example.com', 'img-src example.org',
              [False, False, True, True]),
-        ])
+        ]
+        for manifests in ((MV2, MV2), (MV3, MV3), (MV3, MV2), (MV2, MV3)):
+            with self.subTest(versions=[manifest.get('manifest_version', 2) for manifest in manifests]):
+                self.check_cases(cases, manifests)
 
     def test_02_remove_and_replace_csp_mv2(self):
         self.check_cases([
@@ -123,3 +131,14 @@ class WebRequestMergeCspTest(FirefoxTest):
             # CSP replaced, CSP removed. Port: Firefox loads the first image too.
             ("default-src 'none'", 'img-src example.com', '', [False, True, True, True]),
         ])
+
+    def test_03_remove_and_replace_csp_mv3(self):
+        """A Manifest V3 add-on can't remove or replace the site's policy."""
+        self.check_cases([
+            ("img-src 'self'", '', 'img-src example.com', [False, False, True, True]),
+            ("default-src 'none'", '', 'img-src example.com', [False] * 4),
+            ("default-src 'none'", 'img-src example.com', None, [False] * 4),
+            ("default-src 'none'", 'img-src example.com', '', [False] * 4),
+            # But it makes it stricter.
+            ('default-src *', "default-src 'none'", None, [False] * 4),
+        ], (MV3, MV3))

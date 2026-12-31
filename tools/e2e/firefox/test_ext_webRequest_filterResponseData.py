@@ -7,9 +7,7 @@ path, not its query, so each target of a redirect has a path of its own.
 
 Left out: the prefs of Firefox's bytecode cache in
 test_08_alternate_cached_data, whose filters may also get the error "Channel is
-delivering cached alt-data" in Firefox; here they always get the script. And the
-Manifest V3 half of test_09_webRequestFilterResponse_permission: a Manifest V3
-add-on has no webRequestBlocking here yet."""
+delivering cached alt-data" in Firefox; here they always get the script."""
 
 import gzip
 import json
@@ -509,10 +507,7 @@ class WebRequestFilterResponseDataTest(FirefoxTest):
         extension.unload()
 
     def test_09_webRequestFilterResponse_permission(self):
-        # Verify MV2 extension does not require webRequestFilterResponse permission.
-        extension = self.load_extension(
-            manifest={'manifest_version': 2, 'permissions': FILTER_PERMISSIONS},
-            background=JS(r'''function background() {
+        background = JS(r'''function background() {
     browser.test.onMessage.addListener(async (msg, ...args) => {
       if (msg !== "testFilterResponseData") {
         browser.test.fail(`Unexpected test message: ${msg}`);
@@ -538,8 +533,17 @@ class WebRequestFilterResponseDataTest(FirefoxTest):
 
       browser.test.notifyPass();
     });
-  }'''))
-        extension.startup()
-        extension.send_message('testFilterResponseData', {'expectMissingPermissionError': False})
-        extension.await_finish()
-        extension.unload()
+  }''')
+        # Only a Manifest V3 add-on needs webRequestFilterResponse.
+        for version, permissions, missing in (
+                (2, FILTER_PERMISSIONS, False),
+                (3, FILTER_PERMISSIONS, True),
+                (3, [*FILTER_PERMISSIONS, 'webRequestFilterResponse'], False)):
+            with self.subTest(manifest_version=version, permissions=permissions):
+                extension = self.load_extension(
+                    manifest={'manifest_version': version, 'permissions': permissions},
+                    background=background)
+                extension.startup()
+                extension.send_message('testFilterResponseData', {'expectMissingPermissionError': missing})
+                extension.await_finish()
+                extension.unload()

@@ -1,11 +1,8 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_webRequest_restrictedHeaders.js.
 
-The add-on's code is Firefox's, as it is. Firefox doesn't let a Manifest V3
-add-on change the response headers below, and lets a Manifest V2 one. Here no
-Manifest V3 add-on changes a response header with webRequest, because this
-browser has no blocking listeners there, so the port keeps the Manifest V2
-add-on and leaves the Manifest V3 one out of each task."""
+The add-ons' code is Firefox's, as it is. Firefox doesn't let a Manifest V3
+add-on change the response headers below, and lets a Manifest V2 one."""
 
 from urllib.parse import urlencode
 
@@ -71,35 +68,54 @@ BACKGROUND = JS(r'''function background() {
     browser.test.sendMessage("bgpage:ready");
   }''')
 
-# The header, the site's value and the add-on's.
+# The header, the site's value, and the first and the second add-on's.
 CASES = (
-    ('cross-origin-embedder-policy', 'require-corp', 'unsafe-none'),
-    ('cross-origin-opener-policy', 'same-origin', 'unsafe-none'),
-    ('cross-origin-resource-policy', 'same-origin', 'cross-origin'),
-    ('x-frame-options', 'deny', 'allow-from=http://example.com'),
-    ('access-control-allow-credentials', 'true', 'false'),
-    ('access-control-allow-methods', '*', 'GET'),
+    ('cross-origin-embedder-policy', 'require-corp', 'credentialless', 'unsafe-none'),
+    ('cross-origin-opener-policy', 'same-origin', 'same-origin-allow-popups', 'unsafe-none'),
+    ('cross-origin-resource-policy', 'same-origin', 'same-site', 'cross-origin'),
+    ('x-frame-options', 'deny', 'sameorigin', 'allow-from=http://example.com'),
+    ('access-control-allow-credentials', 'true', 'false', 'false'),
+    ('access-control-allow-methods', '*', '', 'GET'),
 )
+
+
+MV2 = {'permissions': ['webRequest', 'webRequestBlocking', '*://example.net/test/*']}
+MV3 = {
+    'manifest_version': 3,
+    'permissions': ['webRequest', 'webRequestBlocking'],
+    'host_permissions': ['*://example.net/test/*'],
+    'granted_host_permissions': True,
+}
 
 
 class WebRequestRestrictedHeadersTest(FirefoxTest):
     hosts = ('example.net',)
     routes = {'/': (200, {'Content-Type': 'text/html'}, b'')}
 
+    def check(self, name, site_value, changes, expected):
+        """`changes`: each add-on's manifest and its value for the header."""
+        extensions = []
+        for manifest, value in changes:
+            extension = self.load_extension(manifest=manifest, background=BACKGROUND)
+            extension.startup()
+            extension.await_message('bgpage:ready')
+            extension.send_message('header-to-set', {'name': name, 'value': value})
+            extension.await_message('header-to-set:done')
+            extensions.append(extension)
+        self.server.routes['/test/response-header'] = (200, {name: site_value} if site_value else {}, b'')
+        query = '?' + urlencode({'name': name, 'value': site_value}) if site_value else ''
+        content_fetch(self, 'http://example.net/', f'http://example.net/test/response-header{query}')
+        for extension in extensions:
+            self.assertEqual(extension.await_message('on-completed:response-headers'),
+                             [{'name': name, 'value': expected}] if expected else [])
+        for extension in extensions:
+            extension.unload()
+
     def test_01_changes_to_restricted_response_headers(self):
-        extension = self.load_extension(
-            manifest={'permissions': ['webRequest', 'webRequestBlocking', '*://example.net/test/*']},
-            background=BACKGROUND)
-        extension.startup()
-        extension.await_message('bgpage:ready')
-        for name, site_value, value in CASES:
-            with self.subTest(header=name):
-                self.server.routes['/test/response-header'] = (200, {name: site_value}, b'')
-                extension.send_message('header-to-set', {'name': name, 'value': value})
-                extension.await_message('header-to-set:done')
-                query = urlencode({'name': name, 'value': site_value})
-                content_fetch(self, 'http://example.net/',
-                              f'http://example.net/test/response-header?{query}')
-                self.assertEqual(extension.await_message('on-completed:response-headers'),
-                                 [{'name': name, 'value': value}])
-        extension.unload()
+        for name, site_value, first, second in CASES:
+            with self.subTest('A Manifest V3 add-on changes the header', header=name):
+                self.check(name, site_value, [(MV3, first)], site_value)
+            with self.subTest('A Manifest V3 add-on adds the header', header=name):
+                self.check(name, None, [(MV3, first)], None)
+            with self.subTest('A Manifest V2 add-on changes it too', header=name):
+                self.check(name, site_value, [(MV3, first), (MV2, second)], second)

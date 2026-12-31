@@ -19,14 +19,21 @@ class WebRequestGetSecurityInfoTest(MochitestTest):
     valid_certificate = True
 
     def test_01_getSecurityInfo(self):
+        self.check_security_info({
+            'permissions': ['webRequest', 'webRequestBlocking', '*://example.org/*'],
+        })
+
+    def test_01_getSecurityInfo_mv3(self):
+        """Not in Firefox's test."""
+        self.check_security_info({
+            'manifest_version': 3,
+            'permissions': ['webRequest', 'webRequestBlocking'],
+            'host_permissions': ['*://example.org/*'],
+        })
+
+    def check_security_info(self, manifest):
         extension = self.load_extension(
-            manifest={
-                'permissions': [
-                    'webRequest',
-                    'webRequestBlocking',
-                    '*://example.org/*',
-                ],
-            },
+            manifest=manifest,
             background=JS(r'''async function background() {
       const url = "https://example.org/tests/toolkit/components/extensions/test/mochitest/file_sample.html";
 

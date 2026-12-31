@@ -58,7 +58,7 @@ def redirect(url, headers=None):
 
 def set_cookies(value):
     """Cookies with `value`, one for each of SameSite's kinds."""
-    return (200, {**HTML, 'Set-Cookie': [f'none={value}; SameSite=None; Secure',
+    return (200, {**HTML, 'Set-Cookie': [f'none={value}; SameSite=None; Secure', f'plain={value}',
                                          f'lax={value}; SameSite=Lax',
                                          f'strict={value}; SameSite=Strict']}, b'')
 
@@ -76,6 +76,7 @@ class RequestsTest(FirefoxTest):
         '/policy': (200, {**HTML, 'Content-Security-Policy': "connect-src 'self'"},
                     b'<!DOCTYPE html><body>page'),
         '/frame': (200, HTML, b'<!DOCTYPE html><iframe src="http://page.test/page"></iframe>'),
+        '/to-page': redirect('http://page.test/echo'),
         '/set-normal': set_cookies('normal'),
         '/set-private': set_cookies('private'),
         '/set-container': set_cookies('container'),
@@ -86,6 +87,9 @@ class RequestsTest(FirefoxTest):
         '/to-allowed': redirect('http://allowed.test/echo'),
         '/to-other': redirect('http://other.test/other'),
         '/other': echo,
+        '/cached': lambda headers: (200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*',
+                                          'Cache-Control': 'max-age=600'},
+                                    headers.get('Cookie', '').encode()),
         '/cors-to-allowed': redirect('http://allowed.test/echo', CORS),
     }
 
@@ -192,11 +196,18 @@ class ContentScriptRequestsTest(RequestsTest):
             self.assertIn(url, bodies)
         self.assertNotIn('secret', str(bodies))
 
-    def test_blocked_cookies(self):
-        """This browser blocks the cookies of other sites, here too."""
+
+class BlockedCookiesTest(RequestsTest):
+    """The user's own block of a site's cookies holds."""
+
+    # Blocked on page.test alone, so that the site can set them in a tab.
+    prefs = {'profile': {'content_settings': {'exceptions': {'cookies': {
+        '[*.]allowed.test,[*.]page.test': {'setting': 2}}}}}}
+
+    def test_blocked_site(self):
         self.add_on().startup()
         page = self.open_tab('http://allowed.test/set-normal')
-        self.assertEqual(page.eval('document.cookie.includes("none=normal")'), True)
+        self.assertIn('none=normal', page.eval('document.cookie'))
         self.assert_allowed(self.open_page(), credentials='include')
 
 
@@ -415,13 +426,9 @@ class BlockedHostTest(RequestsTest):
 
 
 class RequestCookiesTest(RequestsTest):
-    """The requests have the cookies of the page's own store: SameSite=None's
-    alone, as the page is of another site."""
-
-    # The user allows other sites' cookies on page.test. A private window blocks
-    # them everywhere else, whatever the setting.
-    prefs = {'profile': {'content_settings': {'exceptions': {'cookies': {
-        '*,[*.]page.test': {'setting': 1}}}}}}
+    """The requests have the cookies of the page's own store, as in Firefox:
+    SameSite=None's and those without SameSite, though this browser blocks other
+    sites' cookies in the page's own requests."""
 
     def echoed(self, page, **ask):
         return self.ask(page, 'http://allowed.test/echo', **ask)['text']
@@ -437,14 +444,24 @@ class RequestCookiesTest(RequestsTest):
         self.add_on().startup()
         page = self.open_tab('http://page.test/page')
         self.visit(page, '/set-normal')
-        self.assertEqual(self.echoed(page), 'none=normal')
-        self.assertEqual(self.echoed(page, how='xhr'), 'none=normal')
-        self.assertEqual(self.echoed(page, credentials='include'), 'none=normal')
+        for ask in ({}, {'credentials': 'include'}, {'how': 'xhr'}):
+            self.assertEqual(self.echoed(page, **ask), 'none=normal; plain=normal', ask)
         self.assertEqual(self.echoed(page, credentials='omit'), '')
         # A redirect to a host without permission sends it none.
+        self.load_url(page, 'http://other.test/set-normal')
+        self.load_url(page, 'http://page.test/page')
+        self.wait_ready(page)
         self.server.headers.pop('/other', None)
-        self.assert_refused(page, 'http://allowed.test/to-other')
+        self.assert_refused(page, 'http://allowed.test/to-other', credentials='include')
         self.assertNotIn('Cookie', self.server.headers['/other'])
+        # Nor does the page's own request, and the page can't read from the HTTP
+        # cache what the content script got.
+        page.eval(answers('page'))
+        self.ask(page, 'http://allowed.test/echo', name='page', mode='no-cors', credentials='include')
+        self.assertNotIn('Cookie', self.server.headers['/echo'])
+        url = 'http://allowed.test/cached'
+        self.assertEqual(self.ask(page, url)['text'], 'none=normal; plain=normal')
+        self.assertEqual(self.ask(page, url, name='page')['text'], '')
 
     def test_02_other_stores(self):
         """A private window and a container have cookies of their own. The
@@ -470,19 +487,37 @@ class RequestCookiesTest(RequestsTest):
         self.wait_ready(contained)
         self.assertEqual(self.echoed(contained), '')
         self.visit(contained, '/set-container')
-        self.assertEqual(self.echoed(contained), 'none=container')
+        self.assertEqual(self.echoed(contained), 'none=container; plain=container')
 
         private = head.open_private_window(self)
         self.load_url(private, 'http://page.test/page')
         self.wait_ready(private)
         self.assertEqual(self.echoed(private), '')
         self.visit(private, '/set-private')
-        self.assertEqual(self.echoed(private), 'none=private')
-        self.assertEqual(self.echoed(private, how='xhr'), 'none=private')
+        self.assertEqual(self.echoed(private), 'none=private; plain=private')
+        self.assertEqual(self.echoed(private, how='xhr'), 'none=private; plain=private')
 
-        self.assertEqual(self.echoed(contained), 'none=container')
-        self.assertEqual(self.echoed(self.open_page()), 'none=normal')
+        self.assertEqual(self.echoed(contained), 'none=container; plain=container')
+        self.assertEqual(self.echoed(self.open_page()), 'none=normal; plain=normal')
         head.close_window(self, head.window_of(self, private))
+
+    def test_03_own_site_in_another_sites_frame(self):
+        """There a script has all the cookies of its frame's own site, as in
+        Firefox, unless another site redirects to it. The frame's page has none."""
+        self.add_on(permissions=['http://allowed.test/*', 'http://page.test/*']).startup()
+        page = self.open_tab('http://page.test/set-normal')
+        self.load_url(page, 'http://other.test/frame')
+        frame = self.browser.page('page.test/page')
+        self.addCleanup(frame.close)
+        self.wait_ready(frame)
+        self.assertEqual(self.ask(frame, 'http://page.test/echo')['text'],
+                         'none=normal; plain=normal; lax=normal; strict=normal')
+        self.assertEqual(self.ask(frame, 'http://allowed.test/to-page')['text'],
+                         'none=normal; plain=normal')
+        self.assertEqual(frame.eval('fetch("/echo").then(response => response.text())'), '')
+        self.assertEqual(self.ask(frame, 'http://page.test/cached')['text'],
+                         'none=normal; plain=normal; lax=normal; strict=normal')
+        self.assertEqual(frame.eval('fetch("/cached", {cache: "force-cache"}).then(response => response.text())'), '')
 
 
 if __name__ == '__main__':
