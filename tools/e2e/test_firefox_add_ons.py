@@ -14863,6 +14863,40 @@ class FirefoxPrivateTabTest(FirefoxTest):
         extension.unload()
         self.assertEqual(self.private_tabs(extension), [])
 
+    def test_port_outlives_the_private_windows(self):
+        """A website's port to the add-on, opened while a private window was
+        open, still works after the last one has closed, and closes safely."""
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'],
+                                           'js': ['connect.js']}]},
+            background=JS(r"""function() {
+    browser.runtime.onConnect.addListener(port => {
+      port.onMessage.addListener(message => port.postMessage(message));
+      port.onDisconnect.addListener(() => browser.test.sendMessage("disconnected"));
+      browser.test.sendMessage("connected");
+    });
+    browser.test.sendMessage("ready");
+  }"""),
+            files={'connect.js': r"""
+  const port = browser.runtime.connect();
+  port.onMessage.addListener(message => { document.title = message; });
+  addEventListener("click", () => port.postMessage("echo"));
+"""},
+            incognito_override='spanning')
+        extension.startup()
+        extension.await_message('ready')
+        private = head.open_private_window(self)
+        page = self.browser.new_tab(self.server.url('/'))
+        extension.await_message('connected')
+        head.close_window(self, head.window_of(self, private))
+        # The private profile goes a little after its last window.
+        time.sleep(3)
+        page.eval('dispatchEvent(new Event("click"))')
+        wait_for(lambda: page.eval('document.title') == 'echo', what='the answer over the port')
+        self.browser.close_target(page)
+        extension.await_message('disconnected')
+        extension.unload()
+
     def test_not_allowed(self):
         extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
                                         files=self.FILES)
