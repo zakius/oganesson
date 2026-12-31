@@ -18,11 +18,15 @@ from test_importer import png
 
 FOO_BAR = (0, 0, 255)
 BAZ_QUUX = (255, 0, 0)
+DEFAULT = (0, 192, 0)
+SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+       b'<rect width="24" height="24" fill="#c000c0"/></svg>')
 
 
 class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
     hosts = ('example.com',)
-    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(FOO_BAR))}
+    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(FOO_BAR)),
+              '/icon.svg': (200, {'Content-Type': 'image/svg+xml'}, SVG)}
 
     # Test that an error is thrown when providing invalid icon sizes
     def test_01_invalid_icon_sizes(self):
@@ -210,23 +214,84 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
 
     def test_05_mixed_icons_settle(self):
         """Not Firefox's: path beside imageData, with another site's image,
-        whose pixels the page can't read (Firefox shows it, here the call
-        rejects), and with an empty path."""
+        whose pixels the page can't read, and with an empty path."""
         extension = self.load_extension(
             manifest={'browser_action': {}, 'page_action': {}},
             background=JS('''async function () {
       let [{ id: tabId }] = await browser.tabs.query({ active: true, currentWindow: true });
       let pixels = new ImageData(16, 16);
       for (let api of ["pageAction", "browserAction"]) {
-        await browser.test.assertRejects(
-          browser[api].setIcon({ tabId, path: "http://example.com/icon.png", imageData: pixels }),
-          /Could not load action icon/,
-          `${api}: another site's image`
-        );
+        await browser[api].setIcon({ tabId, path: "http://example.com/icon.png", imageData: pixels });
         await browser[api].setIcon({ tabId, path: "", imageData: { 19: pixels, 38: pixels } });
       }
       browser.test.notifyPass("mixed icons");
     }'''))
         extension.startup()
         extension.await_finish('mixed icons')
+        extension.unload()
+
+    def test_06_images_the_page_cannot_draw(self):
+        """Not Firefox's: images that show in Firefox and took more here
+        (zakius/dubna#490): another site's, whose pixels the page can't read,
+        and one of the add-on's own that is wider than the browser takes."""
+        extension = self.load_extension(
+            manifest={
+                'browser_action': {'default_area': 'navbar', 'default_icon': 'default.png'},
+                'page_action': {'default_icon': 'default.png'},
+            },
+            files={'default.png': png(DEFAULT), 'large.png': png(BAZ_QUUX, 512)},
+            background=JS('''async function () {
+      let [{ id: tabId }] = await browser.tabs.query({ active: true, currentWindow: true });
+      await browser.pageAction.show(tabId);
+      browser.test.onMessage.addListener(async path => {
+        for (let api of ["pageAction", "browserAction"]) {
+          await browser[api].setIcon({ tabId, path });
+        }
+        browser.test.sendMessage("set");
+      });
+      for (let api of ["pageAction", "browserAction"]) {
+        await browser.test.assertRejects(
+          browser[api].setIcon({ tabId, path: "http://example.com/none.png" }),
+          /Could not load action icon/,
+          `${api}: another site's missing image`
+        );
+      }
+      browser.test.sendMessage("ready");
+    }'''))
+        extension.startup()
+        extension.await_message('ready')
+
+        colours = {'default': DEFAULT, 'other site': FOO_BAR, 'large': BAZ_QUUX,
+                   'svg': (192, 0, 192)}
+        icon = 'http://example.com/icon.png'
+        for path, expected in ((icon, 'other site'), ('large.png', 'large'),
+                               ({'38': icon}, 'other site'), ({'512': 'large.png'}, 'large'),
+                               ({'16': icon, '32': icon}, 'other site'),
+                               ('http://example.com/icon.svg', 'svg')):
+            extension.send_message(path)
+            extension.await_message('set')
+            self.is_(head.action_button_state(self, colours)['icon'], expected,
+                     f'browser action image for {path}')
+            button = head.wait_page_action_button(self, extension)
+            self.is_(self.browser.pixel(*button.center), colours[expected],
+                     f'page action image for {path}')
+
+        extension.unload()
+
+    def test_07_no_api_that_returns_the_pixels(self):
+        """Not Firefox's: declarativeContent.SetIcon and
+        omnibox.sendSuggestions() make their icons with setIcon()'s code and
+        give the extension the pixels, so an add-on that had either could read
+        another site's image."""
+        extension = self.load_extension(
+            manifest={'permissions': ['declarativeContent'],
+                      'omnibox': {'keyword': 'icons'}, 'browser_action': {}},
+            background=JS('''function () {
+      browser.test.assertEq(undefined, chrome.declarativeContent, "no declarativeContent");
+      browser.test.assertEq("object", typeof browser.omnibox, "has omnibox");
+      browser.test.assertEq(undefined, chrome.omnibox.sendSuggestions, "no sendSuggestions()");
+      browser.test.notifyPass("no pixels");
+    }'''))
+        extension.startup()
+        extension.await_finish('no pixels')
         extension.unload()

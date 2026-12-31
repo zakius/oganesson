@@ -208,6 +208,19 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(results, {**levels, 'pouch': ('L4', None)})
         hand_test.assert_called_once_with('test_a', Path('pouch.xpi'))
 
+    def test_popup_that_did_not_open_is_checked_alone(self):
+        # AutoFullscreen hides its group's toolbar.
+        items = [{'id': name} for name in ('fullscreen', 'popup', 'no-popup')]
+        group = {'fullscreen': ('L3', None), 'popup': ('L2', 'the popup did not open'),
+                 'no-popup': ('L2', 'the popup did not open')}
+        alone = {'popup': ('L3', None), 'no-popup': ('L2', 'the popup did not open')}
+
+        def run_group(items, *_):
+            return dict(group) if len(items) > 1 else {i['id']: alone[i['id']] for i in items}
+        with mock.patch.object(corpus, 'run_group', run_group):
+            results = corpus.run_safely(items, [None] * 3, Path('work'))
+        self.assertEqual(results, {**group, **alone})
+
     def test_rerun_goes_no_higher_than_the_score(self):
         # zakius/oganesson#168: a rerun's level above the score is an outlier.
         before = {'level': 'L2', 'error': 'no popup'}
@@ -238,3 +251,16 @@ class CountsTest(unittest.TestCase):
             manifest = {'browser_specific_settings': {'gecko': {'id': gecko}}}
             self.assertEqual(corpus.counts(error, 'a' * 32, manifest), counted)
             self.assertTrue(corpus.counts('Uncaught TypeError: x', 'a' * 32, manifest))
+
+    def test_firefox_errors(self):
+        # Errors that Firefox gives too, in the text that a Firefox add-on gets.
+        self.assertFalse(corpus.counts(
+            'Uncaught (in promise) Error: Content script with id "a" is already registered.',
+            'a' * 32, {}))
+        self.assertFalse(corpus.counts(
+            "Uncaught (in promise) Error: Duplicate script ID 'a'", 'a' * 32, {}))
+        self.assertTrue(corpus.counts(
+            'Uncaught Error: The menu "a" is already registered.', 'a' * 32, {}))
+        error = 'Uncaught (in promise) Error: No such native application a'
+        self.assertFalse(corpus.counts(error, 'a' * 32, {'permissions': ['nativeMessaging']}))
+        self.assertTrue(corpus.counts(error, 'a' * 32, {}))

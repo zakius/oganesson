@@ -182,6 +182,7 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
                'Missing host permission for the tab',
                'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
+REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered')
 # The same for one add-on, as its text is too common to let off for all.
 # LibRedirect's popup reads the service of the active tab's page without
 # checking that there is one, so it throws in every browser on a page of no
@@ -194,17 +195,21 @@ FIREFOX_TOO = ('Cannot access a chrome:// URL',
 # ColorfulTabs asks for each tab that changes and reads the answer without
 # checking that there is one, so it throws in every browser when the tab has
 # closed meanwhile, as the runner's do.
+# Privacy Pass calls chrome.alarms.clear() at every browser start without the
+# alarms permission, so chrome.alarms is undefined in Firefox too.
 OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
               '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'",
-              '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'"}
+              '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'",
+              '{48748554-4c01-49e8-94af-79662bf34d50}': "reading 'clear'"}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
 # on timing: Plasma Integration posts its settings once storage answers, before
 # or after the disconnect. Only an add-on with the nativeMessaging permission
 # is let off, since for any other port a disconnect this early is the browser's
-# fault.
-NATIVE_PORT_GONE = 'Attempt to postMessage on disconnected port'
+# fault. runtime.sendNativeMessage() rejects with Firefox's text for an absent
+# host: PWAs for Firefox asks its host at every start.
+NATIVE_HOST_GONE = ('Attempt to postMessage on disconnected port', 'No such native application')
 # Chromium's other message for another add-on's page, which names it.
 OTHER_ADD_ON_PAGE = re.compile(r'Cannot access contents of url "chrome-extension://([a-p]{32})/')
 # The smoke check's page for content scripts that run on every site, and the
@@ -231,8 +236,9 @@ def counts(message, extension, manifest):
         manifest.get('optional_permissions') or [])
     own = OWN_ERRORS.get(gecko_id(manifest))
     return ('Uncaught' in message and not any(text in message for text in RACES + FIREFOX_TOO)
+            and not REGISTERED_TWICE.search(message)
             and not (other_page and other_page[1] != extension)
-            and not (native and NATIVE_PORT_GONE in message)
+            and not (native and any(text in message for text in NATIVE_HOST_GONE))
             and not (own and own in message))
 
 
@@ -828,7 +834,8 @@ def run_group(items, xpis, work, args=()):
 def run_safely(items, xpis, work):
     """run_group(), and when the browser fails with a group, each add-on of it
     alone: one that the browser still fails with gets L0 and the failure. So
-    too for each add-on whose smoke check failed in a group."""
+    too for each add-on whose smoke check failed, or whose popup did not open,
+    in a group."""
     try:
         results = run_group(items, xpis, work)
     except Exception as error:  # pylint: disable=broad-except
@@ -839,11 +846,13 @@ def run_safely(items, xpis, work):
             results.update(run_safely([item], [xpi], work / f'alone-{number}'))
         return results
     # One add-on's popup can end its group's smoke check, as OneTab's, which
-    # closes every tab: the add-ons it stopped are checked again alone.
+    # closes every tab, or keep the others' buttons from a click, as
+    # AutoFullscreen, which hides the toolbar at every start: the add-ons it
+    # stopped are checked again alone.
     if len(items) > 1:
         for number, (item, xpi) in enumerate(zip(items, xpis)):
             error = results.get(item['id'], (None, None))[1] or ''
-            if error.startswith('the smoke check failed'):
+            if error.startswith(('the smoke check failed', 'the popup did not open')):
                 alone = run_safely([item], [xpi], work / f'alone-{number}')[item['id']]
                 # Alone, an install can fail by itself: the better level counts.
                 if LEVELS.index(alone[0] or 'L0') >= LEVELS.index(results[item['id']][0]):
