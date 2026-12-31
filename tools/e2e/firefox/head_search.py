@@ -35,3 +35,19 @@ def make_default(test, name):
     finally:
         test.browser.close_target(page)
     wait_for(lambda: default_engine(test) == name, what=f'{name} as the default engine')
+
+
+def alternative_engines(test):
+    """Use actual built-ins for the engines Gecko loads from Remote Settings."""
+    return [name for name, engine in engines(test).items()
+            if engine['canBeDefault'] and not engine['default']]
+
+
+def search_prompt(test, accept):
+    """Firefox asks before changing the default for an external engine.
+    Check for Chromium's settings override dialog before answering it."""
+    from firefox import head_page_overrides as overrides
+    test.assertTrue(overrides.buttons(test, overrides.KEEP_HOME),
+                    'Expected a prompt to switch the default search engine')
+    if accept is not None:
+        overrides.answer(test, overrides.KEEP_HOME if accept else overrides.RESTORE_HOME)

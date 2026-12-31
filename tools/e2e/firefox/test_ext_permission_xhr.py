@@ -1,14 +1,14 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_permission_xhr.js.
 
-The background's code is Firefox's, as it is. Left out:
-- The same requests from a content script: this browser holds them to CORS like
-  the page's own (dubna#144), and Firefox's test hands the content script's
-  fetch and XMLHttpRequest to the page through wrappedJSObject (dubna#100).
+The requests' code is Firefox's, as it is. Left out:
+- The content script's fetch and XMLHttpRequest in the page's hands, which
+  Firefox's test gives it through wrappedJSObject (dubna#100).
 - test_page_xhr, which reads the page's own fetch and XMLHttpRequest through
   `content` (dubna#100)."""
 
 from extension_test_utils import FirefoxTest
+from firefox.head_contentscript import DUMMY
 
 RUN_TESTS = r'''  async function runTests(cx) {
     function xhr(XMLHttpRequest) {
@@ -69,13 +69,26 @@ BACKGROUND = '''  async function background(runTestsFn) {
 
 
 class PermissionXhrTest(FirefoxTest):
-    hosts = ('example.com', 'example.org')
-    routes = {'/example.txt': (200, {}, b'ok')}
+    hosts = ('xpcshell.test', 'example.com', 'example.org')
+    routes = {'/example.txt': (200, {}, b'ok'), '/data/file_permission_xhr.html': DUMMY}
 
     def test_01_simple(self):
         extension = self.load_extension(
             background=f'({BACKGROUND})({RUN_TESTS})',
-            manifest={'permissions': ['http://example.com/']})
+            manifest={
+                'permissions': ['http://example.com/'],
+                'content_scripts': [{
+                    'matches': ['http://xpcshell.test/data/file_permission_xhr.html'],
+                    'js': ['content.js'],
+                }],
+            },
+            files={'content.js': f'''(async runTestsFn => {{
+              await runTestsFn("content");
+              browser.test.sendMessage("content-script-finished");
+            }})({RUN_TESTS})'''})
         extension.startup()
+        page = self.open_tab('http://xpcshell.test/data/file_permission_xhr.html')
+        extension.await_message('content-script-finished')
+        self.browser.close_target(page)
         extension.await_finish('permission_xhr')
         extension.unload()

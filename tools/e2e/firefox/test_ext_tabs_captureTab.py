@@ -201,6 +201,9 @@ HELLO = '''
 class TabsCaptureTabTest(FirefoxTest):
     hosts = ('mochi.test', 'example.net')
     routes = ROUTES
+    # The server counts as one on the internet: Chromium keeps a data: page, and
+    # so the frames of test_04 and test_05, from the servers on this computer.
+    browser_args = (*FirefoxTest.browser_args, '--ip-address-space-overrides=127.0.0.1:0=public')
 
     def open_html(self, html):
         """A foreground tab at a data: URL of `html`, at its #scroll."""

@@ -3,10 +3,9 @@ toolkit/components/extensions/test/xpcshell/test_ext_xhr_cors.js.
 
 The content script's code is Firefox's, but for HTMLDocument.isInstance(), which
 only Gecko has. Differences:
-- A Manifest V2 content script's cross-origin requests go by the page's rules
-  here, as a Manifest V3 one's do in both browsers (dubna#144). Firefox's go by
-  the add-on's permissions, without the page's Origin, and don't fall back to
-  CORS. Those checks run in Manifest V3 only, and so does the Origin of a
+- A Manifest V2 content script's requests to hosts without permission can use
+  CORS here, as a Manifest V3 one's in both browsers. Firefox's can't (its bug
+  1605197), so those checks run in Manifest V3 only, and so does the Origin of a
   same-origin POST, which Firefox leaves out in Manifest V2.
 - A data: URL that the page's policy blocks loads in Manifest V3 too. Firefox's
   test expects that once its bug 1766813 is fixed."""
@@ -56,13 +55,16 @@ CONTENT_SCRIPT = JS('''async function contentScript(manifest_version) {
       });
     }
 
-    if (manifest_version === 3) {
-      await checkXHR({
-        description: "Cross-origin without CORS, with permission",
-        url: "http://example.net/nocors",
-        expected: { status: 0, response: "" },
-      });
-    }
+    // MV2 allowed cross-origin requests in content scripts with host
+    // permissions, but MV3 does not.
+    await checkXHR({
+      description: "Cross-origin without CORS, with permission",
+      url: "http://example.net/nocors",
+      expected:
+        manifest_version === 2
+          ? { status: 200, response: "no cors" }
+          : { status: 0, response: "" },
+    });
 
     await checkXHR({
       description: "Cross-origin with CORS (and permission)",

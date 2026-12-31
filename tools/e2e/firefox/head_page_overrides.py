@@ -80,3 +80,21 @@ def set_enabled(test, extension, enabled):
     extension.set_enabled(enabled)
     if enabled and extension.has_background():
         test.wait_reports(lambda: extension.ready, 'the background to load')
+
+
+def page_overrides(test):
+    """HomePage.get() and AboutNewTab.newTabURL, as another add-on sees them."""
+    reader = test.load_extension(
+        manifest={'permissions': ['browserSettings']},
+        background='''
+          (async () => {
+            const {homepageOverride, newTabPageOverride} = browser.browserSettings;
+            browser.test.sendMessage("pages", [
+              (await homepageOverride.get({})).value,
+              (await newTabPageOverride.get({})).value,
+            ]);
+          })();''')
+    reader.startup()
+    pages = reader.await_message('pages')
+    reader.unload()
+    return pages

@@ -110,6 +110,19 @@ class FirefoxAddOnsTest(FirefoxAddOn):
         self.assertRegex(info['version'], r'^\d+\.\d+\.\d+\.\d+$')
         self.assertGreaterEqual(int(info['version'].split('.')[0]), 157)
 
+    def test_managed_storage_without_schema(self):
+        result = self.background_eval('''(async () => {
+            const managed = browser.storage.managed;
+            return Promise.all([
+                managed.get(), managed.getKeys(), managed.getBytesInUse(),
+                managed.set({key: 1}), managed.remove('key'), managed.clear(),
+            ].map(p => p.catch(error => error.message)));
+        })()''')
+        # IE View WE reads managed storage at startup without a rejection
+        # handler. Keep an empty store when there is no policy schema.
+        readonly = 'storage.managed is read-only'
+        self.assertEqual(result, [{}, [], 0, readonly, readonly, readonly])
+
     def test_storage_session(self):
         # Firefox has storage.session in Manifest V2 too (Ghostery, KeePassXC):
         # the promise form and the callback form. setAccessLevel only has to
@@ -5042,6 +5055,7 @@ class FirefoxProxyTest(BrowserTest):
         self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'main_frame',
                                  'method': 'GET', 'frameId': 0, 'parentFrameId': -1,
                                  'incognito': False, 'thirdParty': False, 'fromCache': False,
+                                 'urlClassification': {'firstParty': [], 'thirdParty': []},
                                  'cookieStoreId': 'firefox-default'})
         self.assertEqual(refused_filters, [
             'Type error for parameter filter (Property "urls" is required) for proxy.onRequest.',
@@ -5440,6 +5454,7 @@ class FirefoxProxyDetailsTest(BrowserTest):
                 self.assertEqual(details['type'], kind)
                 self.assertEqual(details['method'], method)
                 self.assertEqual(details['thirdParty'], third_party)
+                self.assertEqual(details['urlClassification'], {'firstParty': [], 'thirdParty': []})
                 self.assertEqual(details['tabId'], tab)
                 self.assertEqual(details['frameId'], 0)
                 self.assertEqual(details['cookieStoreId'], 'firefox-container-2')
@@ -10428,6 +10443,102 @@ class FirefoxCaptureTabTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxCaptureDataPageTest(FirefoxTest):
+    """An add-on with access to all sites captures a data: page and about:blank
+    without activeTab, as in Firefox (dubna#71). Such a page may show what the
+    page that opened it put there, so one that the add-on may not access stays
+    out of its reach, and an add-on without that access gets neither."""
+
+    GREEN = 'data:text/html,<body style="background: lime">'
+    CAPTURE = JS("""function background() {
+      browser.test.onMessage.addListener(async () => {
+        const [{id, windowId}] = await browser.tabs.query({active: true, currentWindow: true});
+        const color = async url => {
+          const context = new OffscreenCanvas(1, 1).getContext("2d");
+          context.drawImage(await createImageBitmap(await (await fetch(url)).blob()), 0, 0);
+          return [...context.getImageData(0, 0, 1, 1).data].join();
+        };
+        browser.test.sendMessage("captured", [
+          // Without all sites or activeTab the add-on lacks these functions.
+          await browser.tabs.captureTab?.(id).then(color, String) ?? "no function",
+          await browser.tabs.captureVisibleTab?.(windowId).then(color, String) ?? "no function",
+        ]);
+      });
+    }""")
+
+    def add_on(self, *permissions):
+        extension = self.load_extension(manifest={'permissions': ['tabs', *permissions]},
+                                        background=self.CAPTURE)
+        extension.startup()
+        return extension
+
+    def capture(self, extension):
+        extension.send_message('capture')
+        return extension.await_message('captured')
+
+    def assert_captured(self, extension, color):
+        self.assertEqual(self.capture(extension), [f'{color},255'] * 2)
+
+    def assert_refused(self, extension):
+        for answer in self.capture(extension):
+            self.assertRegex(answer, 'no function|permission|Cannot access')
+
+    def test_access(self):
+        all_sites = self.add_on('<all_urls>')
+        one_site = self.add_on('http://example.com/*')
+        active_tab = self.add_on('activeTab')
+        for url, color in ((self.GREEN, '0,255,0'), ('about:blank', '255,255,255')):
+            with self.subTest(url):
+                page = self.open_tab(url)
+                self.assert_captured(all_sites, color)
+                self.assert_refused(one_site)
+                # The user hasn't clicked its button.
+                self.assert_refused(active_tab)
+                self.browser.close_target(page)
+
+    def test_opener(self):
+        """A sandboxed frame of a local file opens about:blank, which has an
+        origin of its own there."""
+        file = self.browser.root / 'opener.html'
+        file.write_text("""<!DOCTYPE html><script>onmessage = () => { window.ready = true; }</script>
+            <iframe id="frame" sandbox="allow-scripts allow-popups" srcdoc="<script>
+              onmousemove = () => parent.postMessage('', '*');
+              onclick = () => open();
+            </script>"></iframe>""")
+        extension = self.add_on('<all_urls>')
+        opener = self.open_tab(file.as_uri())
+
+        def frame_gets_the_mouse():
+            opener.call('Input.dispatchMouseEvent', type='mouseMoved', x=50, y=50)
+            return opener.eval('window.ready')
+        wait_for(frame_gets_the_mouse, what='the frame to get the mouse')
+        for file_access in (True, False):
+            with self.subTest(file_access=file_access):
+                if not file_access:
+                    extension.ready = False
+                    head_contentscript.developer_private(self, 'updateExtensionConfiguration', {
+                        'extensionId': extension.id, 'fileAccess': False})
+                    self.wait_reports(lambda: extension.ready, 'the background to load again')
+                known = {target['id'] for target in self.browser.targets()}
+                opener.click('#frame')
+                page = Page(wait_for(lambda: next((
+                    target for target in self.browser.targets()
+                    if target['id'] not in known and target['type'] == 'page'), None),
+                    what='the popup'))
+                self.assertEqual(page.eval('[location.href, origin]'), ['about:blank', 'null'])
+                if file_access:
+                    self.assert_captured(extension, '255,255,255')
+                else:
+                    self.assert_refused(extension)
+                self.browser.close_target(page)
+        self.browser.close_target(opener)
+
+    def test_browser_page(self):
+        page = self.open_tab('chrome://version')
+        self.assert_refused(self.add_on('<all_urls>'))
+        self.browser.close_target(page)
+
+
 class FirefoxPrintTest(FirefoxTest):
     """What Firefox's tests don't check of its print functions (dubna#73):
     that saveAsPDF follows its page settings, and that print() opens the
@@ -10506,8 +10617,6 @@ class FirefoxReaderModeTest(FirefoxTest):
     mode (dubna#78): what the user sees, and that an add-on toggles it from a
     message's sender.tab, as Gesturefy does."""
 
-    # Without it, reader mode is off on the desktop (firefox_reader_mode.cc).
-    browser_args = (*FirefoxTest.browser_args, '--enable-dom-distiller')
     hosts = ('example.com',)
     routes = {'/article': (200, {'Content-Type': 'text/html'}, (
         b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
@@ -14584,6 +14693,301 @@ class FirefoxPrivatePageTest(FirefoxTest):
         head_browserAction.close_browser_action(self, extension)
         head.close_window(self, window)
         extension.unload()
+
+
+class FirefoxFileAccessTest(FirefoxTest):
+    """The user's switch for local files counts at once for an unpacked add-on,
+    whose ID comes from its Gecko ID and not from its folder."""
+
+    def test_switch(self):
+        file = self.browser.root / 'page.html'
+        file.write_text('<!DOCTYPE html><body>page')
+        extension = self.load_extension(
+            manifest={'permissions': ['<all_urls>', 'tabs'],
+                      'browser_specific_settings': {'gecko': {'id': 'file-access@example.org'}},
+                      'content_scripts': [{'matches': ['file:///*'], 'js': ['content.js']}]},
+            files={'content.js': 'document.body.append(" script");'},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async () => {
+                browser.test.sendMessage("ran", await browser.tabs.executeScript(
+                    {code: "document.body.append(' executed'); 1"}).then(() => true, () => false));
+              });
+            }"""))
+        extension.startup()
+        # An unpacked add-on starts with the switch on.
+        for allowed in (True, False, True):
+            with self.subTest(allowed=allowed):
+                if self.browser.extension_info(extension.id)['fileAccess']['isActive'] != allowed:
+                    extension.ready = False
+                    head_contentscript.developer_private(self, 'updateExtensionConfiguration', {
+                        'extensionId': extension.id, 'fileAccess': allowed})
+                    self.wait_reports(lambda: extension.ready, 'the background to load again')
+                page = self.open_tab(file.as_uri())
+                extension.send_message('run')
+                self.assertEqual(extension.await_message('ran'), allowed)
+                self.assertEqual(page.eval('document.body.textContent'),
+                                 'page script executed' if allowed else 'page')
+                self.browser.close_target(page)
+        extension.unload()
+
+
+class FirefoxPrivateTabTest(FirefoxTest):
+    """An add-on's page in a tab of a private window is a private page: what it
+    stores itself goes with the private windows, while messages, storage.local
+    and the APIs join it to the add-on's one background, as in Firefox. An
+    add-on that the user didn't allow there gets no such tab."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')}
+    MANIFEST = {'permissions': ['cookies', 'storage', 'tabs', 'http://localhost/*'],
+                'web_accessible_resources': ['open.html']}
+    BACKGROUND = JS(r"""async function() {
+    const heard = [];
+    browser.runtime.onMessage.addListener(async (message, sender) => {
+      heard.push([message, sender.tab?.incognito]);
+      return {message, incognito: browser.extension.inIncognitoContext};
+    });
+    const tasks = {
+      open: url => browser.windows.create({url, incognito: true}).then(() => "opened", String),
+      send: message => browser.runtime.sendMessage(message).catch(String),
+      heard: () => heard,
+      stored: async () => ({
+        localStorage: {...localStorage},
+        databases: (await indexedDB.databases()).map(({name}) => name),
+        cookies: (await browser.cookies.getAll({url: "http://localhost/"})).map(({name}) => name),
+      }),
+      contexts: async () => (await browser.runtime.getContexts({}))
+        .map(({contextType, incognito}) => [contextType, incognito]).sort(),
+    };
+    browser.test.onMessage.addListener(async (task, ...args) => {
+      browser.test.sendMessage(task, await tasks[task](...args));
+    });
+    localStorage.normal = "1";
+    await browser.cookies.set({url: "http://localhost/", name: "normal", value: "1"});
+    await browser.storage.local.set({from: "background"});
+    browser.test.sendMessage("ready");
+  }""")
+    FILES = {
+        'open.html': '<!doctype html><title>open</title>',
+        'tab.html': '<!doctype html><title>tab</title><script src="tab.js"></script>',
+        'tab.js': r"""
+  // The browser's log, which has the messages of browser.test, leaves out
+  // private pages: the test reads the promise instead.
+  globalThis.report = (async () => {
+    browser.runtime.onMessage.addListener(async message => `${message} to the tab`);
+    const stored = {...localStorage};
+    localStorage.private = "1";
+    await new Promise(resolve => {
+      indexedDB.open("private").onsuccess = resolve;
+    });
+    const {storeId} = await browser.cookies.set({
+      url: "http://localhost/", name: "private", value: "1"});
+    const cookies = await browser.cookies.getAll({url: "http://localhost/"});
+    return {
+      incognito: [browser.extension.inIncognitoContext,
+                  (await browser.tabs.getCurrent()).incognito,
+                  (await browser.windows.getCurrent()).incognito],
+      views: browser.extension.getViews().map(view => view === window),
+      background: [browser.extension.getBackgroundPage(),
+                   await browser.runtime.getBackgroundPage()],
+      contexts: (await browser.runtime.getContexts({}))
+        .map(({contextType, incognito}) => [contextType, incognito]).sort(),
+      stored,
+      storeId,
+      cookies: cookies.map(({name}) => name),
+      storage: await browser.storage.local.get(),
+      reply: await browser.runtime.sendMessage("hello"),
+    };
+  })();""",
+    }
+
+    def run_task(self, extension, task, *args):
+        extension.send_message(task, *args)
+        return extension.await_message(task)
+
+    def private_add_on(self, **manifest):
+        extension = self.load_extension(
+            manifest={**self.MANIFEST, **manifest}, background=self.BACKGROUND, files=self.FILES,
+            incognito_override='spanning')
+        extension.startup()
+        extension.await_message('ready')
+        return extension
+
+    def assert_blocked(self, page, url):
+        """`page` doesn't show `url`, as if it were typed."""
+        page.call('Page.navigate', url=url)
+        self.assertIn('Blocked', wait_for(
+            lambda: page.eval('document.querySelector("#main-frame-error")?.innerText '
+                              '&& "Blocked: " + document.body.innerText'),
+            what='the error page'))
+
+    def open_private_tab(self, extension):
+        """The add-on opens tab.html in a new private window; the page and its
+        report."""
+        self.assertEqual(self.run_task(extension, 'open', 'tab.html'), 'opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        wait_for(lambda: page.eval('!!globalThis.report'), what='tab.js')
+        return page, page.eval('report')
+
+    def private_tabs(self, extension):
+        return [target for target in self.browser.targets() if target['type'] == 'page'
+                and target['url'].endswith(f'{extension.id}/tab.html')]
+
+    def test_tab(self):
+        extension = self.private_add_on()
+        page, report = self.open_private_tab(extension)
+        contexts = [['BACKGROUND', False], ['TAB', True]]
+        self.assertEqual(report, {
+            'incognito': [True, True, True],
+            'views': [True],
+            'background': [None, None],
+            'contexts': contexts,
+            'stored': {},
+            'storeId': 'firefox-private',
+            'cookies': ['private'],
+            'storage': {'from': 'background'},
+            'reply': {'message': 'hello', 'incognito': False},
+        })
+        self.assertEqual(self.run_task(extension, 'heard'), [['hello', True]])
+        self.assertEqual(self.run_task(extension, 'send', 'hi'), 'hi to the tab')
+        self.assertEqual(self.run_task(extension, 'contexts'), contexts)
+        # What the tab stored itself isn't in the normal profile.
+        stored = {'localStorage': {'normal': '1'}, 'databases': [], 'cookies': ['normal']}
+        self.assertEqual(self.run_task(extension, 'stored'), stored)
+
+        # Nor in the private windows that open after the last one has closed.
+        head.close_window(self, head.window_of(self, page))
+        self.assertIn('Could not establish connection', self.run_task(extension, 'send', 'hi'))
+        self.assertEqual(self.open_private_tab(extension)[1]['stored'], {})
+        extension.unload()
+        self.assertEqual(self.private_tabs(extension), [])
+
+    def test_windows_create(self):
+        """The add-on's private tab opens a normal window only if it asks for
+        one, and no container in a private window."""
+        extension = self.private_add_on(
+            permissions=[*self.MANIFEST['permissions'], 'contextualIdentities'])
+        page, _ = self.open_private_tab(extension)
+
+        def create(options):
+            return page.eval(f'''(async options => {{
+              const [{{cookieStoreId}}] = await browser.contextualIdentities.query({{}});
+              if (options.container) {{
+                delete options.container;
+                options.cookieStoreId = cookieStoreId;
+              }}
+              const {{id, incognito, tabs}} = await browser.windows.create(options);
+              const container = tabs?.[0].cookieStoreId === cookieStoreId;
+              await browser.windows.remove(id).catch(() => {{}});
+              return [incognito, container];
+            }})({json.dumps(options)}).catch(String)''')
+
+        url = self.server.url('/')
+        refused = 'Illegal to set non-private cookieStoreId in a private window'
+        self.assertEqual(create({'url': url}), [True, False])
+        self.assertEqual(create({'url': url, 'incognito': True}), [True, False])
+        self.assertEqual(create({'url': url, 'incognito': False})[0], False)
+        self.assertIn(refused, create({'url': url, 'container': True}))
+        self.assertIn(refused, create({'url': url, 'container': True, 'incognito': True}))
+        self.assertEqual(create({'url': url, 'container': True, 'incognito': False})[0], False)
+        extension.unload()
+
+    def test_port_outlives_the_private_windows(self):
+        """A website's port to the add-on, opened while a private window was
+        open, still works after the last one has closed, and closes safely."""
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'],
+                                           'js': ['connect.js']}]},
+            background=JS(r"""function() {
+    browser.runtime.onConnect.addListener(port => {
+      port.onMessage.addListener(message => port.postMessage(message));
+      port.onDisconnect.addListener(() => browser.test.sendMessage("disconnected"));
+      browser.test.sendMessage("connected");
+    });
+    browser.test.sendMessage("ready");
+  }"""),
+            files={'connect.js': r"""
+  const port = browser.runtime.connect();
+  port.onMessage.addListener(message => { document.title = message; });
+  addEventListener("click", () => port.postMessage("echo"));
+"""},
+            incognito_override='spanning')
+        extension.startup()
+        extension.await_message('ready')
+        private = head.open_private_window(self)
+        page = self.browser.new_tab(self.server.url('/'))
+        extension.await_message('connected')
+        head.close_window(self, head.window_of(self, private))
+        # The private profile goes a little after its last window.
+        time.sleep(3)
+        page.eval('dispatchEvent(new Event("click"))')
+        wait_for(lambda: page.eval('document.title') == 'echo', what='the answer over the port')
+        self.browser.close_target(page)
+        extension.await_message('disconnected')
+        extension.unload()
+
+    def test_not_allowed(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files=self.FILES)
+        extension.startup()
+        extension.await_message('ready')
+        self.assertIn('not have permission for incognito',
+                      self.run_task(extension, 'open', 'tab.html'))
+        private = head.open_private_window(self)
+        for file in ('tab.html', 'open.html'):
+            self.assert_blocked(private, f'chrome-extension://{extension.id}/{file}')
+        self.assertEqual(self.run_task(extension, 'contexts'), [['BACKGROUND', False]])
+        self.assertEqual(self.run_task(extension, 'heard'), [])
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_permission_withdrawn(self):
+        """The user takes the add-on out of private windows while its tab is
+        open there: the tab goes, and doesn't open again."""
+        extension = self.private_add_on()
+        private = head.open_private_window(self)
+        page, _ = self.open_private_tab(extension)
+        window = head.window_of(self, page)
+        settings = self.browser.new_tab('chrome://extensions')
+        wait_for(lambda: settings.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+        settings.eval('chrome.developerPrivate.updateExtensionConfiguration('
+                      f'{{extensionId: {json.dumps(extension.id)}, incognitoAccess: false}})')
+        self.browser.close_target(settings)
+        wait_for(lambda: not self.private_tabs(extension), what="the add-on's tab to go")
+        self.assert_blocked(private, f'chrome-extension://{extension.id}/tab.html')
+        # The new tab page took the place of its last tab.
+        head.close_window(self, window)
+        head.close_window(self, head.window_of(self, private))
+        extension.unload(check=False)
+
+    def test_website(self):
+        """A website in a private window opens the add-on's web-accessible
+        pages alone, as in a normal window."""
+        extension = self.private_add_on()
+        private = head.open_private_window(self)
+        for file, title in (('open.html', 'open'), ('tab.html', 'tab')):
+            self.load_url(private, self.server.url('/'))
+            private.eval(f'location = "moz-extension://{extension.id}/{file}"')
+            wait_for(lambda: 'localhost' not in private.eval('location.href')
+                     and '127.0.0.1' not in private.eval('location.href')
+                     and private.eval('document.readyState') == 'complete', what=file)
+            self.assertEqual(private.eval('document.title') == title, file == 'open.html')
+        self.assertEqual(self.run_task(extension, 'heard'), [])
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_chrome_extension(self):
+        """Chromium's rule stays for a Chrome extension in spanning mode."""
+        folder = self.browser.root / 'chrome-extension'
+        folder.mkdir()
+        (folder / 'manifest.json').write_text(json.dumps(
+            {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1'}))
+        (folder / 'tab.html').write_text('<!doctype html><title>tab</title>')
+        loaded = self.browser.pipe_call('Extensions.loadUnpacked', path=str(folder),
+                                        enableInIncognito=True)['id']
+        private = head.open_private_window(self)
+        self.assert_blocked(private, f'chrome-extension://{loaded}/tab.html')
+        head.close_window(self, head.window_of(self, private))
+        self.browser.pipe_call('Extensions.uninstall', id=loaded)
 
 
 if __name__ == '__main__':

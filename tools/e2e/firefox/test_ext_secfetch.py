@@ -7,10 +7,10 @@ Differences kept on purpose:
 - For a request to a host that the add-on has access to, Chromium sends
   Sec-Fetch-Site: none from the add-on's own pages, as for a request that the
   user makes, and Firefox same-origin. Those two values are left out.
-- The Manifest V2 content script is left out: it uses the page's own fetch()
-  through `content` (dubna#100), Firefox lets it make cross-origin requests by
-  the add-on's permissions only (dubna#144), and its PUT request has no Origin
-  in Firefox, where Chromium sends the page's."""
+- The Manifest V2 content script's requests with the page's own fetch(), through
+  `content`, are left out (dubna#100). Its cross-origin request without
+  permission goes by CORS, where Firefox refuses it (its bug 1605197), and its
+  PUT request has the page's Origin, which it has not in Firefox."""
 
 import json
 
@@ -54,8 +54,10 @@ BACKGROUND = JS('''async function background() {
     }''')
 
 CONTENT_SCRIPT = JS('''async function contentScript() {
-  // In MV3, there is no content variable.
-  browser.test.assertEq(typeof content, "undefined", "no .content in MV3");
+  if (browser.runtime.getManifest().manifest_version === 3) {
+    // In MV3, there is no content variable.
+    browser.test.assertEq(typeof content, "undefined", "no .content in MV3");
+  }
   // In MV3, window.fetch is the original fetch with the page's principal.
   let content_fetch = window.fetch.bind(window);
   let results = await Promise.allSettled([
@@ -107,9 +109,9 @@ class SecFetchTest(FirefoxTest):
 
     def run_sec_fetch_test(self, manifest_version, permission):
         hosts = [f'{PAGE_ORIGIN}/*']
-        manifest = {'manifest_version': manifest_version}
+        manifest = {'manifest_version': manifest_version,
+                    'content_scripts': [{'matches': hosts, 'js': ['content_script.js']}]}
         if manifest_version == 3:
-            manifest['content_scripts'] = [{'matches': hosts, 'js': ['content_script.js']}]
             manifest['granted_host_permissions'] = True
             manifest['host_permissions'] = hosts
         if permission:
@@ -129,10 +131,16 @@ class SecFetchTest(FirefoxTest):
             expected_results = [expected('cross-site', origin)] * 2
         self.assertEqual(results, expected_results)
 
-        if manifest_version == 3:
-            page = self.open_tab(f'{PAGE_ORIGIN}/page.html')
-            self.assertEqual(extension.await_message('content_results'), CONTENT_HEADERS)
-            self.browser.close_target(page)
+        page = self.open_tab(f'{PAGE_ORIGIN}/page.html')
+        results = extension.await_message('content_results')
+        expected_results = list(CONTENT_HEADERS)
+        if manifest_version == 2:
+            del results[1:3]  # The page's own fetch().
+            del expected_results[1:3]
+            if permission:
+                expected_results[0] = expected('cross-site')
+        self.assertEqual(results, expected_results)
+        self.browser.close_target(page)
         extension.unload()
 
     def test_01_fetch_without_permissions_mv2(self):

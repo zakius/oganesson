@@ -13,9 +13,7 @@ Firefox's doorhanger about an add-on's home page is Chromium's dialog here
 Left out: the doorhanger's text and its "Learn more" link; and Firefox's home page
 in new windows (test_doorhanger_new_window, whose "Keep Changes" is in test_06
 here, and test_overriding_home_page_open): this browser's new windows open the new
-tab page. In test_overriding_home_page_incognito_spanning, a private window opens
-the new tab page: Chromium opens a page of an add-on in a private tab only for
-one in split mode. test_ext_homepage_overrides_private.py has a web page there."""
+tab page."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_containers, head_page_overrides
@@ -255,5 +253,8 @@ class ChromeSettingsOverridesHomeTest(FirefoxTest):
     def test_09_overriding_home_page_incognito_spanning(self):
         extension = self.home_extension('home.html', incognito_override='spanning')
         extension.startup()
-        self.check_private_window(extension)
+        page = head.open_private_window(self)
+        head_page_overrides.click_home(self, page, f'{extension.id}/home.html')
+        head_page_overrides.answer(self, KEEP_HOME)
+        head.close_window(self, head.window_of(self, page))
         extension.unload()
