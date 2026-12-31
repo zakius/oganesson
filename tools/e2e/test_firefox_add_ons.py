@@ -118,9 +118,10 @@ class FirefoxAddOnsTest(FirefoxAddOn):
                 managed.set({key: 1}), managed.remove('key'), managed.clear(),
             ].map(p => p.catch(error => error.message)));
         })()''')
-        missing = 'Managed storage manifest not found'
+        # IE View WE reads managed storage at startup without a rejection
+        # handler. Keep an empty store when there is no policy schema.
         readonly = 'storage.managed is read-only'
-        self.assertEqual(result, [missing, missing, 0, readonly, readonly, readonly])
+        self.assertEqual(result, [{}, [], 0, readonly, readonly, readonly])
 
     def test_storage_session(self):
         # Firefox has storage.session in Manifest V2 too (Ghostery, KeePassXC):
