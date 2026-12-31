@@ -10617,8 +10617,6 @@ class FirefoxReaderModeTest(FirefoxTest):
     mode (dubna#78): what the user sees, and that an add-on toggles it from a
     message's sender.tab, as Gesturefy does."""
 
-    # Without it, reader mode is off on the desktop (firefox_reader_mode.cc).
-    browser_args = (*FirefoxTest.browser_args, '--enable-dom-distiller')
     hosts = ('example.com',)
     routes = {'/article': (200, {'Content-Type': 'text/html'}, (
         b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
@@ -14863,6 +14861,36 @@ class FirefoxPrivateTabTest(FirefoxTest):
         extension.unload()
         self.assertEqual(self.private_tabs(extension), [])
 
+    def test_windows_create(self):
+        """The add-on's private tab opens a normal window only if it asks for
+        one, and no container in a private window."""
+        extension = self.private_add_on(
+            permissions=[*self.MANIFEST['permissions'], 'contextualIdentities'])
+        page, _ = self.open_private_tab(extension)
+
+        def create(options):
+            return page.eval(f'''(async options => {{
+              const [{{cookieStoreId}}] = await browser.contextualIdentities.query({{}});
+              if (options.container) {{
+                delete options.container;
+                options.cookieStoreId = cookieStoreId;
+              }}
+              const {{id, incognito, tabs}} = await browser.windows.create(options);
+              const container = tabs?.[0].cookieStoreId === cookieStoreId;
+              await browser.windows.remove(id).catch(() => {{}});
+              return [incognito, container];
+            }})({json.dumps(options)}).catch(String)''')
+
+        url = self.server.url('/')
+        refused = 'Illegal to set non-private cookieStoreId in a private window'
+        self.assertEqual(create({'url': url}), [True, False])
+        self.assertEqual(create({'url': url, 'incognito': True}), [True, False])
+        self.assertEqual(create({'url': url, 'incognito': False})[0], False)
+        self.assertIn(refused, create({'url': url, 'container': True}))
+        self.assertIn(refused, create({'url': url, 'container': True, 'incognito': True}))
+        self.assertEqual(create({'url': url, 'container': True, 'incognito': False})[0], False)
+        extension.unload()
+
     def test_port_outlives_the_private_windows(self):
         """A website's port to the add-on, opened while a private window was
         open, still works after the last one has closed, and closes safely."""
@@ -14936,7 +14964,7 @@ class FirefoxPrivateTabTest(FirefoxTest):
         pages alone, as in a normal window."""
         extension = self.private_add_on()
         private = head.open_private_window(self)
-        for file, title in (('open.html', 'open'), ('tab.html', '')):
+        for file, title in (('open.html', 'open'), ('tab.html', 'tab')):
             self.load_url(private, self.server.url('/'))
             private.eval(f'location = "moz-extension://{extension.id}/{file}"')
             wait_for(lambda: 'localhost' not in private.eval('location.href')

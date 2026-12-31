@@ -188,6 +188,8 @@ class ContentScriptRequestsTest(RequestsTest):
             except RuntimeError as error:
                 body = str(error)
             bodies[event['response']['url']] = body
+        for url in ('http://other.test/json', 'http://other.test/json?page'):
+            self.assertIn(url, bodies)
         self.assertNotIn('secret', str(bodies))
 
     def test_blocked_cookies(self):
