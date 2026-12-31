@@ -14733,5 +14733,200 @@ class FirefoxFileAccessTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxPrivateTabTest(FirefoxTest):
+    """An add-on's page in a tab of a private window is a private page: what it
+    stores itself goes with the private windows, while messages, storage.local
+    and the APIs join it to the add-on's one background, as in Firefox. An
+    add-on that the user didn't allow there gets no such tab."""
+
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')}
+    MANIFEST = {'permissions': ['cookies', 'storage', 'tabs', 'http://localhost/*'],
+                'web_accessible_resources': ['open.html']}
+    BACKGROUND = JS(r"""async function() {
+    const heard = [];
+    browser.runtime.onMessage.addListener(async (message, sender) => {
+      heard.push([message, sender.tab?.incognito]);
+      return {message, incognito: browser.extension.inIncognitoContext};
+    });
+    const tasks = {
+      open: url => browser.windows.create({url, incognito: true}).then(() => "opened", String),
+      send: message => browser.runtime.sendMessage(message).catch(String),
+      heard: () => heard,
+      stored: async () => ({
+        localStorage: {...localStorage},
+        databases: (await indexedDB.databases()).map(({name}) => name),
+        cookies: (await browser.cookies.getAll({url: "http://localhost/"})).map(({name}) => name),
+      }),
+      contexts: async () => (await browser.runtime.getContexts({}))
+        .map(({contextType, incognito}) => [contextType, incognito]).sort(),
+    };
+    browser.test.onMessage.addListener(async (task, ...args) => {
+      browser.test.sendMessage(task, await tasks[task](...args));
+    });
+    localStorage.normal = "1";
+    await browser.cookies.set({url: "http://localhost/", name: "normal", value: "1"});
+    await browser.storage.local.set({from: "background"});
+    browser.test.sendMessage("ready");
+  }""")
+    FILES = {
+        'open.html': '<!doctype html><title>open</title>',
+        'tab.html': '<!doctype html><title>tab</title><script src="tab.js"></script>',
+        'tab.js': r"""
+  // The browser's log, which has the messages of browser.test, leaves out
+  // private pages: the test reads the promise instead.
+  globalThis.report = (async () => {
+    browser.runtime.onMessage.addListener(async message => `${message} to the tab`);
+    const stored = {...localStorage};
+    localStorage.private = "1";
+    await new Promise(resolve => {
+      indexedDB.open("private").onsuccess = resolve;
+    });
+    const {storeId} = await browser.cookies.set({
+      url: "http://localhost/", name: "private", value: "1"});
+    const cookies = await browser.cookies.getAll({url: "http://localhost/"});
+    return {
+      incognito: [browser.extension.inIncognitoContext,
+                  (await browser.tabs.getCurrent()).incognito,
+                  (await browser.windows.getCurrent()).incognito],
+      views: browser.extension.getViews().map(view => view === window),
+      background: [browser.extension.getBackgroundPage(),
+                   await browser.runtime.getBackgroundPage()],
+      contexts: (await browser.runtime.getContexts({}))
+        .map(({contextType, incognito}) => [contextType, incognito]).sort(),
+      stored,
+      storeId,
+      cookies: cookies.map(({name}) => name),
+      storage: await browser.storage.local.get(),
+      reply: await browser.runtime.sendMessage("hello"),
+    };
+  })();""",
+    }
+
+    def run_task(self, extension, task, *args):
+        extension.send_message(task, *args)
+        return extension.await_message(task)
+
+    def private_add_on(self, **manifest):
+        extension = self.load_extension(
+            manifest={**self.MANIFEST, **manifest}, background=self.BACKGROUND, files=self.FILES,
+            incognito_override='spanning')
+        extension.startup()
+        extension.await_message('ready')
+        return extension
+
+    def assert_blocked(self, page, url):
+        """`page` doesn't show `url`, as if it were typed."""
+        page.call('Page.navigate', url=url)
+        self.assertIn('Blocked', wait_for(
+            lambda: page.eval('document.querySelector("#main-frame-error")?.innerText '
+                              '&& "Blocked: " + document.body.innerText'),
+            what='the error page'))
+
+    def open_private_tab(self, extension):
+        """The add-on opens tab.html in a new private window; the page and its
+        report."""
+        self.assertEqual(self.run_task(extension, 'open', 'tab.html'), 'opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        wait_for(lambda: page.eval('!!globalThis.report'), what='tab.js')
+        return page, page.eval('report')
+
+    def private_tabs(self, extension):
+        return [target for target in self.browser.targets() if target['type'] == 'page'
+                and target['url'].endswith(f'{extension.id}/tab.html')]
+
+    def test_tab(self):
+        extension = self.private_add_on()
+        page, report = self.open_private_tab(extension)
+        contexts = [['BACKGROUND', False], ['TAB', True]]
+        self.assertEqual(report, {
+            'incognito': [True, True, True],
+            'views': [True],
+            'background': [None, None],
+            'contexts': contexts,
+            'stored': {},
+            'storeId': 'firefox-private',
+            'cookies': ['private'],
+            'storage': {'from': 'background'},
+            'reply': {'message': 'hello', 'incognito': False},
+        })
+        self.assertEqual(self.run_task(extension, 'heard'), [['hello', True]])
+        self.assertEqual(self.run_task(extension, 'send', 'hi'), 'hi to the tab')
+        self.assertEqual(self.run_task(extension, 'contexts'), contexts)
+        # What the tab stored itself isn't in the normal profile.
+        stored = {'localStorage': {'normal': '1'}, 'databases': [], 'cookies': ['normal']}
+        self.assertEqual(self.run_task(extension, 'stored'), stored)
+
+        # Nor in the private windows that open after the last one has closed.
+        head.close_window(self, head.window_of(self, page))
+        self.assertIn('Could not establish connection', self.run_task(extension, 'send', 'hi'))
+        self.assertEqual(self.open_private_tab(extension)[1]['stored'], {})
+        extension.unload()
+        self.assertEqual(self.private_tabs(extension), [])
+
+    def test_not_allowed(self):
+        extension = self.load_extension(manifest=self.MANIFEST, background=self.BACKGROUND,
+                                        files=self.FILES)
+        extension.startup()
+        extension.await_message('ready')
+        self.assertIn('not have permission for incognito',
+                      self.run_task(extension, 'open', 'tab.html'))
+        private = head.open_private_window(self)
+        for file in ('tab.html', 'open.html'):
+            self.assert_blocked(private, f'chrome-extension://{extension.id}/{file}')
+        self.assertEqual(self.run_task(extension, 'contexts'), [['BACKGROUND', False]])
+        self.assertEqual(self.run_task(extension, 'heard'), [])
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_permission_withdrawn(self):
+        """The user takes the add-on out of private windows while its tab is
+        open there: the tab goes, and doesn't open again."""
+        extension = self.private_add_on()
+        private = head.open_private_window(self)
+        page, _ = self.open_private_tab(extension)
+        window = head.window_of(self, page)
+        settings = self.browser.new_tab('chrome://extensions')
+        wait_for(lambda: settings.eval('!!chrome.developerPrivate'), what='chrome://extensions')
+        settings.eval('chrome.developerPrivate.updateExtensionConfiguration('
+                      f'{{extensionId: {json.dumps(extension.id)}, incognitoAccess: false}})')
+        self.browser.close_target(settings)
+        wait_for(lambda: not self.private_tabs(extension), what="the add-on's tab to go")
+        self.assert_blocked(private, f'chrome-extension://{extension.id}/tab.html')
+        # The new tab page took the place of its last tab.
+        head.close_window(self, window)
+        head.close_window(self, head.window_of(self, private))
+        extension.unload(check=False)
+
+    def test_website(self):
+        """A website in a private window opens the add-on's web-accessible
+        pages alone, as in a normal window."""
+        extension = self.private_add_on()
+        private = head.open_private_window(self)
+        for file, title in (('open.html', 'open'), ('tab.html', '')):
+            self.load_url(private, self.server.url('/'))
+            private.eval(f'location = "moz-extension://{extension.id}/{file}"')
+            wait_for(lambda: 'localhost' not in private.eval('location.href')
+                     and '127.0.0.1' not in private.eval('location.href')
+                     and private.eval('document.readyState') == 'complete', what=file)
+            self.assertEqual(private.eval('document.title') == title, file == 'open.html')
+        self.assertEqual(self.run_task(extension, 'heard'), [])
+        head.close_window(self, head.window_of(self, private))
+        extension.unload()
+
+    def test_chrome_extension(self):
+        """Chromium's rule stays for a Chrome extension in spanning mode."""
+        folder = self.browser.root / 'chrome-extension'
+        folder.mkdir()
+        (folder / 'manifest.json').write_text(json.dumps(
+            {'manifest_version': 3, 'name': 'Chrome extension', 'version': '1'}))
+        (folder / 'tab.html').write_text('<!doctype html><title>tab</title>')
+        loaded = self.browser.pipe_call('Extensions.loadUnpacked', path=str(folder),
+                                        enableInIncognito=True)['id']
+        private = head.open_private_window(self)
+        self.assert_blocked(private, f'chrome-extension://{loaded}/tab.html')
+        head.close_window(self, head.window_of(self, private))
+        self.browser.pipe_call('Extensions.uninstall', id=loaded)
+
+
 if __name__ == '__main__':
     unittest.main()
