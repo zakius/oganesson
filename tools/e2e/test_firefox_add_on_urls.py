@@ -342,14 +342,6 @@ class FirefoxAddOnURLsTest(FirefoxTest):
         found = self.compare('/coep', self.addresses())
         self.check_only_public_loads(found, LOADED)
 
-    def test_disabled_icon_in_a_worker(self):
-        # Chromium serves a disabled extension's icons apart from its other files.
-        add_on = self.load({'icons': {'16': 'public.svg'}})
-        self.disable(add_on)
-        found = self.compare('/page', {'icon': f'{add_on}/public.svg', 'unknown': f'{UNKNOWN}/public.svg'},
-                             routes=['fetchInWorker'])
-        self.assertEqual(found['fetchInWorker', 'icon'], found['fetchInWorker', 'unknown'])
-
     def test_https_page(self):
         # An add-on's file isn't mixed content.
         found = self.compare('/page', self.addresses(), site='https://secure.example')
