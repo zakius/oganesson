@@ -207,10 +207,6 @@ LOADED = {
 }
 # What no page gets of any add-on's file, public or not.
 REFUSED = {'fetchSameOrigin': ['threw', 'TypeError', 'Failed to fetch'], 'worker': 'SecurityError'}
-# Chromium gives a page's worker a disabled extension's public files, at the
-# chrome-extension: address as well: only a document asks the renderer's
-# ResourceRequestPolicy, which knows enabled ones alone.
-WORKER_ROUTES = ('fetchInWorker', 'importScripts')
 TOP = '<!DOCTYPE html><link rel="icon" href="data:,"><title>web page</title>'
 
 
@@ -316,12 +312,12 @@ class FirefoxAddOnURLsTest(FirefoxTest):
                     self.assertEqual(result, refused[route])
                 elif name in ('public', "Chrome extension's public"):
                     self.assertEqual(result, loaded[route])
-                elif name != 'disabled' or route not in WORKER_ROUTES:
+                else:
                     self.assertNotEqual(result, loaded[route], 'a file that no page may load')
         # A page can't tell these apart.
         for route in {route for route, _ in found}:
             for name in ('private', 'disabled', "Chrome extension's private"):
-                if (route, name) in found and (name != 'disabled' or route not in WORKER_ROUTES):
+                if (route, name) in found:
                     with self.subTest(route=route, address=name, like='unknown'):
                         self.assertEqual(found[route, name], found[route, 'unknown'])
 
