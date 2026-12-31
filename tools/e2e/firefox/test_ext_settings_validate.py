@@ -10,7 +10,7 @@ from extension_test_utils import FirefoxTest
 from firefox.head_page_overrides import page_overrides
 
 
-class SettingsValidateTest(FirefoxTest):
+class SettingsTest(FirefoxTest):
     def install(self):
         self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
         extension = self.load_extension(
@@ -31,6 +31,8 @@ class SettingsValidateTest(FirefoxTest):
         self.is_(home, 'https://example.com/', 'Home page url is extension controlled')
         self.check(newtab.endswith('/newtab'), 'Newtab url is extension controlled')
 
+
+class MissingAddonTest(SettingsTest):
     def test_settings_validated(self):
         extension = self.install()
         # Persist the installed location while the manifest is still there.
@@ -42,6 +44,8 @@ class SettingsValidateTest(FirefoxTest):
         self.restart_from_profile()
         self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
 
+
+class DisabledAddonTest(SettingsTest):
     def test_settings_validated_safemode(self):
         extension = self.install()
         self.restart_from_profile()

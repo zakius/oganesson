@@ -160,7 +160,15 @@ class UserEventsTest(FirefoxTest):
         extension.send_message('openOptionsPage')
         extension.await_message('options-ready')
         options = head_options_ui.options_page(self, extension)
-        options.click('#link')
+        # The webview can load before the dialog has finished opening.
+        # Its click handler clears itself before it requests the permission.
+        def clicked():
+            if options.eval("document.querySelector('#link').onclick === null", gesture=False):
+                return True
+            options.click('#link')
+            return False
+
+        wait_for(clicked, interval=0.25, what='click on the options link')
         self.check_request(extension, 'history')
         options.close()
         self.browser.close_target(tab)

@@ -5,7 +5,8 @@ Use real signed XPI updates (head_updates.py). Read the homepage
 through browserSettings and use another built-in if DuckDuckGo is already
 the default. Left out Gecko's internal ExtensionSettingsStore migration
 (two tests that write corrupt pre-bug-1757760 data and check its repair)
-and the SearchService observer topics."""
+and the SearchService observer topics. Use a fresh profile for each
+update because the browser throttles repeat requests for the same ID."""
 
 import json
 
@@ -71,6 +72,8 @@ class SettingsOverridesUpdateTest(UpdateTest):
     def check_home(self, suffix):
         self.check(page_overrides(self)[0].endswith(suffix), f'Homepage ends in {suffix}')
 
+
+class RemoveOverridesTest(SettingsOverridesUpdateTest):
     def test_overrides_update_removal(self):
         extension = self.start(self.overrides)
         self.check(not buttons(self, KEEP_HOME), 'Default override should not prompt')
@@ -81,6 +84,8 @@ class SettingsOverridesUpdateTest(UpdateTest):
         self.is_(default_engine(self), self.original, 'Reverted to the original search engine')
         extension.unload(check=False)
 
+
+class AddOverridesTest(SettingsOverridesUpdateTest):
     def test_overrides_update_adding(self):
         extension = self.start({})
         self.is_(page_overrides(self)[0], self.home, 'Default homepage')
@@ -90,6 +95,8 @@ class SettingsOverridesUpdateTest(UpdateTest):
         self.is_(default_engine(self), self.original, 'Updating cannot change the default')
         extension.unload(check=False)
 
+
+class ChangeHomeTest(SettingsOverridesUpdateTest):
     def test_overrides_update_homepage_change(self):
         extension = self.start({'homepage': HOME})
         self.check_home(HOME)
@@ -97,6 +104,8 @@ class SettingsOverridesUpdateTest(UpdateTest):
         self.check_home(NEXT_HOME)
         extension.unload(check=False)
 
+
+class SearchPromptsTest(SettingsOverridesUpdateTest):
     def test_default_search_prompts(self):
         overrides = {'search_provider': provider('Example')}
         extension = self.start(overrides, 'test_default_update@tests.mozilla.org')

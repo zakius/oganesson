@@ -3,7 +3,8 @@ toolkit/components/extensions/test/mochitest/test_ext_request_urlClassification.
 
 Keep Firefox's tracker and non-tracker URLs and its expectations for both
 proxy and webRequest. This browser has no equivalent to Gecko's test tracker
-list. Left out the UrlClassifierTestUtils setup and cleanup."""
+list. Report a missing classification to browser.test before dereferencing
+it, so that a thrown listener exception cannot go unnoticed. Left out the UrlClassifierTestUtils setup and cleanup."""
 
 import json
 
@@ -75,6 +76,10 @@ document.body.appendChild(img);
         }
         let expect = expected[details.url];
         if (expect) {
+          browser.test.assertTrue(!!details.urlClassification, "Expected URL classification");
+          if (!details.urlClassification) {
+            return false;
+          }
           if (expect.first) {
             browser.test.assertTrue(details.urlClassification.firstParty.includes("tracking"), "tracking firstParty");
           } else {

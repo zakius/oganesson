@@ -2,8 +2,7 @@
 toolkit/components/extensions/test/xpcshell/test_ext_storage_managed.js.
 
 Supply the native manifest's data by policy (head_storage_managed.py).
-Keep the null value, key order and missing-manifest expectations. Chromium
-has a different error for a read-only store. Left out the console warnings
+Keep the null value, key order and missing-manifest expectations. Left out the console warnings
 from Gecko's unimplemented storage.managed.onChanged event."""
 
 from extension_test_utils import JS, FirefoxTest
@@ -31,19 +30,19 @@ class StorageManagedTest(FirefoxTest):
         extension = managed_extension(self, ID, DATA, PROPERTIES, background=JS('''async function () {
       await browser.test.assertRejects(
         browser.storage.managed.set({ a: 1 }),
-        "This is a read-only store.",
+        /storage.managed is read-only/,
         "browser.storage.managed.set() rejects because it's read only"
       );
 
       await browser.test.assertRejects(
         browser.storage.managed.remove("str"),
-        "This is a read-only store.",
+        /storage.managed is read-only/,
         "browser.storage.managed.remove() rejects because it's read only"
       );
 
       await browser.test.assertRejects(
         browser.storage.managed.clear(),
-        "This is a read-only store.",
+        /storage.managed is read-only/,
         "browser.storage.managed.clear() rejects because it's read only"
       );
 
