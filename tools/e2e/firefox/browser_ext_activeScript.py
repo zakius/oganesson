@@ -4,12 +4,16 @@ browser/components/extensions/test/browser/browser_ext_activeScript.js.
 Use chrome://extensions to withhold site access and grant it for a
 specific site. Name the six add-ons after their Gecko IDs so the test
 can click their distinct rows in the Extensions menu. Navigate the nested
-same-origin frame from its parent document."""
+same-origin frame from its parent document. Firefox's test enables the
+disabled rows of the menu to click them; here, as for the user, they stay
+disabled, and the page tells how many scripts ran. The Manifest V2 add-on
+has its one site as a permission, since the user can't grant it one."""
 
 from extension_test_utils import JS
 from firefox import head
 from firefox.head_contentscript import DUMMY, developer_private, html, set_site_access
 from firefox.head_mochitest import MochitestTest
+from harness import wait_for
 
 BASE = '/browser/browser/components/extensions/test/browser'
 ORDER = ['document_start', 'document_end', 'document_idle']
@@ -119,7 +123,7 @@ class ActiveScriptTest(MochitestTest):
             'manifest_version': version,
             'name': name,
             'browser_specific_settings': {'gecko': {'id': name}},
-            'permissions': ['activeTab', 'scripting'],
+            'permissions': ['activeTab', 'scripting', *([granted] if number == 0 else [])],
             'content_scripts': [] if number == 5 else [{'matches': ['*://*/*'], 'js': ['static.js']}],
         }
         if not self.panel:
@@ -133,7 +137,7 @@ class ActiveScriptTest(MochitestTest):
         extension.startup()
         if number in (1, 2, 3, 4):
             set_site_access(self, extension, 'ON_SPECIFIC_SITES')
-        if granted:
+        if granted and number:
             developer_private(self, 'addHostPermission', extension.id, granted)
         return extension
 
@@ -146,18 +150,30 @@ class ActiveScriptTest(MochitestTest):
             button = self.browser.wait_view('ExtensionsMenuButton', Text=extension.manifest['name'])
         else:
             button = self.browser.toolbar_button(extension.id)
-        self.browser.click_view(button)
+        clicked = button['Enabled'] == 'true'
+        if clicked:
+            self.browser.click_view(button)
+            if self.panel:
+                wait_for(lambda: not any(view.visible for view in self.browser.views('ExtensionMenuItemView')),
+                         what='the click to close the Extensions menu')
+        else:
+            head.close_extensions_panel(self)
         received = [extension.await_message('injected', timeout=10) for _ in hosts]
         extension.send_message('injected-flush?')
         self.assertEqual(extension.await_message('injected'), 'flush')
         self.assertEqual(sorted(received), list(hosts))
+        if not clicked:
+            # Without a click there is no activeTab to count them with.
+            self.assertEqual(self.page.eval(f"document.body.dataset['{extension.id}'] | 0"), count)
+            return
         if self.panel:
             extension.send_message('execute-count-script')
         self.assertEqual(extension.await_message('scriptCount', timeout=10), count)
 
     def verify(self, panel):
         self.panel = panel
-        self.load_url(self.tab, 'about:blank')
+        self.page = self.tab
+        self.load_url(self.page, 'about:blank')
         example = '*://example.com/*'
         for i, grant in enumerate((example, None, example, '*://mochi.test/*', None, None)):
             self.make_extension(i, grant)
@@ -171,7 +187,7 @@ class ActiveScriptTest(MochitestTest):
                 'allFrames': True, 'persistAcrossSessions': False,
             })
             extension.await_message('dynamic-script-done')
-        page = self.open_tab(f'https://example.com{BASE}/file_with_xorigin_frame.html')
+        self.page = self.open_tab(f'https://example.com{BASE}/file_with_xorigin_frame.html')
         static = 'static@example.com'
         frame = 'dynamic-frame@example.com'
         top = 'dynamic-top@example.com'
@@ -190,7 +206,7 @@ class ActiveScriptTest(MochitestTest):
         self.assertEqual(auto.await_message('injected'), frame)
         for i, count in enumerate([4, 1, 1, 4, 1, 3]):
             self.click(i, count, *([frame] if i in (3, 5) else []))
-        self.browser.close_target(page)
+        self.browser.close_target(self.page)
 
         for stage in reversed(ORDER):
             self.extensions[4].send_message('dynamic-script', {
@@ -198,7 +214,7 @@ class ActiveScriptTest(MochitestTest):
                 'matches': ['http://mochi.test/*'], 'persistAcrossSessions': False,
             })
             self.extensions[4].await_message('dynamic-script-done')
-        page = self.open_tab('http://mochi.test:8888/')
+        self.page = self.open_tab('http://mochi.test:8888/')
         static = 'static@mochi.test:8888'
         top = 'dynamic-top@mochi.test:8888'
         self.assertEqual(auto.await_message('injected'), static)
@@ -214,7 +230,7 @@ class ActiveScriptTest(MochitestTest):
             self.click(i, count)
         for extension in list(self.extensions):
             extension.unload()
-        self.browser.close_target(page)
+        self.browser.close_target(self.page)
 
     def test_action_active_script(self):
         self.verify(False)
