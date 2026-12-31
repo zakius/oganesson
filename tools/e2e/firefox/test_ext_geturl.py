@@ -423,6 +423,8 @@ class FirefoxResourceTest(FirefoxTest):
                     other.getAttributeNS(null, "src"), holder.firstChild.href,
                     holder.outerHTML.includes(url), image.matches('[src="' + url + '"]'),
                     document.querySelector('[src="' + url + '"]') === image, ...mod.default,
+                    holder.firstChild.origin, holder.firstChild.protocol,
+                    new URL(url).origin, new URL(url).protocol, new URL(url).href,
                   ]);
                 }'''),
             })
@@ -432,9 +434,10 @@ class FirefoxResourceTest(FirefoxTest):
             root = f'moz-extension://{extension.id}/'
             image = root + 'public.svg'
             self.assertEqual(extension.await_message('result'), [image] * 5 + [
-                True, True, True, root + 'mod.js', image])
+                True, True, True, root + 'mod.js', image] +
+                [root[:-1], 'moz-extension:'] * 2 + [image])
             self.assertEqual(page.eval('document.querySelector("a").getAttribute("href")'),
-                             f'chrome-extension://{extension.id}/public.svg')
+                             f'moz-extension://{extension.id}/public.svg')
         finally:
             self.browser.close_target(page)
             extension.unload()
@@ -615,6 +618,306 @@ class FirefoxResourceTest(FirefoxTest):
         finally:
             extension.unload()
 
+    def test_written_back(self):
+        # A content script that writes back what it read changes nothing that
+        # the page wrote, whichever name of the add-on's address it holds.
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['write.js']}],
+                      'web_accessible_resources': ['public.svg']},
+            files={'public.svg': self.image, 'write.js': '''
+              window.addEventListener("write", () => {
+                const all = selector => document.querySelectorAll(selector);
+                const computed = [];
+                document.querySelector("#written base").href = document.baseURI;
+                for (const link of all("#written a")) {
+                  link.href = link.href;
+                  link.href = new URL(link.href).href;
+                  link.href = URL.parse("", link.href);
+                  link.href = new URL("#part", link.href);
+                  link.protocol = link.protocol;
+                  link.hash = link.hash;
+                }
+                for (const image of all("#written img")) {
+                  image.src = image.src;
+                  image.srcset = image.srcset;
+                }
+                for (const form of all("#written form")) form.action = form.action;
+                for (const link of all("#written image")) link.href.baseVal = link.href.baseVal;
+                for (const styled of all("#written [style]")) {
+                  const {style} = styled;
+                  style.setProperty("--x", style.getPropertyValue("--x"));
+                  style.backgroundImage = style.backgroundImage;
+                  style.cssText = style.cssText;
+                  const map = styled.attributeStyleMap;
+                  map.set("background-image", map.get("background-image"));
+                  map.set("--x", map.get("--x"));
+                  computed.push(getComputedStyle(styled).backgroundImage);
+                }
+                for (const el of all("#written *")) {
+                  for (const {name} of [...el.attributes]) el.setAttribute(name, el.getAttribute(name));
+                  for (const attribute of el.attributes) attribute.value = attribute.value;
+                }
+                for (const {sheet} of all("#written style")) {
+                  const {cssText} = sheet.cssRules[0];
+                  sheet.deleteRule(0);
+                  sheet.insertRule(cssText);
+                }
+                const written = document.querySelector("#written");
+                written.dataset.rules = Array.from(all("#written style"),
+                    style => style.sheet.cssRules[0].cssText).join();
+                written.dataset.computed = computed.join();
+                for (const style of all("#written style")) style.textContent = style.textContent;
+                written.innerHTML = written.innerHTML;
+              });
+            '''})
+        extension.startup()
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            before, after, rules, computed = page.eval('''(id => {
+              const written = document.createElement("div");
+              written.id = "written";
+              for (const scheme of ["chrome-extension", "moz-extension"]) {
+                const url = scheme + "://" + id + "/public.svg#part";
+                written.innerHTML += `<base href="${url}"><a href="${url}"></a><img src="${url}" srcset="${url} 1x">
+                  <form action="${url}"></form><svg><image href="${url}"></image></svg>
+                  <p style='background-image: url("${url}"); --x: url("${url}");'></p>
+                  <style>.${scheme} { background-image: url("${url}"); }</style>`;
+              }
+              document.body.append(written);
+              // A later write could hide what an earlier one changed.
+              const observer = new MutationObserver(() => {});
+              const other = value => !value?.includes("moz-extension:") + 2 * !value?.includes("chrome-extension:");
+              const first = new Map(Array.from(written.querySelectorAll("*"), el => [el,
+                  new Map(Array.from(el.attributes, ({name, value}) => [name, other(value)]))]));
+              observer.observe(written, {subtree: true, attributes: true, attributeOldValue: true});
+              const rules = () => Array.from(document.querySelectorAll("#written style"),
+                  style => style.sheet.cssRules[0].cssText).join();
+              const computed = Array.from(document.querySelectorAll("#written p"),
+                  styled => getComputedStyle(styled).backgroundImage).join();
+              const before = [written.innerHTML, rules()];
+              dispatchEvent(new Event("write"));
+              const records = observer.takeRecords();
+              const changed = records.filter(({target, attributeName, oldValue}) =>
+                  first.get(target)?.has(attributeName) &&
+                  first.get(target).get(attributeName) !== other(oldValue))
+                  .map(({target, attributeName, oldValue}) => [target.localName, attributeName, oldValue]);
+              if (records.length < 20 || changed.length) throw new Error(JSON.stringify(changed) + records.length);
+              return [before, [written.innerHTML, rules()], written.dataset.rules,
+                      written.dataset.computed === computed];
+            })("%s")''' % extension.id)
+            self.assertEqual(after, before)
+            self.assertEqual(rules, before[1])
+            self.assertTrue(computed, 'the computed styles that the page reads')
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_resolved_addresses_in_a_page(self):
+        # What the browser resolves from the page's elements has the scheme that
+        # was written, for the page and for the content script that wrote it.
+        read = '''(async () => {
+          const get = selector => document.querySelector(selector);
+          await get("img").decode();
+          const rows = {
+            currentSrc: get("img").currentSrc, src: get("img").src, link: get("link").href,
+            sheet: get("link").sheet?.href, imported: get("style").sheet.cssRules[0].href,
+            importedSheet: get("style").sheet.cssRules[0].styleSheet?.href,
+            script: get("script[src]").src, frame: get("iframe").src, form: get("form").action,
+            media: get("video").currentSrc, computed: getComputedStyle(get("form")).backgroundImage,
+          };
+          return Object.entries(rows).map(([name, value]) => name + " " + value);
+        })()'''
+        write = JS('''async function write(root) {
+          const holder = document.createElement("div");
+          holder.innerHTML = `<link rel="stylesheet" href="${root}own.css"><img src="${root}public.svg">
+            <style>@import url("${root}own.css");</style><iframe src="${root}frame.html"></iframe>
+            <form action="${root}frame.html" style="background: url(${root}public.svg)"></form>
+            <video src="${root}none.webm"></video>`;
+          const script = document.createElement("script");
+          script.src = root + "own.js";
+          const loaded = Promise.all([script, ...holder.querySelectorAll("link, style, iframe")]
+              .map(el => new Promise(resolve => { el.onload = resolve; })));
+          document.body.append(holder, script);
+          await loaded;
+        }''')
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['main.js']}],
+                      'web_accessible_resources': ['*']},
+            files={'public.svg': self.image, 'own.css': 'p {}', 'own.js': '', 'frame.html': '',
+                   'main.js': f'''(async () => {{
+                     if (location.hash) return;
+                     await ({write.source})(browser.runtime.getURL(""));
+                     browser.test.sendMessage("read", await {read});
+                   }})()'''})
+        extension.startup()
+        root = f'moz-extension://{extension.id}/'
+        page = self.open_tab(self.server.url('/resources'))
+        own = self.open_tab(self.server.url('/resources') + '#page')
+        try:
+            shown = extension.await_message('read')
+            for row in shown:
+                self.assertIn(root, row)
+            self.assertEqual(page.eval(read), shown)
+            own.eval(f'({write.source})("{root}")')
+            self.assertEqual(own.eval(read), shown)
+            # They stay when the elements change.
+            self.assertEqual(own.eval('''(async () => {
+              const base = document.createElement("base");
+              base.href = document.querySelector("link").href;
+              document.head.append(base);
+              const relative = new Image();
+              relative.src = "public.svg";
+              await relative.decode();
+              base.remove();
+              const image = document.querySelector("img"), link = document.querySelector("link");
+              const {sheet} = link, [rule] = document.querySelector("style").sheet.cssRules;
+              const imported = rule.styleSheet;
+              image.src = "/other.svg";
+              link.remove();
+              document.querySelector("style").sheet.deleteRule(0);
+              return [relative.currentSrc, image.currentSrc, sheet.href, imported.href];
+            })()'''), [root + 'public.svg'] * 2 + [root + 'own.css'] * 2)
+        finally:
+            self.browser.close_target(own)
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_elements_from_content_script(self):
+        # What the browser decides from an element's address before the load
+        # resolves it: a frame's permissions, a module's identity and whether
+        # an image is in the cache.
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': ['main.js']}],
+                      'web_accessible_resources': ['*']},
+            files={'public.svg': self.image, 'frame.html': '<script src="frame.js"></script>',
+                   'frame.js': '''navigator.wakeLock.request("screen").then(() => "allowed", String)
+                                   .then(result => parent.postMessage(result, "*"));''',
+                   'module.js': 'import "./dependency.js";',
+                   'dependency.js': 'document.body.append(document.createElement("hr"));',
+                   'other.js': 'document.body.append(document.createElement("wbr"));',
+                   'main.js': JS('''async function main() {
+                     const url = path => browser.runtime.getURL(path);
+                     const frame = async allow => {
+                       const el = document.createElement("iframe");
+                       el.allow = allow;
+                       el.src = url("frame.html");
+                       const said = new Promise(resolve => addEventListener("message",
+                           event => resolve(event.data), {once: true}));
+                       document.body.append(el);
+                       return (await said).includes("permissions policy");
+                     };
+                     const refused = [await frame("screen-wake-lock"), await frame("")];
+                     for (const path of ["module.js", "dependency.js"]) {
+                       const script = document.createElement("script");
+                       script.type = "module";
+                       script.src = url(path);
+                       const loaded = new Promise(resolve => { script.onload = resolve; });
+                       document.body.append(script);
+                       await loaded;
+                     }
+                     const image = new Image();
+                     image.src = url("public.svg");
+                     await image.decode();
+                     document.body.append(image);
+                     const cached = new Image();
+                     cached.src = url("public.svg");
+                     browser.test.sendMessage("result", [
+                         refused, document.querySelectorAll("hr").length, cached.complete]);
+                   }''')})
+        extension.startup()
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            self.assertEqual(extension.await_message('result'), [[False, True], 1, True])
+            # One file imported under both of its addresses.
+            real = f'chrome-extension://{extension.id}/'
+            self.assertEqual(page.eval('''(async (shown, real) => {
+              const script = document.createElement("script");
+              script.type = "module";
+              script.textContent = `import "${shown}other.js"; import "${real}other.js";
+                  dispatchEvent(new Event("ran"));`;
+              const ran = new Promise((resolve, reject) => {
+                addEventListener("ran", resolve, {once: true});
+                setTimeout(reject, 5000, new Error("the import hangs"));
+              });
+              document.body.append(script);
+              await ran;
+              return document.querySelectorAll("wbr").length;
+            })("%s", "%s")''' % (real.replace('chrome', 'moz'), real)), 1)
+            # A saved page has its files at the addresses as written.
+            archive = self.browser.root / 'saved.mhtml'
+            archive.write_text(page.call('Page.captureSnapshot', format='mhtml')['data'])
+            self.assertIn('moz-extension://', archive.read_text())
+            saved = self.open_tab(archive.as_uri())
+            self.assertEqual(saved.eval('''Array.from(document.querySelectorAll("img"),
+                                                    image => image.naturalWidth)'''), [37])
+            self.browser.close_target(saved)
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_elements_of_a_removed_frame(self):
+        # Their document has no window left whose origin could be asked.
+        page = self.open_tab(self.server.url('/resources'))
+        try:
+            self.assertTrue(page.eval('''(() => {
+              for (const url of ["/a", "moz-extension://abcdefghijklmnopabcdefghijklmnop/a"]) {
+                const frame = document.createElement("iframe");
+                document.body.append(frame);
+                const inner = frame.contentDocument;
+                inner.body.innerHTML = "<style>p {}</style><img><iframe></iframe><script></script>";
+                const {sheet} = inner.querySelector("style");
+                const [image, nested, script, base] =
+                    ["img", "iframe", "script", "base"].map(name => inner.createElement(name));
+                frame.remove();
+                sheet.insertRule(`@import url("${url}")`);
+                image.src = url;
+                nested.allow = "fullscreen";
+                nested.src = url;
+                script.type = "module";
+                script.src = url;
+                base.href = url;
+                inner.head.append(image, nested, script, base);
+                [image.currentSrc, sheet.href, inner.baseURI];
+              }
+              return true;
+            })()'''))
+        finally:
+            self.browser.close_target(page)
+
+    def test_own_page_with_a_base_and_blobs(self):
+        extension = self.load_extension(files={
+            'page.html': '<!doctype html><head></head><body>', 'public.svg': self.image,
+            'app/worker.js': 'postMessage(location.href)'})
+        extension.startup()
+        root = f'moz-extension://{extension.id}/'
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        try:
+            self.assertEqual(page.eval('''(async root => {
+              const base = document.createElement("base");
+              base.href = root + "app/";
+              document.head.append(base);
+              const worker = new Worker("worker.js");
+              const address = await new Promise(resolve => {
+                worker.onmessage = event => resolve(event.data);
+              });
+              worker.terminate();
+              history.replaceState({}, "", "other");
+              const image = new Image();
+              image.src = URL.createObjectURL(await (await fetch(root + "public.svg")).blob());
+              await image.decode();
+              const link = document.createElement("link");
+              link.rel = "stylesheet";
+              link.href = URL.createObjectURL(new Blob(["p {}"], {type: "text/css"}));
+              await new Promise(resolve => { link.onload = resolve; document.head.append(link); });
+              return [address, location.href, document.baseURI,
+                      image.currentSrc === image.src, link.sheet.href === link.href,
+                      link.href.startsWith("blob:" + root), new URL(root.slice(0, -1)).href];
+            })("%s")''' % root), [root + 'app/worker.js', root + 'app/other', root + 'app/',
+                                True, True, True, root])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
     def test_css_from_content_script(self):
         # Every way a content script hands CSS or markup text to its page. The
         # image has to load, and the add-on has to read its own address back.
@@ -765,7 +1068,7 @@ class FirefoxResourceTest(FirefoxTest):
               const values = el.attributeStyleMap;
               return [el.style.backgroundImage, String(values.get("content")), String(values.get("--icon")),
                       values.get("--icon")[0], el.style.getPropertyValue("--assigned"),
-                      el.style.getPropertyValue("--copied")].every(s => s.includes("chrome-extension://"));
+                      el.style.getPropertyValue("--copied")].every(s => s.includes("moz-extension://"));
             })()"""), True)
             narrow = '''Array.from(document.querySelectorAll("[id]"))
                 .filter(el => el.offsetWidth !== 37 && el.id !== "rule").map(el => el.id)'''
@@ -835,6 +1138,8 @@ class FirefoxResourceTest(FirefoxTest):
                 <div style="background-image: url(${url})"></div>`;
               document.body.append(own);
               own.lastElementChild.style.setProperty("--image", `url(${url})`);
+              // Changing a part of an address writes all of it back.
+              for (const link of document.querySelectorAll("a[href], svg a")) link.search = "?part";
               history.replaceState({}, "", browser.runtime.getURL("page.html") + "?a");
               let parentId;
               for (let depth = 0; depth < 6; depth++) {
