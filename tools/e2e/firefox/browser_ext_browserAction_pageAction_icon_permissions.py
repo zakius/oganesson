@@ -278,18 +278,20 @@ class BrowserActionPageActionIconPermissionsTest(FirefoxTest):
 
         extension.unload()
 
-    def test_07_no_declarative_content(self):
-        """Not Firefox's: declarativeContent.SetIcon loads its image with
-        setIcon()'s code and gives the extension an object with the pixels, so
-        an add-on that had it could read another site's image."""
-        for key in ('permissions', 'optional_permissions'):
-            extension = self.load_extension(
-                manifest={key: ['declarativeContent'], 'browser_action': {}},
-                background=JS('''async function () {
-      await browser.permissions.request({ permissions: ["declarativeContent"] }).catch(() => {});
+    def test_07_no_api_that_returns_the_pixels(self):
+        """Not Firefox's: declarativeContent.SetIcon and
+        omnibox.sendSuggestions() make their icons with setIcon()'s code and
+        give the extension the pixels, so an add-on that had either could read
+        another site's image."""
+        extension = self.load_extension(
+            manifest={'permissions': ['declarativeContent'],
+                      'omnibox': {'keyword': 'icons'}, 'browser_action': {}},
+            background=JS('''function () {
       browser.test.assertEq(undefined, chrome.declarativeContent, "no declarativeContent");
-      browser.test.notifyPass("no declarativeContent");
+      browser.test.assertEq("object", typeof browser.omnibox, "has omnibox");
+      browser.test.assertEq(undefined, chrome.omnibox.sendSuggestions, "no sendSuggestions()");
+      browser.test.notifyPass("no pixels");
     }'''))
-            extension.startup()
-            extension.await_finish('no declarativeContent')
-            extension.unload()
+        extension.startup()
+        extension.await_finish('no pixels')
+        extension.unload()
