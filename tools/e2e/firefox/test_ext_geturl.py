@@ -684,12 +684,24 @@ class FirefoxResourceTest(FirefoxTest):
                   <style>.${scheme} { background-image: url("${url}"); }</style>`;
               }
               document.body.append(written);
+              // A later write could hide what an earlier one changed.
+              const observer = new MutationObserver(() => {});
+              const other = value => !value?.includes("moz-extension:") + 2 * !value?.includes("chrome-extension:");
+              const first = new Map(Array.from(written.querySelectorAll("*"), el => [el,
+                  new Map(Array.from(el.attributes, ({name, value}) => [name, other(value)]))]));
+              observer.observe(written, {subtree: true, attributes: true, attributeOldValue: true});
               const rules = () => Array.from(document.querySelectorAll("#written style"),
                   style => style.sheet.cssRules[0].cssText).join();
               const computed = Array.from(document.querySelectorAll("#written p"),
                   styled => getComputedStyle(styled).backgroundImage).join();
               const before = [written.innerHTML, rules()];
               dispatchEvent(new Event("write"));
+              const records = observer.takeRecords();
+              const changed = records.filter(({target, attributeName, oldValue}) =>
+                  first.get(target)?.has(attributeName) &&
+                  first.get(target).get(attributeName) !== other(oldValue))
+                  .map(({target, attributeName, oldValue}) => [target.localName, attributeName, oldValue]);
+              if (records.length < 20 || changed.length) throw new Error(JSON.stringify(changed) + records.length);
               return [before, [written.innerHTML, rules()], written.dataset.rules,
                       written.dataset.computed === computed];
             })("%s")''' % extension.id)
@@ -749,15 +761,22 @@ class FirefoxResourceTest(FirefoxTest):
             own.eval(f'({write.source})("{root}")')
             self.assertEqual(own.eval(read), shown)
             # They stay when the elements change.
-            self.assertEqual(own.eval('''(() => {
+            self.assertEqual(own.eval('''(async () => {
+              const base = document.createElement("base");
+              base.href = document.querySelector("link").href;
+              document.head.append(base);
+              const relative = new Image();
+              relative.src = "public.svg";
+              await relative.decode();
+              base.remove();
               const image = document.querySelector("img"), link = document.querySelector("link");
               const {sheet} = link, [rule] = document.querySelector("style").sheet.cssRules;
               const imported = rule.styleSheet;
               image.src = "/other.svg";
               link.remove();
               document.querySelector("style").sheet.deleteRule(0);
-              return [image.currentSrc, sheet.href, imported.href];
-            })()'''), [root + 'public.svg', root + 'own.css', root + 'own.css'])
+              return [relative.currentSrc, image.currentSrc, sheet.href, imported.href];
+            })()'''), [root + 'public.svg'] * 2 + [root + 'own.css'] * 2)
         finally:
             self.browser.close_target(own)
             self.browser.close_target(page)
@@ -775,6 +794,7 @@ class FirefoxResourceTest(FirefoxTest):
                                    .then(result => parent.postMessage(result, "*"));''',
                    'module.js': 'import "./dependency.js";',
                    'dependency.js': 'document.body.append(document.createElement("hr"));',
+                   'other.js': 'document.body.append(document.createElement("wbr"));',
                    'main.js': JS('''async function main() {
                      const url = path => browser.runtime.getURL(path);
                      const frame = async allow => {
@@ -798,6 +818,7 @@ class FirefoxResourceTest(FirefoxTest):
                      const image = new Image();
                      image.src = url("public.svg");
                      await image.decode();
+                     document.body.append(image);
                      const cached = new Image();
                      cached.src = url("public.svg");
                      browser.test.sendMessage("result", [
@@ -807,6 +828,29 @@ class FirefoxResourceTest(FirefoxTest):
         page = self.open_tab(self.server.url('/resources'))
         try:
             self.assertEqual(extension.await_message('result'), [[False, True], 1, True])
+            # One file imported under both of its addresses.
+            real = f'chrome-extension://{extension.id}/'
+            self.assertEqual(page.eval('''(async (shown, real) => {
+              const script = document.createElement("script");
+              script.type = "module";
+              script.textContent = `import "${shown}other.js"; import "${real}other.js";
+                  dispatchEvent(new Event("ran"));`;
+              const ran = new Promise((resolve, reject) => {
+                addEventListener("ran", resolve, {once: true});
+                setTimeout(reject, 5000, new Error("the import hangs"));
+              });
+              document.body.append(script);
+              await ran;
+              return document.querySelectorAll("wbr").length;
+            })("%s", "%s")''' % (real.replace('chrome', 'moz'), real)), 1)
+            # A saved page has its files at the addresses as written.
+            archive = self.browser.root / 'saved.mhtml'
+            archive.write_text(page.call('Page.captureSnapshot', format='mhtml')['data'])
+            self.assertIn('moz-extension://', archive.read_text())
+            saved = self.open_tab(archive.as_uri())
+            self.assertEqual(saved.eval('''Array.from(document.querySelectorAll("img"),
+                                                    image => image.naturalWidth)'''), [37])
+            self.browser.close_target(saved)
         finally:
             self.browser.close_target(page)
             extension.unload()
