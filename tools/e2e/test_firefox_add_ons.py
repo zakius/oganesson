@@ -110,6 +110,18 @@ class FirefoxAddOnsTest(FirefoxAddOn):
         self.assertRegex(info['version'], r'^\d+\.\d+\.\d+\.\d+$')
         self.assertGreaterEqual(int(info['version'].split('.')[0]), 157)
 
+    def test_managed_storage_without_schema(self):
+        result = self.background_eval('''(async () => {
+            const managed = browser.storage.managed;
+            return Promise.all([
+                managed.get(), managed.getKeys(), managed.getBytesInUse(),
+                managed.set({key: 1}), managed.remove('key'), managed.clear(),
+            ].map(p => p.catch(error => error.message)));
+        })()''')
+        missing = 'Managed storage manifest not found'
+        readonly = 'storage.managed is read-only'
+        self.assertEqual(result, [missing, missing, 0, readonly, readonly, readonly])
+
     def test_storage_session(self):
         # Firefox has storage.session in Manifest V2 too (Ghostery, KeePassXC):
         # the promise form and the callback form. setAccessLevel only has to
