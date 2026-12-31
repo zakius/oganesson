@@ -10443,6 +10443,102 @@ class FirefoxCaptureTabTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxCaptureDataPageTest(FirefoxTest):
+    """An add-on with access to all sites captures a data: page and about:blank
+    without activeTab, as in Firefox (dubna#71). Such a page may show what the
+    page that opened it put there, so one that the add-on may not access stays
+    out of its reach, and an add-on without that access gets neither."""
+
+    GREEN = 'data:text/html,<body style="background: lime">'
+    CAPTURE = JS("""function background() {
+      browser.test.onMessage.addListener(async () => {
+        const [{id, windowId}] = await browser.tabs.query({active: true, currentWindow: true});
+        const color = async url => {
+          const context = new OffscreenCanvas(1, 1).getContext("2d");
+          context.drawImage(await createImageBitmap(await (await fetch(url)).blob()), 0, 0);
+          return [...context.getImageData(0, 0, 1, 1).data].join();
+        };
+        browser.test.sendMessage("captured", [
+          // Without all sites or activeTab the add-on lacks these functions.
+          await browser.tabs.captureTab?.(id).then(color, String) ?? "no function",
+          await browser.tabs.captureVisibleTab?.(windowId).then(color, String) ?? "no function",
+        ]);
+      });
+    }""")
+
+    def add_on(self, *permissions):
+        extension = self.load_extension(manifest={'permissions': ['tabs', *permissions]},
+                                        background=self.CAPTURE)
+        extension.startup()
+        return extension
+
+    def capture(self, extension):
+        extension.send_message('capture')
+        return extension.await_message('captured')
+
+    def assert_captured(self, extension, color):
+        self.assertEqual(self.capture(extension), [f'{color},255'] * 2)
+
+    def assert_refused(self, extension):
+        for answer in self.capture(extension):
+            self.assertRegex(answer, 'no function|permission|Cannot access')
+
+    def test_access(self):
+        all_sites = self.add_on('<all_urls>')
+        one_site = self.add_on('http://example.com/*')
+        active_tab = self.add_on('activeTab')
+        for url, color in ((self.GREEN, '0,255,0'), ('about:blank', '255,255,255')):
+            with self.subTest(url):
+                page = self.open_tab(url)
+                self.assert_captured(all_sites, color)
+                self.assert_refused(one_site)
+                # The user hasn't clicked its button.
+                self.assert_refused(active_tab)
+                self.browser.close_target(page)
+
+    def test_opener(self):
+        """A sandboxed frame of a local file opens about:blank, which has an
+        origin of its own there."""
+        file = self.browser.root / 'opener.html'
+        file.write_text("""<!DOCTYPE html><script>onmessage = () => { window.ready = true; }</script>
+            <iframe id="frame" sandbox="allow-scripts allow-popups" srcdoc="<script>
+              onmousemove = () => parent.postMessage('', '*');
+              onclick = () => open();
+            </script>"></iframe>""")
+        extension = self.add_on('<all_urls>')
+        opener = self.open_tab(file.as_uri())
+
+        def frame_gets_the_mouse():
+            opener.call('Input.dispatchMouseEvent', type='mouseMoved', x=50, y=50)
+            return opener.eval('window.ready')
+        wait_for(frame_gets_the_mouse, what='the frame to get the mouse')
+        for file_access in (True, False):
+            with self.subTest(file_access=file_access):
+                if not file_access:
+                    extension.ready = False
+                    head_contentscript.developer_private(self, 'updateExtensionConfiguration', {
+                        'extensionId': extension.id, 'fileAccess': False})
+                    self.wait_reports(lambda: extension.ready, 'the background to load again')
+                known = {target['id'] for target in self.browser.targets()}
+                opener.click('#frame')
+                page = Page(wait_for(lambda: next((
+                    target for target in self.browser.targets()
+                    if target['id'] not in known and target['type'] == 'page'), None),
+                    what='the popup'))
+                self.assertEqual(page.eval('[location.href, origin]'), ['about:blank', 'null'])
+                if file_access:
+                    self.assert_captured(extension, '255,255,255')
+                else:
+                    self.assert_refused(extension)
+                self.browser.close_target(page)
+        self.browser.close_target(opener)
+
+    def test_browser_page(self):
+        page = self.open_tab('chrome://version')
+        self.assert_refused(self.add_on('<all_urls>'))
+        self.browser.close_target(page)
+
+
 class FirefoxPrintTest(FirefoxTest):
     """What Firefox's tests don't check of its print functions (dubna#73):
     that saveAsPDF follows its page settings, and that print() opens the
