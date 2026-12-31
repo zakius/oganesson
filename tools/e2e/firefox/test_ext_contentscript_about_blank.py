@@ -5,8 +5,8 @@ The add-ons' code is Firefox's, as it is. Left out:
 - the about:blank and about:srcdoc frames of a blob: page: Chromium matches
   them by the blob: URL, Firefox by its origin;
 - tabs.executeScript() in the top-level about:blank after a click on the
-  add-on's button: activeTab gives no access to about:blank in Chromium. The
-  test reads which scripts ran from the content scripts' world instead."""
+  add-on's button. The test reads which scripts ran from the content scripts'
+  world instead, and test_firefox_active_scripts.py has the click."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_mochitest import DIR, MochitestTest

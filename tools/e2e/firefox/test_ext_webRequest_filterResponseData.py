@@ -7,7 +7,7 @@ path, not its query, so each target of a redirect has a path of its own.
 
 Left out: the prefs of Firefox's bytecode cache in
 test_08_alternate_cached_data, whose filters may also get the error "Channel is
-delivering cached alt-data" in Firefox; here they always get the script."""""
+delivering cached alt-data" in Firefox; here they always get the script."""
 
 import gzip
 import json

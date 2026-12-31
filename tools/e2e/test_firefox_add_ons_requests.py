@@ -515,6 +515,9 @@ class RequestCookiesTest(RequestsTest):
         self.assertEqual(self.ask(frame, 'http://allowed.test/to-page')['text'],
                          'none=normal; plain=normal')
         self.assertEqual(frame.eval('fetch("/echo").then(response => response.text())'), '')
+        self.assertEqual(self.ask(frame, 'http://page.test/cached')['text'],
+                         'none=normal; plain=normal; lax=normal; strict=normal')
+        self.assertEqual(frame.eval('fetch("/cached", {cache: "force-cache"}).then(response => response.text())'), '')
 
 
 if __name__ == '__main__':
