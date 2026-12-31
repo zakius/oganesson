@@ -32,11 +32,7 @@ frames between. The network service then sends SameSite cookies when the
 add-on has a host permission for the frame and the request is of the frame's
 site. To follow Firefox for Firefox add-ons only would take hooks in the
 browser, in the content embedder API and in Blink or the network service
-(zakius/dubna#146).
-
-test_03 fails: its content scripts fetch from a host the add-on may access,
-which this browser holds to CORS like the page's own requests, as it does
-Chrome extensions' (zakius/dubna#144)."""
+(zakius/dubna#146)."""
 
 from extension_test_utils import JS, FirefoxTest
 from harness import wait_for
