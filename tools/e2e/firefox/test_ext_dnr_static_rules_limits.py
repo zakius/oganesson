@@ -3,7 +3,9 @@ toolkit/components/extensions/test/xpcshell/test_ext_dnr_static_rules_limits.js.
 
 The test prefs lower Firefox's static rule and ruleset limits. Here
 use Chromium's published limits. Firefox counts only the guaranteed rules,
-even when the browser has room for more. Keep those expectations.
+even when the browser has room for more. Keep those expectations. Load
+through DevTools to get an install error for a manifest the browser
+refuses, then keep the installed add-on across the restart.
 
 Left out Gecko's ExtensionDNRStore contents, its schema and startup console
 warnings, and its preference and telemetry setup."""
@@ -51,6 +53,15 @@ class DnrStaticRulesLimitsTest(FirefoxTest):
                             f'GUARANTEED_MINIMUM_STATIC_RULES if ruleset "{name}" were to be enabled.'}
             self.is_(result, expected, f'Enabling {name}')
 
+        page = self.browser.extension_background(extension.id)
+        try:
+            self.assertEqual(page.eval('''(() => {
+                const dnr = browser.declarativeNetRequest;
+                return [dnr.GUARANTEED_MINIMUM_STATIC_RULES, dnr.MAX_NUMBER_OF_STATIC_RULESETS,
+                        dnr.MAX_NUMBER_OF_ENABLED_STATIC_RULESETS];
+            })()'''), [GUARANTEED, MAX_RULESETS, MAX_ENABLED])
+        finally:
+            page.close()
         assert_get_available_static_rule_count(extension, GUARANTEED - 2)
         update('ruleset_1', exceeds=True)
         assert_get_enabled_rulesets(extension, ['ruleset_0'])
@@ -72,7 +83,7 @@ class DnrStaticRulesLimitsTest(FirefoxTest):
     def test_static_rulesets_limits(self):
         names = [f'ruleset_{i}' for i in range(MAX_RULESETS + 1)]
         extension = self.load_rules({name: [get_dnr_rule()] for name in names},
-                                    names[:MAX_ENABLED + 1], use_addon_manager='permanent')
+                                    names[:MAX_ENABLED + 1])
         enabled = names[:MAX_ENABLED]
         first, second = names[MAX_ENABLED:MAX_ENABLED + 2]
         assert_get_enabled_rulesets(extension, enabled)
@@ -85,6 +96,8 @@ class DnrStaticRulesLimitsTest(FirefoxTest):
                                 {'disableRulesetIds': [names[0]], 'enableRulesetIds': [first]},
                                 {'disableRulesetIds': [first], 'enableRulesetIds': [second]})
         assert_get_enabled_rulesets(extension, enabled[1:] + [second])
+        extension.permanent = True
+        self.permanent.append(extension.folder)
         restart(self, extension)
         assert_get_enabled_rulesets(extension, enabled[1:] + [second])
         update_enabled_rulesets(extension, {'disableRulesetIds': [second]})

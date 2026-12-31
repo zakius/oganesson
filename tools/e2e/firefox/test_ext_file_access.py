@@ -9,6 +9,7 @@ content.XMLHttpRequest calls and the second add-on with no file access."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import DATA, developer_private
+from harness import wait_for
 
 
 class FileAccessTest(FirefoxTest):
@@ -28,6 +29,11 @@ class FileAccessTest(FirefoxTest):
         extension.ready = False
         developer_private(self, 'updateExtensionConfiguration',
                           {'extensionId': extension.id, 'fileAccess': allowed})
+        def reloaded():
+            info = self.browser.extension_info(extension.id)
+            return info['state'] == 'ENABLED' and info['fileAccess']['isActive'] == allowed
+
+        wait_for(reloaded, what='the file access switch after reloading the add-on')
         if extension.has_background():
             self.wait_reports(lambda: extension.ready, 'the reloaded background')
 
