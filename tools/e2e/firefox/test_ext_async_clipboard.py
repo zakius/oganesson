@@ -3,7 +3,8 @@ toolkit/components/extensions/test/mochitest/test_ext_async_clipboard.html.
 
 Use the browser's isolated X display for the clipboard. The helper page
 copies or pastes plain text and XSetSelectionOwner clears the selection.
-Keep Firefox's errors for a request without user activation."""
+The error for a request without user activation is checked by its name, since
+DOMException messages differ between engines."""
 
 import ctypes
 import json
@@ -35,22 +36,22 @@ WITHOUT_PERMISSION = JS('''async function withoutPermission() {
     });
     await browser.test.assertRejects(
       clipboardRead(),
-      "Clipboard read request was blocked due to lack of user activation.",
+      error => error.name === "NotAllowedError",
       "Read should be denied without permission"
     );
     await browser.test.assertRejects(
       clipboardWrite([item]),
-      "Clipboard write was blocked due to lack of user activation.",
+      error => error.name === "NotAllowedError",
       "Write should be denied without permission"
     );
     await browser.test.assertRejects(
       clipboardWriteText("blabla"),
-      "Clipboard write was blocked due to lack of user activation.",
+      error => error.name === "NotAllowedError",
       "WriteText should be denied without permission"
     );
     await browser.test.assertRejects(
       clipboardReadText(),
-      "Clipboard read request was blocked due to lack of user activation.",
+      error => error.name === "NotAllowedError",
       "ReadText should be denied without permission"
     );
     browser.test.sendMessage("ready");

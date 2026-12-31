@@ -18,10 +18,10 @@ class SettingsTest(FirefoxTest):
             manifest={
                 'version': '1.0',
                 'browser_specific_settings': {'gecko': {'id': 'test@mochi'}},
-                'chrome_url_overrides': {'newtab': 'newtab'},
+                'chrome_url_overrides': {'newtab': 'newtab.html'},
                 'chrome_settings_overrides': {'homepage': 'https://example.com/'},
             },
-            files={'newtab': '<!DOCTYPE html>'})
+            files={'newtab.html': '<!DOCTYPE html>'})
         extension.startup()
         self.check_extension_settings()
         return extension
@@ -29,7 +29,7 @@ class SettingsTest(FirefoxTest):
     def check_extension_settings(self):
         home, newtab = page_overrides(self)
         self.is_(home, 'https://example.com/', 'Home page url is extension controlled')
-        self.check(newtab.endswith('/newtab'), 'Newtab url is extension controlled')
+        self.check(newtab.endswith('/newtab.html'), 'Newtab url is extension controlled')
 
 
 class MissingAddonTest(SettingsTest):

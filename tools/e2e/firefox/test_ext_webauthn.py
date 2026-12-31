@@ -375,17 +375,15 @@ class WebAuthnTest(HttpsTest):
             },
             files={
                 'test.html': '<!DOCTYPE html><meta charset="utf-8"><script src="test.js"></script>',
-                'test.js': f'''function run() {{
-                    browser.test.onMessage.removeListener(run);
-                    {script}
-                }}
-                if (window === top) browser.test.onMessage.addListener(run);
-                else run();''',
+                'test.js': f'''function run() {{ {script} }}
+                if (window !== top) run();''',
             })
         extension.startup()
         self.page = self.open_tab(f'chrome-extension://{extension.id}/test.html')
         self.token = authenticator(self.page)
-        extension.send_message('start')
+        # Not with send_message(), which opens a DevTools session of each page:
+        # a page's authenticator goes when any of its sessions closes.
+        self.page.eval('run(); 0')
         return extension
 
     def tearDown(self):
@@ -407,7 +405,7 @@ class WebAuthnTest(HttpsTest):
         web = self.browser.page('https://www.example.com/')
         try:
             web.call('WebAuthn.addCredential', authenticatorId=authenticator(web), credential=credentials[0])
-            extension.send_message('continue')
+            self.page.eval("__fxtestDeliver(['continue']); 0")
             extension.await_message('web-assertion-done')
         finally:
             web.close()
