@@ -14878,6 +14878,64 @@ class FirefoxPrivateTabTest(FirefoxTest):
         extension.unload()
         self.assertEqual(self.private_tabs(extension), [])
 
+    def test_normal_tabs(self):
+        """The add-on's private tab works on the normal windows too, as a tab
+        manager does (dubna#496), and what it opens stays private."""
+        extension = self.private_add_on(permissions=[
+            *self.MANIFEST['permissions'], 'downloads', 'sessions', 'tabGroups'])
+        page, _ = self.open_private_tab(extension)
+        url = self.server.url('/')
+        result = page.eval(f'''(async url => {{
+          const normal = await browser.windows.create({{url, incognito: false}});
+          const [tab] = normal.tabs;
+          const own = await browser.tabs.getCurrent();
+          const result = {{}};
+          const check = async (name, call) => {{
+            result[name] = await Promise.resolve().then(call).catch(String);
+          }};
+          const kinds = list => [...new Set(list.map(({{incognito}}) => incognito))].sort();
+          await check("query", async () => kinds(await browser.tabs.query({{}})));
+          await check("windows", async () => kinds(await browser.windows.getAll()));
+          await check("current", async () => (await browser.tabs.query({{currentWindow: true}}))
+            .map(({{id}}) => id === own.id));
+          await check("getCurrent", async () =>
+            (await browser.windows.getCurrent()).id === own.windowId);
+          await check("get", async () => (await browser.tabs.get(tab.id)).incognito);
+          await check("update", async () =>
+            (await browser.tabs.update(tab.id, {{pinned: true}})).pinned);
+          await check("stores", async () =>
+            (await browser.cookies.getAllCookieStores()).map(({{id}}) => id).sort());
+          await check("create", async () => {{
+            const {{id, incognito, windowId}} = await browser.tabs.create({{url, active: false}});
+            await browser.tabs.remove(id);
+            return [incognito, windowId === own.windowId];
+          }});
+          await check("move", () => browser.tabs.move(tab.id, {{windowId: own.windowId, index: -1}})
+            .then(async () => (await browser.tabs.get(tab.id)).windowId === normal.id));
+          await check("closed", async () => Array.isArray(await browser.sessions.getRecentlyClosed()));
+          await check("remove", async () => {{
+            await browser.windows.remove(normal.id);
+            return (await browser.windows.getAll()).some(({{id}}) => id === normal.id);
+          }});
+          return result;
+        }})({json.dumps(url)})''')
+        self.assertEqual(result, {
+            'query': [False, True],
+            'windows': [False, True],
+            'current': [True],
+            'getCurrent': True,
+            'get': False,
+            'update': True,
+            'stores': ['firefox-default', 'firefox-private'],
+            'create': [True, True],
+            # As in Firefox, a tab doesn't move between normal and private windows.
+            'move': True,
+            'closed': True,
+            'remove': False,
+        })
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
+
     def test_windows_create(self):
         """The add-on's private tab opens a normal window only if it asks for
         one, and no container in a private window."""
