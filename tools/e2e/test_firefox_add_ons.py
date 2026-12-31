@@ -2204,6 +2204,23 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
         self.assertEqual(extension.await_message('left'), ['site', 'sub'])
         extension.unload()
 
+    def test_hostnames_passwords(self):
+        """Passwords can't go for some sites only. Firefox ignores the list
+        and removes them all; this browser refuses."""
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData']},
+            background=JS('''async function background() {
+              const hostnames = ["a.example.com"];
+              browser.test.sendMessage("errors", await Promise.all([
+                browser.browsingData.remove({hostnames}, {passwords: true}),
+                browser.browsingData.removePasswords({hostnames}),
+              ].map(call => call.then(() => null, ({message}) => message))));
+            }'''))
+        extension.startup()
+        self.assertEqual(extension.await_message('errors'),
+                         ["Passwords can't be cleared for some sites only."] * 2)
+        extension.unload()
+
 
 class FirefoxDottedHostCookieTest(FirefoxTest):
     """cookies.set() with a URL whose host starts with a dot (dubna#211), as
