@@ -14601,5 +14601,41 @@ class FirefoxPrivatePageTest(FirefoxTest):
         extension.unload()
 
 
+class FirefoxFileAccessTest(FirefoxTest):
+    """The user's switch for local files counts at once for an unpacked add-on,
+    whose ID comes from its Gecko ID and not from its folder."""
+
+    def test_switch(self):
+        file = self.browser.root / 'page.html'
+        file.write_text('<!DOCTYPE html><body>page')
+        extension = self.load_extension(
+            manifest={'permissions': ['<all_urls>', 'tabs'],
+                      'browser_specific_settings': {'gecko': {'id': 'file-access@example.org'}},
+                      'content_scripts': [{'matches': ['file:///*'], 'js': ['content.js']}]},
+            files={'content.js': 'document.body.append(" script");'},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async () => {
+                browser.test.sendMessage("ran", await browser.tabs.executeScript(
+                    {code: "document.body.append(' executed'); 1"}).then(() => true, () => false));
+              });
+            }"""))
+        extension.startup()
+        # An unpacked add-on starts with the switch on.
+        for allowed in (True, False, True):
+            with self.subTest(allowed=allowed):
+                if self.browser.extension_info(extension.id)['fileAccess']['isActive'] != allowed:
+                    extension.ready = False
+                    head_contentscript.developer_private(self, 'updateExtensionConfiguration', {
+                        'extensionId': extension.id, 'fileAccess': allowed})
+                    self.wait_reports(lambda: extension.ready, 'the background to load again')
+                page = self.open_tab(file.as_uri())
+                extension.send_message('run')
+                self.assertEqual(extension.await_message('ran'), allowed)
+                self.assertEqual(page.eval('document.body.textContent'),
+                                 'page script executed' if allowed else 'page')
+                self.browser.close_target(page)
+        extension.unload()
+
+
 if __name__ == '__main__':
     unittest.main()
