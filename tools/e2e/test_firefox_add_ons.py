@@ -5054,6 +5054,7 @@ class FirefoxProxyTest(BrowserTest):
         self.assertEqual(first, {'url': 'http://proxied.test/page', 'type': 'main_frame',
                                  'method': 'GET', 'frameId': 0, 'parentFrameId': -1,
                                  'incognito': False, 'thirdParty': False, 'fromCache': False,
+                                 'urlClassification': {'firstParty': [], 'thirdParty': []},
                                  'cookieStoreId': 'firefox-default'})
         self.assertEqual(refused_filters, [
             'Type error for parameter filter (Property "urls" is required) for proxy.onRequest.',
