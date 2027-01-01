@@ -462,6 +462,8 @@ def build(args):
     if args.windows:
         docker_build(WINDOWS_IMAGE, ROOT / 'windows/Dockerfile', base)
         sys.exit(build_windows(args))
+    if args.asan:
+        sys.exit(build_asan(args))
     tree_hash, files = patch_hash(), input_hashes()
     env = [('OGANESSON_PATCH_HASH', tree_hash)]
     if args.jobs:
@@ -479,6 +481,21 @@ def build(args):
         out = SRC / 'out' / ('Release' if args.release else 'Default')
         print(f'Built {out}/oganesson')
     sys.exit(code)
+
+
+def build_asan(args):
+    """The browser and UNIT_TESTS with AddressSanitizer, in out/Asan
+    (linux/asan-build.sh), from the tree the release build prepared."""
+    stamp_file = SRC / '.oganesson-prepared'
+    if not stamp_file.is_file() or stamp_file.read_text() != f'tree {patch_hash()}\n':
+        fail('the tree isn\'t prepared for these patches; run ./oganesson.py build --release first')
+    code = docker_run(['bash', f'{MOUNT}/linux/asan-build.sh', 'chrome',
+                       'components/on_device_translation/service:mock_translate_kit_lib', *UNIT_TESTS],
+                      [('OGANESSON_JOBS', str(args.jobs))], nice=args.nice,
+                      cpu_shares=256 if args.nice else None)
+    if code == 0:
+        print(f'Built {SRC}/out/Asan/oganesson')
+    return code
 
 
 def build_windows(args):
@@ -646,6 +663,9 @@ def main():
                               help='the Linux release build, official and for x86-64-v2, in out/Release')
     build_target.add_argument('--windows', action='store_true',
                               help='the Windows x64 release build, cross-compiled (see windows/)')
+    build_target.add_argument('--asan', action='store_true',
+                              help='the Linux build with AddressSanitizer in out/Asan, which '
+                                   'nothing ships; needs the tree that --release prepared')
     build_target.add_argument('--dev', action='store_true',
                               help='the dev build, a component build in out/Default that nothing '
                                    'ships; it shares no objects with the release build')
