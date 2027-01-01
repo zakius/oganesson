@@ -2,8 +2,11 @@
 browser/components/extensions/test/browser/browser_ext_autocompletepopup.js.
 
 The options page is a webview in chrome://extensions. Wait for focus
-and observe the datalist in the browser's own autofill popup. Left out the
+and observe the datalist in the browser's own autofill popup. One click
+opens it here, where Firefox takes two, so the second closes it. Left out the
 focus of the Firefox add-on card's More Options button."""
+
+import time
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_browserAction, head_pageAction
@@ -21,8 +24,8 @@ class AutocompletePopupTest(FirefoxTest):
 
         wait_for(lambda: page.eval('document.hasFocus()', gesture=False), what='focus in the add-on')
         page.click('#test-input')
-        page.click('#test-input')
         wait_for(shown, timeout=5, what='the datalist popup to open')
+        time.sleep(0.2)  # Chromium passes over a click in the 100 ms after the one that opened it.
         page.click('#test-input')
         wait_for(lambda: not shown(), timeout=5, what='the datalist popup to close')
 
@@ -86,6 +89,21 @@ class AutocompletePopupTest(FirefoxTest):
             self.assertTrue(manager.eval('location.href').startswith('chrome://extensions/'))
             options = self.browser.page(f'chrome-extension://{extension.id}/page.html')
             self.assertEqual(options.eval('location.href'), f'moz-extension://{extension.id}/page.html')
+            # The page is a guest of chrome://extensions, which has the focus.
+            manager.eval("""(function focus(root) {
+              for (const element of root.querySelectorAll('*')) {
+                if (element.localName == 'extensionoptions') element.focus();
+                if (element.shadowRoot) focus(element.shadowRoot);
+              }
+            })(document); 0""")
+            # The dialog takes the page's size after it has loaded, which moves the field.
+            def settled():
+                size = 'JSON.stringify([innerWidth, innerHeight, document.querySelector("#test-input").getBoundingClientRect()])'
+                before = options.eval(size, gesture=False)
+                time.sleep(0.3)
+                return options.eval(size, gesture=False) == before
+
+            wait_for(settled, what='the size of the options dialog')
             self.datalist(options)
             options.close()
         finally:

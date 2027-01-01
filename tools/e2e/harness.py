@@ -1110,14 +1110,14 @@ class Browser:
         page.eval(f"location.href = '{path}'", gesture=gesture)
         return page
 
-    def accept_install_prompt(self):
-        """Clicks "Add extension" in the install prompt of an add-on, once it
-        can be clicked. At its left end: the bubble that says the last add-on
+    def accept_install_prompt(self, button='Add extension'):
+        """Clicks `button` ("Add theme" for a theme) in the install prompt of an
+        add-on, once it can be clicked. At its left end: the bubble that says the last add-on
         was added can cover the rest, and without a window manager it doesn't
         close when the prompt takes the focus."""
-        button = self.wait_view(
-            'MdTextButton', match=lambda v: v['Enabled'] == 'true' and v['Text'] == 'Add extension')
-        self.xdotool('mousemove', str(button.bounds['x'] + 12), str(button.center[1]), 'click', '1')
+        view = self.wait_view(
+            'MdTextButton', match=lambda v: v['Enabled'] == 'true' and v['Text'] == button)
+        self.xdotool('mousemove', str(view.bounds['x'] + 12), str(view.center[1]), 'click', '1')
 
     def extension_info(self, extension_id, collect_errors=False):
         """What chrome://extensions knows of the add-on (developerPrivate's

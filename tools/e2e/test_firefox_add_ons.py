@@ -3550,11 +3550,10 @@ class FirefoxBadgeTextColorTest(BrowserTest):
                 const [tab] = await browser.tabs.query({active: true, lastFocusedWindow: true});
                 const all = await browser.browserAction.getBadgeTextColor({});
                 await browser.browserAction.setBadgeTextColor({color: [0, 0, 255, 255], tabId: tab.id});
-                let error;
-                await browser.browserAction.setBadgeTextColor({color: [0, 0, 0, 0]})
-                    .catch(e => { error = e.message; });
+                const still = await browser.browserAction.getBadgeTextColor({});
+                await browser.browserAction.setBadgeTextColor({color: [0, 0, 0, 0]});
                 return {all, tab: await browser.browserAction.getBadgeTextColor({tabId: tab.id}),
-                        still: await browser.browserAction.getBadgeTextColor({}), error,
+                        still, transparent: await browser.browserAction.getBadgeTextColor({}),
                         settings: await browser.browserAction.getUserSettings()};
             })()''')
         finally:
@@ -3562,8 +3561,8 @@ class FirefoxBadgeTextColorTest(BrowserTest):
         self.assertEqual(result['all'], [255, 255, 255, 255])
         self.assertEqual(result['tab'], [0, 0, 255, 255])
         self.assertEqual(result['still'], [255, 255, 255, 255])
-        # A transparent colour is refused, as action's is.
-        self.assertTrue(result['error'])
+        # Chromium refuses a transparent colour; Firefox takes it.
+        self.assertEqual(result['transparent'], [0, 0, 0, 0])
         # An unpacked add-on starts off the toolbar, in its menu.
         self.assertEqual(result['settings'], {'isOnToolbar': False})
         self.assertFalse(self.browser.extension_errors(add_on))
@@ -8554,6 +8553,10 @@ class FirefoxAmoUpdateTest(BrowserTest):
                 'signed for another ID': amo_signed(new, other_id),
                 'another add-on': amo_signed(self.add_on(other_id, '2.0'), other_id),
                 'another version than AMO said': amo_signed(self.add_on(gecko_id, '3.0'), gecko_id),
+                'a theme': amo_signed({'manifest.json': json.dumps({
+                    'manifest_version': 2, 'name': 'Theme', 'version': '2.0',
+                    'browser_specific_settings': {'gecko': {'id': gecko_id}},
+                    'theme': {'colors': {'frame': 'orange'}}})}, gecko_id),
         }.items():
             with self.subTest(case):
                 self.list_on_amo(gecko_id, '2.0', files)

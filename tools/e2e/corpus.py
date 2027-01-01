@@ -205,12 +205,37 @@ REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered
 # alarms permission, so chrome.alarms is undefined in Firefox too.
 # Yoroi stores the postPurchaseUrls of its cashback server's answer without
 # checking that it has some, and since January 2027 it has none.
-OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
-              '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'",
-              '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'",
-              '{48748554-4c01-49e8-94af-79662bf34d50}': "reading 'clear'",
-              '{530f7c6c-6077-4703-8f71-cb368c663e35}': 't is not iterable',
-              'webextension@metamask.io': 'Compartment is not defined'}
+# New Tongwentang stores an object with a promise in it in storage.session at
+# its start, which no browser can clone.
+# Offline QR Code's popup rejects a promise when its option to read the selection
+# is off, as it is at first, and when it shows no tip, which chance decides.
+# YouTube NonStop's script observes an element of YouTube's page without
+# checking that the page has it.
+# Norton Safe Web asks for chrome.declarativeNetRequest without its permission.
+# Yahoo's new tab page reads a setting that its background sets 2 seconds after
+# its start, and the runner's browser opens that page sooner.
+# Quick Dial's page, when it opens with the browser, reads what its background
+# has not loaded yet. AdBlock Ultimate's script in about:blank asks for the
+# page's cookie rules, and its background refuses that address. UI.Vision
+# rejects with an error of its own while its native application is missing.
+# {da2b93f0-...} stores an object with a function in it.
+# {87e997f4-...} parses its server's answer as JSON, and got a page in January 2027.
+OWN_ERRORS = {'tongwen@softcup': ('DataCloneError',),
+              'offline-qr-code@rugk.github.io': ('randomize did not pass', 'using selection is disabled'),
+              '{0d7cafdd-501c-49ca-8ebb-e3341caaa55e}': ("'observe' on 'MutationObserver'",),
+              'nortonsafeweb@symantec.com': ('chrome.declarativeNetRequest is null',),
+              'jid1-16aeif9OQIRKxA@jetpack': ("reading 'spaceid'",),
+              'quickdial@matmoul.com': ("reading 'title'", "reading 'grid'"),
+              'adblockultimate@adblockultimate.net': ('Invalid request url: about:blank',),
+              '{190d04a6-e387-4f5b-9751-e0d222cf8275}': ('Uncaught (in promise) Error',),
+              '{da2b93f0-35d5-461e-9bc7-6ba10aef1af4}': ('DataCloneError',),
+              '{87e997f4-ae0e-42e6-a780-ff73977188c5}': ('is not valid JSON',),
+              '7esoorv3@alefvanoon.anonaddy.me': ("reading 'service'",),
+              '{4ee0a760-13e0-4ee5-af22-03099a45936d}': ("reading 'nextElementSibling'",),
+              '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': ("reading 'url'",),
+              '{48748554-4c01-49e8-94af-79662bf34d50}': ("reading 'clear'",),
+              '{530f7c6c-6077-4703-8f71-cb368c663e35}': ('t is not iterable',),
+              'webextension@metamask.io': ('Compartment is not defined',)}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
@@ -244,12 +269,12 @@ def counts(message, extension, manifest):
     other_page = OTHER_ADD_ON_PAGE.search(message)
     native = 'nativeMessaging' in (manifest.get('permissions') or []) + (
         manifest.get('optional_permissions') or [])
-    own = OWN_ERRORS.get(gecko_id(manifest))
+    own = OWN_ERRORS.get(gecko_id(manifest), ())
     return ('Uncaught' in message and not any(text in message for text in RACES + FIREFOX_TOO)
             and not REGISTERED_TWICE.search(message)
             and not (other_page and other_page[1] != extension)
             and not (native and any(text in message for text in NATIVE_HOST_GONE))
-            and not (own and own in message))
+            and not any(text in message for text in own))
 
 
 def feature_file(path):
@@ -411,8 +436,9 @@ def is_popup(target):
         return None
     page.ws.sock.settimeout(POPUP)
     try:
+        # Vimium C's pages set their `chrome` to null.
         return page.eval("document.readyState == 'complete' ? "
-                         "!!chrome.extension?.getViews?.({type: 'popup'}).includes(window) : null",
+                         "!!(window.browser ?? chrome).extension?.getViews?.({type: 'popup'}).includes(window) : null",
                          gesture=False)
     except (OSError, AssertionError):
         return None
@@ -430,7 +456,8 @@ def shows_something(target, what='popup'):
     # A popup that a dialog (alert()) holds never answers.
     popup.ws.sock.settimeout(POPUP)
     shows = ("[...document.querySelectorAll('body *')].some(e => {"
-             " const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })")
+             " const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })"
+             " || !!document.body?.innerText.trim()")
     try:
         wait_for(lambda: popup.eval(shows, gesture=False), timeout=POPUP)
         return None
@@ -537,6 +564,10 @@ def open_popups(browser, extensions):
                 found[extension] = None
                 continue
             found[extension] = shows_something(target)
+            # OneTab's button closes every other tab, and the browser quits with
+            # its last one.
+            if not any(t['type'] == 'page' and t['id'] != target['id'] for t in browser.targets()):
+                browser.new_tab('about:blank')
             close(browser, types.SimpleNamespace(id=target['id']))
         set_pinned(browser, batch, False)
     watcher.close()
