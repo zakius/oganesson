@@ -9922,6 +9922,7 @@ class FirefoxNotificationsTest(FirefoxTest):
               const text = {title: "Title", message: "Message"};
               const cases = {
                 badIcon: {...text, type: "basic", iconUrl: "missing.png"},
+                badMask: {...text, type: "basic", appIconMaskUrl: "missing.png"},
                 lowPriority: {...text, type: "basic", priority: -1},
                 imageWithoutImage: {...text, type: "image"},
                 listWithoutItems: {...text, type: "list"},
@@ -9948,7 +9949,7 @@ class FirefoxNotificationsTest(FirefoxTest):
             }"""))
         extension.startup()
         result = extension.await_message('result')
-        self.assertEqual(len(result), 6)
+        self.assertEqual(len(result), 7)
         for notification, shown in result.items():
             self.assertEqual(shown, notification)
 
