@@ -15,6 +15,7 @@ gives, run on the same page.
 import unittest
 
 from extension_test_utils import JS, FirefoxTest
+from firefox.head_userScripts import grant_user_scripts
 from harness import wait_for
 
 HTML = {'Content-Type': 'text/html'}
@@ -178,6 +179,169 @@ class PageObjectsTest(FirefoxTest):
             self.browser.close_target(page)
             extension.unload()
 
+    def test_user_scripts(self):
+        """A Manifest V2 user script has the page's objects too, and may pass
+        them to its api_script and back. What it expects is what Firefox 162
+        gave, except where a comment says so."""
+        extension = self.load_extension(
+            manifest={'permissions': MATCHES, 'user_scripts': {'api_script': 'api.js'}},
+            background=JS('''async () => {
+  await browser.userScripts.register({js: [{file: "user.js"}], matches: ["http://example.com/*"],
+                                      runAt: "document_end"});
+  browser.test.sendMessage("registered");
+}'''),
+            files={'api.js': r'''
+browser.userScripts.onBeforeScript.addListener(script => {
+  const page = window.wrappedJSObject;
+  script.defineGlobals({
+    pageWindow: page,
+    given: {list: [page.document.body]},
+    giveData: () => page.pageData,
+    takesData: value => value === page.pageData && value.x === 1,
+    takesNode: value => value === document.body,
+    takesWindow: value => value === window,
+    cloneInto: (...args) => cloneInto(...args),
+    exportFunction: (...args) => exportFunction(...args),
+    finish: results => {
+      browser.test.assertEq("", results, "the user script's failed checks");
+      browser.test.sendMessage("done");
+    },
+  });
+});''',
+                   'user.js': r'''
+const failed = [];
+const check = (name, expected, f) => {
+  let value;
+  try {
+    value = f();
+  } catch (error) {
+    value = `threw ${error}`;
+  }
+  if (value !== expected) {
+    failed.push(`${name}: ${value}`);
+  }
+};
+addEventListener("go", () => {
+  const page = window.wrappedJSObject;
+  check("the page's window comes as the script's own", true, () => pageWindow === window);
+  check("its view isn't", false, () => page === window);
+  check("the view's view", true, () => page.wrappedJSObject === page);
+  check("a node", true, () => document.body.wrappedJSObject === page.document.body);
+  // Firefox gives another wrapper of the same object, so these aren't equal there.
+  check("given data", true, () => giveData() === page.pageData);
+  check("a given node", true, () => given.list[0] === document.body);
+  check("data", 1, () => page.pageData.x);
+  check("a function", 8, () => page.pageF(4));
+  check("an error", "TypeError: the page's", () => {
+    try {
+      page.pageThrows();
+    } catch (error) {
+      return String(error);
+    }
+  });
+  check("a primitive", "5", () => { page.fromUser = 5; return page.read("fromUser"); });
+  check("an object", 'threw Error: Permission denied to access property "a"', () => {
+    page.objectOfUser = {a: 1};
+    return page.read("objectOfUser.a");
+  });
+  check("a function of the script's", "threw Error: Permission denied to access object", () => {
+    page.functionOfUser = () => 6;
+    return page.read("functionOfUser()");
+  });
+  check("it comes back", 6, () => page.functionOfUser());
+  check("a clone", "4", () => {
+    page.cloned = cloneInto({a: 1, f: () => 3}, page, {cloneFunctions: true});
+    return page.read("cloned.a + cloned.f()");
+  });
+  check("a clone for its own window", "2", () => {
+    page.cloned = cloneInto({a: 2}, window);
+    return page.read("cloned.a");
+  });
+  check("an exported function", "3", () => {
+    exportFunction((data, more) => data.x + more, page, {defineAs: "exported"});
+    return page.read("exported(pageData, 2)");
+  });
+  check("an exported function in an object", "8", () => {
+    exportFunction(() => 8, page.pageData, {defineAs: "g"});
+    return page.read("pageData.g()");
+  });
+  check("an exported function's node", "true", () => {
+    exportFunction(node => node === document.body, page, {defineAs: "takesNode"});
+    return page.read("takesNode(document.body)");
+  });
+  check("an exported function's error", "threw InvalidStateError: An exception was thrown", () => {
+    exportFunction(() => { throw new Error("mine"); }, page, {defineAs: "fails"});
+    return page.read("fails()");
+  });
+  check("an exported function's object",
+        'threw Error: Permission denied to access property "a"', () => {
+    exportFunction(() => ({a: 9}), page, {defineAs: "gives"});
+    return page.read("gives().a");
+  });
+  check("data for the api_script", true, () => takesData(page.pageData));
+  check("a node for the api_script", true, () => takesNode(page.document.body));
+  check("the window for the api_script", true, () => takesWindow(page));
+  check("what api_scripts alone have", "undefined", () => typeof createObjectIn);
+  check("XPCNativeWrapper", true, () => XPCNativeWrapper(page.document.body) === document.body);
+  finish(failed.join("\n"));
+}, {once: true});'''})
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab('http://example.com/page')
+        try:
+            page.eval(r'''
+var pageData = {x: 1};
+var pageF = n => n * 2;
+var pageThrows = () => { throw new TypeError("the page's"); };
+var read = code => {
+  try {
+    return String(eval(code));
+  } catch (error) {
+    return `threw ${error}`;
+  }
+};
+0''')
+            page.eval('dispatchEvent(new Event("go")); 0')
+            extension.await_message('done')
+            self.assertEqual(page.eval('leaks()'), [])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_manifest_v3_user_script(self):
+        """In Firefox 162 such a user script has all of them itself."""
+        gecko_id = '@manifest-v3-user-script'
+        grant_user_scripts(self, gecko_id)
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'host_permissions': MATCHES,
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}},
+                      'optional_permissions': ['userScripts']},
+            background=JS('''async () => {
+  await browser.userScripts.register([{id: "script", js: [{file: "user.js"}],
+                                       matches: ["http://example.com/*"], runAt: "document_end"}]);
+  browser.test.sendMessage("registered");
+}'''),
+            files={'user.js': r'''addEventListener("go", () => {
+  const page = window.wrappedJSObject;
+  page.cloned = cloneInto({a: 1}, window);
+  exportFunction(data => data.x + 1, window, {defineAs: "exported"});
+  createObjectIn(window, {defineAs: "made"});
+  document.documentElement.dataset.results = [
+    page.pageData.x, page.eval("cloned.a + exported(pageData)"), typeof page.made,
+    XPCNativeWrapper(page.document.body) === document.body, typeof window.pageData].join();
+}, {once: true});'''})
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab('http://example.com/page')
+        try:
+            page.eval('var pageData = {x: 1}; dispatchEvent(new Event("go")); 0')
+            self.assertEqual(page.eval('document.documentElement.dataset.results'),
+                             '1,3,object,true,undefined')
+            self.assertEqual(page.eval('leaks()'), [])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
     def test_leaks(self):
         """What the other tests rely on finds another world's object. The page
         has none of a content script's, so this is a frame's."""
@@ -245,10 +409,11 @@ class PageObjectsTest(FirefoxTest):
         page = self.open_tab('http://example.com/empty')
         # An api_script runs as a content script does: Tampermonkey's uses them.
         self.assertEqual(extension.await_message('api'), ['function'] * 4 + ['object'])
-        for name in ('user', 'main'):
+        # In Firefox a user script has the two that its api_script needn't give.
+        for name, types in (('user', ['undefined'] * 3 + ['function', 'object']), ('main', nothing)):
             found = wait_for(lambda name=name: page.eval(f'document.body.dataset.{name}'),
                              what=f'{name}.js')
-            self.assertEqual(found, ','.join(nothing), name)
+            self.assertEqual(found, ','.join(types), name)
         self.assertEqual(page.eval(TYPES), nothing)
         self.browser.close_target(page)
         extension.unload()
@@ -1442,7 +1607,7 @@ addEventListener("go", () => {
 }'''),
             files={
                 'api.js': '''browser.userScripts.onBeforeScript.addListener(({global}) => {
-  // The page's object isn't the user script's, whoever hands it over.
+  // The user script gets the page's objects as the page's, whoever hands them over.
   const made = document.createElement("script");
   made.textContent = "window.pageData = {x: 1, f: () => 1}";
   document.documentElement.append(made);
@@ -1458,7 +1623,9 @@ install(target);
 let refused = false;
 try { install(Object.freeze({})); } catch (error) { refused = error instanceof Error; }
 const reached = [];
-for (const use of [() => data.x, () => data.f(), () => pageF(), () => pageF.constructor, () => data.constructor]) {
+for (const use of [() => data.x, () => data.f(), () => pageF(),
+                   () => pageF.constructor("return [typeof pageData, typeof next, typeof browser]")(),
+                   () => typeof pageData]) {
   try { reached.push(String(use())); } catch {}
 }
 document.body.dataset.user = JSON.stringify([reached.join(), target.five(), refused,
@@ -1469,7 +1636,8 @@ document.body.dataset.user = JSON.stringify([reached.join(), target.five(), refu
         extension.await_message('ready')
         page = self.open_tab('http://example.com/empty')
         found = wait_for(lambda: page.eval('document.body.dataset.user'), what='the user script')
-        self.assertEqual(found, '["",5,true,1,2,true,true,true,"undefined"]')
+        self.assertEqual(found, 
+                         '["1,1,1,object,undefined,undefined,undefined",5,true,1,2,true,true,true,"undefined"]')
         self.browser.close_target(page)
         extension.unload()
 

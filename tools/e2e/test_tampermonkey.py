@@ -1,8 +1,9 @@
 """Tampermonkey as a person uses it: its signed release .xpi installs from a
 download, its popup opens the dashboard and the editor, and a script written
-and saved in the editor runs on a page. Its background answers only pages whose
-address starts with moz-extension:, so without zakius/dubna#460 its popup and
-dashboard stay empty.
+and saved in the editor runs on a page, where it reads one of the page's own
+variables. Its background answers only pages whose address starts with
+moz-extension:, so without zakius/dubna#460 its popup and dashboard stay
+empty.
 
 The .xpi is the one that dubna's webextensions/corpus.json pins by its SHA-256,
 from the cache of dubna's tools/amo_corpus.py, which downloads it when it isn't
@@ -23,9 +24,9 @@ SCRIPT = '''// ==UserScript==
 // @namespace    https://example.com/
 // @version      1.0
 // @match        http://127.0.0.1/*
-// @grant        none
+// @grant        unsafeWindow
 // ==/UserScript==
-document.documentElement.dataset.userscript = 'ran';
+document.documentElement.dataset.userscript = unsafeWindow.pageValue;
 '''
 # Clicks the innermost shown element with the text; false when there is none.
 CLICK_TEXT = '''(text => {
@@ -57,7 +58,7 @@ class TampermonkeyTest(BrowserTest):
     @classmethod
     def setUpClass(cls):
         cls.server = Server({
-            '/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>'),
+            '/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title><script>var pageValue = "ran"</script>'),
             '/tampermonkey.xpi': (200, {'Content-Type': 'application/x-xpinstall'},
                                   tampermonkey_xpi().read_bytes()),
         })
