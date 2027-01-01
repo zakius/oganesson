@@ -410,6 +410,11 @@ class ApiTest(GeckoTest):
               browser.webRequest.onBeforeRequest.addListener(
                 ({url}) => { seen.push(url === browser.runtime.getURL("own.js")); },
                 {urls: [browser.runtime.getURL("*")]}, ["blocking"]);
+              // The browser may take the listener later than the first request.
+              while (!seen.length) {
+                await fetch("own.js");
+              }
+              seen.length = 0;
               const script = document.createElement("script");
               script.src = "own.js";
               await new Promise(resolve => {
