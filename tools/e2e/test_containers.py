@@ -640,6 +640,27 @@ class ContainersTest(BrowserTest):
         for page in tabs.values():
             self.browser.close_target(page)
 
+    def test_9g_deleted_container_with_an_open_tab(self):
+        # A page that asks before it closes keeps its tab after its container
+        # was deleted, so the container is in no list any more.
+        listed = self.get_pref('containers.list')
+        self.set_pref('containers.list',
+                      listed + [{'id': 'asks', 'name': 'Asks', 'icon': 'circle', 'color': 'red'}])
+        page = self.new_tab_in('Asks')
+        self.set_cookie(page, 'asks')
+        # The eval's gesture gives the page the user activation the dialog needs.
+        page.eval("self.asks = true;"
+                  " addEventListener('beforeunload', e => self.asks && e.preventDefault())")
+        page.call('Page.enable')
+        self.set_pref('containers.list', listed)
+        self.browser.wait_view('MessageBoxView')
+        page.call('Page.handleJavaScriptDialog', accept=False)
+        self.assertEqual(self.cookie(page), 'in=asks')
+        self.browser.clear_browsing_data('browser.clear_data.cookies')
+        self.assertEqual(self.cookie(page), '')
+        page.eval('self.asks = false')
+        self.browser.close_target(page)
+
     def test_9h_delete_on_exit(self):
         for page in self.page_tabs():
             self.browser.close_target(page)

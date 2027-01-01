@@ -27,7 +27,7 @@ Sites in a container can show notifications, and a click on one goes to the cont
 
 A temporary container gets a name such as "Temporary 2" and a random color. Its data is deleted at a start once no tab, closed tab or restorable session uses it.
 
-**Delete browsing data** and **Delete on exit** clear the cookies, site data and cache of every container along with those outside containers, as in Firefox. A site that asks to clear its own data (`Clear-Site-Data`) only does so in its tab's container.
+**Delete browsing data** and **Delete on exit** clear the cookies, site data and cache of every container along with those outside containers, as in Firefox. The data of a deleted container that waits for the next start goes then. A site that asks to clear its own data (`Clear-Site-Data`) only does so in its tab's container.
 
 ### Traffic Control
 
