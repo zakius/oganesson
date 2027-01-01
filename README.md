@@ -106,6 +106,7 @@ A build needs Linux x86-64, Python 3, Git, Docker, and room for a Chromium build
 ./oganesson.py check-patches --chromium-version 159.0.8154.13   # ours on the next milestone's beta
 ./oganesson.py build --release          # the Linux build
 ./oganesson.py build --dev              # the dev build: nothing ships it, and it compiles Chromium separately
+./oganesson.py build --asan             # the browser and C++ unit tests with AddressSanitizer
 ./oganesson.py build --windows          # the Windows build and its packages (docs/windows.md)
 ./oganesson.py test --release           # the unit tests, then all browser tests; or name suites: toolbar web_app_links
 ./oganesson.py test --release --repeat 10   # each test 10 times, listing the flaky ones
@@ -117,6 +118,8 @@ A full `test` run first builds dubna's C++ unit tests, `containers_unittests` an
 The browser tests need Xvfb, xdotool and xwd, and use throwaway profiles. Each test class has its own browser and X display, so classes run side by side, as many as a quarter of the CPUs and at most eight (`-j`). `-j1` runs them one after another, with unittest's output as it comes.
 
 A build takes the checkout's lock. To keep a build running after the terminal closes, start it with `tools/detach.sh LOG -- ./oganesson.py build ...`. A build runs one compile job per CPU of the machine, unless `-j` says otherwise; how many CPUs the containers get is up to the system.
+
+AddressSanitizer (ASan) catches memory errors such as use after free. Run `build --release` first, as `build --asan` refuses to start unless the release build prepared the source tree for the same patches. The first build in `work/helium-linux/build/src/out/Asan` took about an hour on the maintainer's machine. `./oganesson.py test --binary work/helium-linux/build/src/out/Asan/oganesson` fails the test whose browser reports a memory error. The browser log it keeps has addresses without function names, which `tools/valgrind/asan/asan_symbolize.py` in `work/helium-linux/build/src` adds.
 
 Release builds keep one Chromium PGO profile per milestone, pinned in `pgo-profiles.txt`, so a patch update rebuilds only what changed ([docs/updating.md](docs/updating.md#pgo-profiles)).
 

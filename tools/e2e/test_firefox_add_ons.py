@@ -13206,6 +13206,20 @@ class FirefoxWebRequestStartTest(FirefoxTest):
                 () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]}, ["blocking"]);
         }""" % delay)
 
+    # Adds its listener at the first start only, and is busy for 6 s at the next:
+    # uBlock Origin can hold the page for longer than that, until its lists have
+    # loaded, and a listener added by then would rightly block the image.
+    BUSY = JS("""() => {
+        if (!localStorage.started) {
+            localStorage.started = true;
+            chrome.webRequest.onBeforeRequest.addListener(
+                () => ({cancel: true}), {urls: ["http://example.com/blocked.svg"]}, ["blocking"]);
+            return;
+        }
+        const start = Date.now();
+        while (Date.now() - start < 6000) {}
+    }""")
+
     def early_page(self, extension):
         """The page that the browser opens as it starts again."""
         extension.startup()
@@ -13233,7 +13247,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
     def test_it_waits_for_a_second_at_most(self):
         extension = self.load_extension(
             use_addon_manager='permanent', manifest={'permissions': self.PERMISSIONS},
-            background=self.background(6000))
+            background=self.BUSY)
         page = self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)
         self.assertLess(self.wait_of('/blocked.svg', page), 3000)
@@ -13305,7 +13319,7 @@ class FirefoxWebRequestStartTest(FirefoxTest):
                 'permissions': self.PERMISSIONS,
                 'background': {'scripts': ['background.js']},
             },
-            'background.js': self.background(6000),
+            'background.js': self.BUSY,
         })
         page = self.early_page(extension)
         self.assertIn('/blocked.svg', self.server.requests)

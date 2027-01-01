@@ -680,9 +680,11 @@ class FirefoxSyncContainersTest(BrowserTest):
 
     @classmethod
     def tearDownClass(cls):
-        cls.other.stop(failed=cls.failed)
-        super().tearDownClass()
-        cls.pages_server.stop()
+        try:
+            cls.other.stop(failed=cls.failed)
+        finally:
+            super().tearDownClass()
+            cls.pages_server.stop()
 
     def url(self, path):
         return self.pages_server.url(path)

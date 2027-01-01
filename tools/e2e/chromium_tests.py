@@ -289,40 +289,42 @@ def run_test(name, api_test, port, prefs=None):
     source, _, page_path = name.partition(':')
     browser = None
     try:
-        prepare(api_test / source, folder, port, page_path, FIXES.get(source, ()))
-        # chrome.test is only there with --test-type (feature_cache.cc).
-        # Start on about:blank (as Chromium's InProcessBrowserTest does) so the
-        # initial tab is already complete before the test extension runs: the
-        # default chrome://newtab loads asynchronously and its "complete" event
-        # races unfiltered tabs.onUpdated listeners in executescript/ and
-        # content_scripts/ tests.
-        browser = Browser(args=('--test-type', f'--load-extension={folder}',
-                                f'--host-resolver-rules=MAP * 127.0.0.1:{port}',
-                                'about:blank'), prefs=prefs)
-        extension = extension_id(folder)
-        if page_path:
-            browser.new_tab(f'chrome-extension://{extension}/{page_path}')
-            target = wait_for(lambda: next((t for t in browser.targets()
-                                            if t['url'].startswith(f'chrome-extension://{extension}/')
-                                            and t['type'] == 'page'), None),
-                              timeout=TIMEOUT, what='the test page')
-            page = Page(target)
-        else:
-            page = browser.extension_background(extension, timeout=TIMEOUT)
-        deadline = time.monotonic() + TIMEOUT
-        while time.monotonic() < deadline:
-            state = page.eval('self.__chromiumTest', gesture=False)
-            if state and state['result']:
-                return {'result': state['result'], 'passing': state['passing']}
-            time.sleep(0.2)
-        return {'result': 'timeout: no notifyPass() or notifyFail()',
-                'passing': state['passing'] if state else []}
+        try:
+            prepare(api_test / source, folder, port, page_path, FIXES.get(source, ()))
+            # chrome.test is only there with --test-type (feature_cache.cc).
+            # Start on about:blank (as Chromium's InProcessBrowserTest does) so the
+            # initial tab is already complete before the test extension runs: the
+            # default chrome://newtab loads asynchronously and its "complete" event
+            # races unfiltered tabs.onUpdated listeners in executescript/ and
+            # content_scripts/ tests.
+            browser = Browser(args=('--test-type', f'--load-extension={folder}',
+                                    f'--host-resolver-rules=MAP * 127.0.0.1:{port}',
+                                    'about:blank'), prefs=prefs)
+            extension = extension_id(folder)
+            if page_path:
+                browser.new_tab(f'chrome-extension://{extension}/{page_path}')
+                target = wait_for(lambda: next((t for t in browser.targets()
+                                                if t['url'].startswith(f'chrome-extension://{extension}/')
+                                                and t['type'] == 'page'), None),
+                                  timeout=TIMEOUT, what='the test page')
+                page = Page(target)
+            else:
+                page = browser.extension_background(extension, timeout=TIMEOUT)
+            deadline = time.monotonic() + TIMEOUT
+            while time.monotonic() < deadline:
+                state = page.eval('self.__chromiumTest', gesture=False)
+                if state and state['result']:
+                    return {'result': state['result'], 'passing': state['passing']}
+                time.sleep(0.2)
+            return {'result': 'timeout: no notifyPass() or notifyFail()',
+                    'passing': state['passing'] if state else []}
+        finally:
+            if browser:
+                browser.stop()  # Raises on an ASan report: the test's result.
     except Exception as error:  # pylint: disable=broad-except
         return {'result': f'error: {type(error).__name__}: {error}'.splitlines()[0][:300],
                 'passing': []}
     finally:
-        if browser:
-            browser.stop()
         shutil.rmtree(folder.parent, ignore_errors=True)
 
 

@@ -103,8 +103,14 @@ BINARY = Path(os.environ.get('OGANESSON_BINARY', ''))
 # Failed runs keep their profile and log here for inspection.
 KEEP = os.environ.get('OGANESSON_E2E_KEEP') == '1'
 WAYLAND = os.environ.get('OGANESSON_E2E_WAYLAND') == '1'
-# Lines the dev build writes to stderr on a crash or a failed (D)CHECK.
-FATAL_MARKERS = ('FATAL:', 'Check failed', 'DanglingPtr', 'Received signal')
+# Lines the browser writes to stderr on a crash or a failed (D)CHECK, and the
+# ASan build (oganesson.py build --asan) on a memory error.
+FATAL_MARKERS = ('FATAL:', 'Check failed', 'DanglingPtr', 'Received signal', 'ERROR: AddressSanitizer')
+# For the ASan build. To color a report, ASan calls isatty(), which newer glibc
+# does with TCGETS2. The sandbox allows only TCGETS, so it kills the renderer and
+# the report is lost. Nor can a sandboxed process start the symbolizer;
+# tools/valgrind/asan/asan_symbolize.py in Chromium's tree adds the names to a log.
+ASAN_OPTIONS = 'color=never:symbolize=0'
 WINDOW = (1300, 850)
 # Helium's bundled uBlock Origin.
 UBO = 'blockjmkbacgjkknlgpkjjiijinjdanf'
@@ -726,7 +732,8 @@ class Browser:
         # proxy settings button starts the desktop's own settings app).
         env = {k: v for k, v in os.environ.items()
                if k in ('PATH', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ')}
-        env.update(HOME=str(self.home), TMPDIR=str(self.temp), DISPLAY=self.xvfb.display)
+        env.update(HOME=str(self.home), TMPDIR=str(self.temp), DISPLAY=self.xvfb.display,
+                   ASAN_OPTIONS=ASAN_OPTIONS)
         env.update(self.extra_env)  # may set its own HOME
         if self.labwc:
             env.update(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR=str(self.labwc.runtime))
@@ -869,10 +876,14 @@ class Browser:
             self.labwc.stop()
         self.xvfb.stop()
         shutil.rmtree(self.temp, ignore_errors=True)
-        if failed or KEEP:
+        # A memory error while the browser quit, which no test's tearDown sees.
+        report = next((line for line in self.new_fatal_lines() if 'AddressSanitizer' in line), None)
+        if failed or report or KEEP:
             print(f'\n  kept {self.root} (log: {self.log_path})')
         else:
             shutil.rmtree(self.root, ignore_errors=True)
+        if report and not failed:
+            raise AssertionError(f'{report}; see {self.log_path}')
 
     # Chrome DevTools.
 
@@ -1097,7 +1108,21 @@ class Browser:
         target = wait_for(lambda: next((t for t in self.targets() if t['url'].startswith(prefix)
                                         and t['type'] in ('background_page', 'service_worker')),
                                        None), timeout=timeout, what=f'the background of {prefix}')
-        return Page(target)
+        page = Page(target)
+        # A page's target has its address while it still shows about:blank, which
+        # can't load anything. A worker's is there before the worker has its own
+        # address, and until then asking for it, or a rejected promise, crashes it.
+        # It gets chrome.runtime later, right before its script runs.
+        ready = ('!!globalThis.chrome?.runtime' if target['type'] == 'service_worker'
+                 else "location.href != 'about:blank'")
+
+        def started():
+            try:
+                return page.eval(ready, gesture=False)
+            except RuntimeError:  # the context of about:blank went away
+                return False
+        wait_for(started, timeout=timeout, what=f'the background of {prefix} to start')
+        return page
 
     def download(self, url, path, gesture=True):
         """Downloads `path` from a new tab at `url`, a page of the same

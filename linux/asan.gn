@@ -1,0 +1,11 @@
+# The ASan build's GN arguments (linux/asan-build.sh), after the release build's
+# flags files. Not official: no PGO, ThinLTO or CFI, which cost build time and
+# hide nothing ASan finds.
+is_official_build=false
+is_asan=true
+chrome_pgo_phase=0
+# A failed DCHECK ends the browser, and with it the test that could reach a
+# memory error.
+dcheck_always_on=false
+# Line numbers in Blink's part of a report's stacks.
+blink_symbol_level=1
