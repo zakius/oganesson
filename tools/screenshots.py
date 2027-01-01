@@ -72,7 +72,8 @@ def capture(browser, out):
 def tabs(out):
     """The classic layout with the tab close buttons hidden and uBlock Origin's
     button moved to the left of the address bar."""
-    browser = harness.Browser(args=DARK + ['--hide-tab-close-buttons'], prefs={'oganesson': {
+    browser = harness.Browser(args=DARK, prefs={'oganesson': {
+        'tabs': {'show_close_buttons': False},
         'toolbar': {'items': ['back', 'forward', 'reload', f'extension:{harness.UBO}',
                               'location_bar', 'extensions', 'avatar', 'app_menu']}}})
     try:
