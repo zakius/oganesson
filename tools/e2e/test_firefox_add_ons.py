@@ -31,8 +31,8 @@ from pathlib import Path
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import (head, head_browserAction, head_containers, head_contentscript, head_devtools,
-                     head_dnr, head_mochitest, head_pageAction, head_permissions, head_search, head_tabs,
-                     head_userScripts)
+                     head_dnr, head_mochitest, head_pageAction, head_page_overrides,
+                     head_permissions, head_search, head_tabs, head_userScripts)
 from firefox.browser_ext_contextMenus import (
     OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
 from firefox.head_omnibox import OmniboxTest, enter_keyword, type_text
@@ -2298,7 +2298,7 @@ class FirefoxSearchTest(FirefoxTest):
 class FirefoxSearchEngineTest(FirefoxTest):
     """An add-on's search engine, chrome_settings_overrides.search_provider
     (dubna#391): it is in the browser's list while the add-on is enabled, and
-    only the user makes it the default. Firefox's own tests are in
+    becomes the default only if the user agrees (dubna#506). Firefox's own tests are in
     firefox/test_ext_settings_overrides_search.py and firefox/browser_ext_search*.py."""
 
     routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>Results</title>')}
@@ -2338,6 +2338,7 @@ class FirefoxSearchEngineTest(FirefoxTest):
               });
             }"""))
         extension.startup()
+        head_search.search_prompt(self, False)
         engines = head_search.engines(self)
         self.assertEqual([name for name, engine in engines.items() if engine['default']], [first])
         engine = engines['Climb Search']
@@ -2368,10 +2369,44 @@ class FirefoxSearchEngineTest(FirefoxTest):
         wait_for(lambda: 'Climb Search' not in head_search.engines(self),
                  what="the disabled add-on's engine to go")
         self.set_enabled(extension, True)
-        wait_for(lambda: 'Climb Search' in head_search.engines(self),
-                 what="the enabled add-on's engine")
+        # Turning it on asks again, as in Firefox.
+        head_search.search_prompt(self, True)
+        wait_for(lambda: head_search.default_engine(self) == 'Climb Search',
+                 what="the enabled add-on's engine as the default")
+        # The user's own pick since then stays, unless the user agrees again.
+        head_search.make_default(self, first)
+        self.set_enabled(extension, False)
+        self.set_enabled(extension, True)
+        head_search.search_prompt(self, False)
+        self.assertEqual(head_search.default_engine(self), first)
         extension.unload()
         self.assertNotIn('Climb Search', head_search.engines(self))
+        self.assertEqual(head_search.default_engine(self), first)
+
+    def test_agreed_default(self):
+        """The default that the user agreed to stays over a restart, without
+        another question, and an update that no longer asks gives it back."""
+        first = head_search.default_engine(self)
+        manifest = {'browser_specific_settings': {'gecko': {'id': 'climb-search@example.com'}},
+                    'chrome_settings_overrides': {'search_provider': self.provider(is_default=True)}}
+        extension = self.load_extension(manifest=manifest, use_addon_manager='permanent')
+        extension.startup()
+        head_search.search_prompt(self, True)
+        self.assertEqual(head_search.default_engine(self), 'Climb Search')
+        self.restart_browser()
+        self.assertEqual(head_search.default_engine(self), 'Climb Search')
+        head_page_overrides.check_no_dialog(self, 'Yes', 'no question after a restart')
+
+        path = extension.folder / 'manifest.json'
+        update = json.loads(path.read_text())
+        update['chrome_settings_overrides']['search_provider']['is_default'] = False
+        path.write_text(json.dumps(update))
+        page = self.open_tab('chrome://extensions')
+        page.eval(f'chrome.developerPrivate.reload({json.dumps(extension.id)}, {{failQuietly: true}})')
+        self.browser.close_target(page)
+        wait_for(lambda: head_search.default_engine(self) == first, what="the browser's default")
+        self.assertIn('Climb Search', head_search.engines(self))
+        extension.unload()
 
     def test_default(self):
         first = head_search.default_engine(self)

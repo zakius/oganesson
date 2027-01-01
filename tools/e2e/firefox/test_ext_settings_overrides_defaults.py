@@ -2,9 +2,10 @@
 browser/components/extensions/test/xpcshell/test_ext_settings_overrides_defaults.js.
 
 Use the browser's own engines in place of MozParamsTest and
-MozParamsTest2. Check both URLs in Settings. This browser has no Remote
-Settings allowlist for the second add-on. Keep the checks of the overrides
-that Firefox allows it to make."""
+MozParamsTest2. Check both URLs in Settings. In Firefox, the second add-on
+changes the addresses of the browser's own engine too, as one on a list of
+Mozilla's partners in Remote Settings. This browser has no such list, so the
+engine keeps its addresses, as with any other add-on in Firefox."""
 
 from extension_test_utils import FirefoxTest
 from firefox.head_search import alternative_engines, default_engine, engines
@@ -32,14 +33,11 @@ class SettingsOverridesDefaultsTest(FirefoxTest):
         extension.startup()
         return extension
 
-    def check_engine(self, default, overridden=False):
+    def check_engine(self, default):
         self.is_(default_engine(self), default, 'Expected default engine')
         engine = engines(self)[self.name]
-        search = SEARCH.replace('{searchTerms}', '%s') if overridden else self.before['url']
-        suggest = ((SUGGEST + '?' + PARAMS).replace('{searchTerms}', '%s') if overridden
-                   else self.before['suggestionsUrl'])
-        self.is_(engine['url'], search, 'Search submission URL')
-        self.is_(engine['suggestionsUrl'], suggest, 'Search suggestion URL')
+        self.is_(engine['url'], self.before['url'], 'Search submission URL')
+        self.is_(engine['suggestionsUrl'], self.before['suggestionsUrl'], 'Search suggestion URL')
 
     def test_changing_to_app_provided_default(self):
         extension = self.start(False)
@@ -49,10 +47,10 @@ class SettingsOverridesDefaultsTest(FirefoxTest):
 
     def test_overriding_app_provided_default(self):
         extension = self.start(True)
-        self.check_engine(self.name, True)
+        self.check_engine(self.name)
         extension.set_enabled(False)
         self.check_engine(self.original)
         extension.set_enabled(True)
-        self.check_engine(self.name, True)
+        self.check_engine(self.name)
         extension.unload()
         self.check_engine(self.original)
