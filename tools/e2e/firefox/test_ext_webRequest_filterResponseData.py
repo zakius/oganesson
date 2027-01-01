@@ -48,12 +48,19 @@ FETCHES = [
 ]
 
 
+def favicon(headers):
+    """test_03's filters, on a page of example.com, expect "ok" of every
+    response. test_04 filters every response with status 200, and closes its
+    page of example.org while the favicon may still load, which would fail that
+    filter. Its page can't declare that it has no favicon: the filter empties it."""
+    return (404, {}, b'') if headers['Host'] == 'example.org' else (200, {}, b'ok')
+
+
 class WebRequestFilterResponseDataTest(FirefoxTest):
     hosts = ('example.com', 'example.org', 'example.net')
     routes = {
         '/dummy': (200, ANY_ORIGIN, b'ok'),
-        # test_03's filters expect this of every response.
-        '/favicon.ico': (200, {}, b'ok'),
+        '/favicon.ico': favicon,
         **{f'/redirect/{name}': (
             302, {**ANY_ORIGIN, 'Location': f'http://example.{name}/dummy'}, b'')
            for name in ('com', 'org', 'net')},

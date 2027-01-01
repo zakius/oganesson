@@ -190,7 +190,9 @@ class MochitestTest(FirefoxTest):
             f'{DIR}/file_slowed_document.sjs': slowed_document(
                 '<iframe src="file_slowed_document_frame.sjs"></iframe>'),
             f'{DIR}/file_slowed_document_frame.sjs': slowed_document(),
+            # No favicon: an add-on's webRequest listeners would see its request.
             f'{DIR}/runner.html': (200, HTML, b'<!DOCTYPE html><title>mochitest runner</title>'
+                                              b'<link rel="icon" href="data:,">'
                                               b'<iframe src="test.html"></iframe>'),
             f'{DIR}/test.html':
                 (200, HTML, f'<!DOCTYPE html><title>test</title><body>{cls.body}</body>'.encode()),
