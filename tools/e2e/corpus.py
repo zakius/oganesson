@@ -28,15 +28,16 @@ L2  Its background page or service worker starts, if it has one, and nothing
     Chromium's own warnings for unknown keys don't reach chrome://extensions
     here, hence the feature files. No sidebar is open then: an install opens
     the add-on's sidebar, as in Firefox, but one sidebar shows at a time, so
-    the runner closes the last one and restarts the browser first. An error
-    of a sidebar's page doesn't count.
+    the runner closes the last one and restarts the browser first. L3 checks
+    the sidebars.
 L3  A smoke check passes, with no new uncaught error from the add-on: its
     toolbar popup, if its browser_action or action has one in its manifest,
     opens on a real click with a web page active (a new page of the add-on
     that chrome.extension.getViews() counts as a popup, or else a new page
     of it in a tab, for an add-on that clears its popup at run time) and
     shows something, or closes itself at once, as one that opens a page in a
-    tab instead does; and its content
+    tab instead does; its sidebar, if it has one, opens, shows something and
+    takes a turn of the mouse wheel down and up; and its content
     scripts, if it has some, run on a page they match. That page is the
     runner's own small page, in a tab of the add-on's own, at an https: URL
     made from the first https: or *: pattern of the first entry that runs
@@ -202,10 +203,13 @@ REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered
 # no browser has: only MetaMask's own pages load the library that adds it.
 # Privacy Pass calls chrome.alarms.clear() at every browser start without the
 # alarms permission, so chrome.alarms is undefined in Firefox too.
+# Yoroi stores the postPurchaseUrls of its cashback server's answer without
+# checking that it has some, and since January 2027 it has none.
 OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
               '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'",
               '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'",
               '{48748554-4c01-49e8-94af-79662bf34d50}': "reading 'clear'",
+              '{530f7c6c-6077-4703-8f71-cb368c663e35}': 't is not iterable',
               'webextension@metamask.io': 'Compartment is not defined'}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
@@ -416,8 +420,9 @@ def is_popup(target):
         page.close()
 
 
-def shows_something(target):
-    """None when the popup `target` shows something, else why not."""
+def shows_something(target, what='popup'):
+    """None when the popup or sidebar (`what`) `target` shows something, else
+    why not."""
     try:
         popup = Page(target)
     except OSError:
@@ -430,14 +435,14 @@ def shows_something(target):
         wait_for(lambda: popup.eval(shows, gesture=False), timeout=POPUP)
         return None
     except AssertionError:
-        return 'the popup shows nothing'
+        return f'the {what} shows nothing'
     except ConnectionError:
         # It closed itself while the check ran, as WebToEpub's does once it
         # has opened its page in a tab: a closed popup has shown what it
         # meant to, as one that closes at once above.
         return None
     except OSError:
-        return 'the popup does not answer'
+        return f'the {what} does not answer'
     finally:
         popup.close()
 
@@ -538,6 +543,55 @@ def open_popups(browser, extensions):
     return found
 
 
+# The middle of the page's largest element that scrolls, or of the page.
+SCROLLER = """(() => {
+  const area = e => e.clientWidth * e.clientHeight;
+  const scrollers = [...document.querySelectorAll('body *')].filter(
+      e => e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY));
+  const largest = scrollers.sort((a, b) => area(b) - area(a))[0] ?? document.documentElement;
+  const r = largest.getBoundingClientRect();
+  return {x: Math.max(0, r.left) + Math.min(r.width, innerWidth) / 2,
+          y: Math.max(0, r.top) + Math.min(r.height, innerHeight) / 2};
+})()"""
+
+
+def check_sidebar(browser, extension):
+    """Opens the sidebar of the add-on `extension` and scrolls it, for the
+    errors that its page throws. None, or why the sidebar failed."""
+    # A page of the add-on's own with its APIs and none of its scripts.
+    opener = browser.new_tab(f'chrome-extension://{extension}/manifest.json')
+    try:
+        wait_for(lambda: opener.eval('!!self.browser?.sidebarAction'), what="the add-on's APIs")
+        before = {t['id'] for t in browser.targets()}
+        opener.eval('browser.sidebarAction.open()')
+        target = wait_for(lambda: next(
+            (t for t in browser.targets() if t['id'] not in before
+             and t['url'].startswith(f'chrome-extension://{extension}/')), None),
+                          timeout=POPUP, what='the sidebar')
+    except (OSError, AssertionError, RuntimeError):
+        return 'the sidebar did not open'
+    finally:
+        close(browser, opener)
+    error = shows_something(target, 'sidebar')
+    if error:
+        return error
+    try:
+        page = Page(target)
+    except OSError:
+        return None  # It closed itself.
+    page.ws.sock.settimeout(POPUP)
+    try:
+        point = page.eval(SCROLLER, gesture=False)
+        for delta in (600, -600):
+            page.call('Input.dispatchMouseEvent', type='mouseWheel', **point, deltaX=0, deltaY=delta)
+        time.sleep(1)  # What it does after a scroll.
+    except (OSError, AssertionError, RuntimeError):
+        return 'the sidebar does not answer'
+    finally:
+        page.close()
+    return None
+
+
 def smoke_check(browser, extensions, manifests):
     """The smoke check (L3) of the add-ons `extensions` {item: extension ID},
     with their `manifests`: {item: error or None}, from what they did in it.
@@ -562,6 +616,8 @@ def smoke_check(browser, extensions, manifests):
         for item, extension in extensions.items():
             if extension in popups:
                 errors[item] = opened.get(extension, 'the popup did not open')
+            if 'sidebar_action' in manifests[item]:
+                errors[item] = errors.get(item) or check_sidebar(browser, extension)
         time.sleep(SETTLE)
         for item, tab in tabs.items():
             # A tab that left the page doesn't tell: another add-on may have
@@ -840,7 +896,7 @@ def run_group(items, xpis, work, args=()):
 def run_safely(items, xpis, work):
     """run_group(), and when the browser fails with a group, each add-on of it
     alone: one that the browser still fails with gets L0 and the failure. So
-    too for each add-on whose smoke check failed, or whose popup did not open,
+    too for each add-on whose smoke check failed, or whose popup or sidebar did not open,
     in a group."""
     try:
         results = run_group(items, xpis, work)
@@ -858,7 +914,8 @@ def run_safely(items, xpis, work):
     if len(items) > 1:
         for number, (item, xpi) in enumerate(zip(items, xpis)):
             error = results.get(item['id'], (None, None))[1] or ''
-            if error.startswith(('the smoke check failed', 'the popup did not open')):
+            if error.startswith(('the smoke check failed', 'the popup did not open',
+                                 'the sidebar did not open')):
                 alone = run_safely([item], [xpi], work / f'alone-{number}')[item['id']]
                 # Alone, an install can fail by itself: the better level counts.
                 if LEVELS.index(alone[0] or 'L0') >= LEVELS.index(results[item['id']][0]):
