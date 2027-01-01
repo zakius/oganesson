@@ -1108,7 +1108,21 @@ class Browser:
         target = wait_for(lambda: next((t for t in self.targets() if t['url'].startswith(prefix)
                                         and t['type'] in ('background_page', 'service_worker')),
                                        None), timeout=timeout, what=f'the background of {prefix}')
-        return Page(target)
+        page = Page(target)
+        # A page's target has its address while it still shows about:blank, which
+        # can't load anything. A worker's is there before the worker has its own
+        # address, and until then asking for it, or a rejected promise, crashes it.
+        # It gets chrome.runtime later, right before its script runs.
+        ready = ('!!globalThis.chrome?.runtime' if target['type'] == 'service_worker'
+                 else "location.href != 'about:blank'")
+
+        def started():
+            try:
+                return page.eval(ready, gesture=False)
+            except RuntimeError:  # the context of about:blank went away
+                return False
+        wait_for(started, timeout=timeout, what=f'the background of {prefix} to start')
+        return page
 
     def download(self, url, path, gesture=True):
         """Downloads `path` from a new tab at `url`, a page of the same
