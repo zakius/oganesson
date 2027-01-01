@@ -81,6 +81,7 @@ oganesson/ui/app-window-modal-dialog.patch
 ../dubna/patches/firefox-add-ons.patch
 ../dubna/patches/disabled-extension-files.patch
 ../dubna/patches/ublock-user-gesture.patch
+../dubna/patches/long-press-mousedown.patch
 oganesson/ui/firefox-hidden-tabs.patch
 oganesson/core/containers.patch
 oganesson/core/plain-shortcut-commands.patch
