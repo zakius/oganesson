@@ -2,7 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_proxy_startup.js.
 
 The add-ons' code is Firefox's, as it is. Firefox's restart of the add-on
-manager is a restart of the browser (restart_browser()). Firefox makes the
+manager is a restart of the browser (restart_browser(), or for the second
+task's webRequest listener restart_from_profile()). Firefox makes the
 requests after a restart while it holds the background page back. Here the
 browser starts the page as it loads the add-on, so the requests come as early
 as a user can make them: from pages that the browser opens as it starts, from
