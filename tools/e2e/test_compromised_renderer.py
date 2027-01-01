@@ -32,32 +32,30 @@ def web_renderers(browser):
 
 def overwrite(pid, old, new):
     """Replaces `old` in the writable memory of the process `pid`, and returns
-    how many times it was there: never in a process that has exited, as a spare
-    renderer may right after web_renderers() lists it."""
+    how many times it was there: 0 for a process that has exited, as a spare
+    renderer may at any time."""
     assert len(old) == len(new)
     count = 0
     try:
-        maps = open(f'/proc/{pid}/maps')
-        memory = open(f'/proc/{pid}/mem', 'r+b', 0)
-    except FileNotFoundError:
+        with open(f'/proc/{pid}/maps') as maps, open(f'/proc/{pid}/mem', 'r+b', 0) as memory:
+            for line in maps:
+                area, access = line.split()[:2]
+                if not access.startswith('rw'):
+                    continue
+                start, end = (int(n, 16) for n in area.split('-'))
+                try:
+                    memory.seek(start)
+                    data = memory.read(end - start)
+                except OSError:  # Reserved, without memory behind it.
+                    continue
+                at = data.find(old)
+                while at >= 0:
+                    memory.seek(start + at)
+                    memory.write(new)
+                    count += 1
+                    at = data.find(old, at + len(old))
+    except (FileNotFoundError, ProcessLookupError):
         return 0
-    with maps, memory:
-        for line in maps:
-            area, access = line.split()[:2]
-            if not access.startswith('rw'):
-                continue
-            start, end = (int(n, 16) for n in area.split('-'))
-            try:
-                memory.seek(start)
-                data = memory.read(end - start)
-            except OSError:  # Reserved, without memory behind it.
-                continue
-            at = data.find(old)
-            while at >= 0:
-                memory.seek(start + at)
-                memory.write(new)
-                count += 1
-                at = data.find(old, at + len(old))
     return count
 
 

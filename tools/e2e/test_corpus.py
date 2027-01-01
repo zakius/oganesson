@@ -103,18 +103,19 @@ ADDONS = {
     'popup-closes': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
                      {'popup.html': '<!doctype html><script src=popup.js></script>',
                       'popup.js': 'setTimeout(() => self.close(), 10);'}),
-    # Its sidebar opens twice: on install, whose error must not count, and for
-    # the sidebar check. Once more between them, as in the background check, and
-    # the sidebar check is the third time, which throws.
-    'install-sidebar': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L3',
-                        {'panel.html': '<!doctype html><p>Panel</p><script src=panel.js></script>',
-                         'panel.js': """localStorage.opened = Number(localStorage.opened ?? 0) + 1;
-                                        if (localStorage.opened != 2) throw new Error("install UI");"""}),
     'sidebar-throws': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L2',
                        {'panel.html': '<!doctype html><p>Panel</p><script src=panel.js></script>',
                         'panel.js': 'browser.notAnApi.call();'}),
     'sidebar-empty': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L2',
                       {'panel.html': '<!doctype html><body>'}),
+    # Its sidebar opens twice: on install, whose error must not count, and for
+    # the sidebar check. Once more between them, as in the background check, and
+    # the sidebar check is the third time, which throws. It comes after the
+    # other sidebars, since a restart brings back the last one that was open.
+    'install-sidebar': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L3',
+                        {'panel.html': '<!doctype html><p>Panel</p><script src=panel.js></script>',
+                         'panel.js': """localStorage.opened = Number(localStorage.opened ?? 0) + 1;
+                                        if (localStorage.opened != 2) throw new Error("install UI");"""}),
     'content-runs': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L3',
                      {'content.js': 'document.body.dataset.ran = location.host;'}),
     'content-throws': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L2',
