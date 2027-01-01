@@ -70,17 +70,17 @@ ROWS = '''
     }'''
 
 
-def links(url):
-    """A page with each of LINKS, to `url`."""
+def links(url, colour='rgb(0,128,0)'):
+    """A page with each of LINKS, to `url`, in `colour` until they are visited."""
     return html('''<!DOCTYPE html><style>
         body { margin: 0; font: 16px sans-serif }
         div { height: 50px; overflow: hidden; padding: 10px; box-sizing: border-box }
-        a { color: rgb(0,128,0) }
+        a { color: COLOUR }
         a:visited { color: rgb(255,0,0) }
         .letter::first-letter { text-decoration: underline 9px; font-size: 20px }
-        .block { background-color: rgb(0,128,0) }
+        .block { background-color: COLOUR }
         .block:visited { background-color: rgb(255,0,0) }
-        </style>''' + ''.join(f'<div>{link % url}</div>' for link in LINKS.values()))
+        </style>'''.replace('COLOUR', colour) + ''.join(f'<div>{link % url}</div>' for link in LINKS.values()))
 
 
 class FirefoxDrawWindowTest(FirefoxTest):
@@ -90,6 +90,8 @@ class FirefoxDrawWindowTest(FirefoxTest):
         '/bands.html': html(f'<!DOCTYPE html><body style="margin:0">{BANDS}'),
         '/links.html': links('/visited.html'),
         '/links-unvisited.html': links('/never.html'),
+        # As the visited ones look, without being visited.
+        '/links-red.html': links('/never.html', 'rgb(255,0,0)'),
         '/visited.html': html('<!DOCTYPE html>visited'),
         '/frame.html': html('''<!DOCTYPE html><body style="margin:0;background:rgb(0,0,255)">
             <style>iframe { border: 0; display: block; width: 100px; height: 100px }</style>
@@ -237,7 +239,9 @@ class FirefoxDrawWindowTest(FirefoxTest):
 
         open_links('/links-unvisited.html')
         unvisited_window, unvisited_picture = shown(), draw()
-        self.assertEqual(len(set(unvisited_picture)), len(LINKS), 'Every row has its link')
+        open_links('/links-red.html')
+        for name, red, unvisited in zip(LINKS, draw(), unvisited_picture, strict=True):
+            self.assertNotEqual(red, unvisited, f'The picture shows the colour: {name}')
         open_links('/links.html')
         # The browser tells the page a moment after it loads.
         wait_for(lambda: shown()[0] != unvisited_window[0], what='the links painted as visited')
