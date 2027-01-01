@@ -1,8 +1,10 @@
 """What a Firefox add-on finds in Firefox outside the WebExtensions APIs, and
 what Firefox's APIs do that its own tests don't check: Gecko's members of the DOM
 (dubna#524) and of CSS (#529), a request without cookies (#526), the clipboard without focus
-(#527), the new tab page's address (#528), a tab's icon (#531), and how often
-storage.sync may be written (#533). The corpus scan of 2027-01-01 found them.
+(#527), the new tab page's address (#528), a tab's icon (#531), how often
+storage.sync may be written (#533), the commands that commands.getAll() lists, what
+executeScript() returns and the addresses in getManifest() (#457). Add-ons of the
+corpus need them.
 
 Every expected value is what Firefox 162 gives for the same page and add-on,
 but for the sizes that depend on the window.
@@ -284,13 +286,13 @@ button:-moz-focusring, ::-moz-selection { color: rgb(1, 2, 3); }
 
 class ApiTest(GeckoTest):
 
-    def background(self, script, permissions):
+    def background(self, script, permissions, files=None, **manifest):
         """What the function `script` returns in the add-on's background page."""
         extension = self.load_extension(
-            manifest={'permissions': permissions},
+            manifest={'permissions': permissions, **manifest},
             background=f'''(async () => {{
               browser.test.sendMessage("result", await ({script})());
-            }})()''')
+            }})()''', files=files or {})
         extension.startup()
         result = extension.await_message('result')
         extension.unload()
@@ -464,6 +466,144 @@ class ApiTest(GeckoTest):
           }
           return browser.storage.sync.get();
         }''', ['storage']), {'i': 299})
+
+    def test_commands_of_the_manifest_alone(self):
+        """FoxReplace has a toolbar button, and looks up each command that it gets."""
+        self.assertEqual(self.background("""async () =>
+          (await browser.commands.getAll()).map(c => c.name)""", [], browser_action={},
+            commands={'replace': {'suggested_key': {'default': 'Alt+Shift+9'}}}), ['replace'])
+
+    def test_addresses_in_the_manifest(self):
+        """Simple Tab Groups and Multithreaded Download Manager look for their
+        background page by its address in getManifest(), and others inject the
+        files of their content scripts by it."""
+        page = self.open_tab('http://example.com/')
+        files = {'cs.js': 'document.documentElement.dataset.ran = "yes";', 'cs.css': '',
+                 'popup.html': '', 'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'}
+        result = self.background("""async () => {
+          const m = browser.runtime.getManifest();
+          const short = a => a.replace(browser.runtime.getURL(""), "<own>/");
+          const [tab] = await browser.tabs.query({url: "http://example.com/*"});
+          const ran = async () => (await browser.tabs.executeScript(tab.id, {
+            code: "var was = document.documentElement.dataset.ran; "
+              + "delete document.documentElement.dataset.ran; was"}))[0];
+          const js = m.content_scripts[0].js.at(-1);  // The first is browser.test's.
+          await ran();
+          await browser.tabs.executeScript(tab.id, {file: js});
+          const both = [await ran()];
+          await browser.scripting.executeScript({target: {tabId: tab.id}, files: [js]});
+          both.push(await ran());
+          await browser.browserAction.setIcon({path: m.icons});
+          await browser.browserAction.setPopup({popup: m.browser_action.default_popup});
+          return {
+            background: m.background.scripts.every(s => s.startsWith(location.origin)),
+            js: short(js), css: short(m.content_scripts[0].css[0]), icon: short(m.icons[16]),
+            popup: short(m.browser_action.default_popup), default_icon: short(m.browser_action.default_icon[16]),
+            sidebar: short(m.sidebar_action.default_panel), options: short(m.options_ui.page),
+            accessible: m.web_accessible_resources, again: short(browser.runtime.getURL(m.icons[16])),
+            set: short(await browser.browserAction.getPopup({})), ran: both};
+        }""", ['<all_urls>', 'tabs', 'scripting'], files=files, icons={'16': 'icon.svg'},
+            browser_action={'default_popup': 'popup.html#a', 'default_icon': {'16': '/icon.svg'}},
+            sidebar_action={'default_panel': 'popup.html', 'open_at_install': False},
+            options_ui={'page': 'popup.html'}, web_accessible_resources=['cs.js'],
+            content_scripts=[{'matches': ['http://example.com/*'], 'js': ['cs.js'], 'css': ['cs.css']}])
+        self.browser.close_target(page)
+        self.assertEqual(result, {
+            'background': True, 'js': '<own>/cs.js', 'css': '<own>/cs.css', 'icon': '<own>/icon.svg',
+            'popup': '<own>/popup.html#a', 'default_icon': '<own>/icon.svg', 'sidebar': '<own>/popup.html',
+            'options': '<own>/popup.html', 'accessible': ['cs.js'], 'again': '<own>/icon.svg',
+            'set': '<own>/popup.html#a', 'ran': ['yes', 'yes']})
+
+    def test_badge_colours(self):
+        """Simple Tab Groups gives its button's badge a transparent colour."""
+        result = self.background("""async () => {
+          const found = {};
+          for (const color of ["transparent", "red", "#f008", "rgba(1, 2, 3, .5)", "rgb(1 2 3)",
+                               "hsl(120 100% 50%)", "Red ", "oklch(50% 0.1 20)", "ButtonText", "", "nope"]) {
+            await browser.browserAction.setBadgeTextColor({color}).catch(() => {});
+            found[color] = await browser.browserAction.setBadgeBackgroundColor({color}).then(
+              () => browser.browserAction.getBadgeBackgroundColor({}), e => e.message);
+          }
+          return found;
+        }""", [], browser_action={})
+        self.assertEqual(result, {
+            'transparent': [0, 0, 0, 0], 'red': [255, 0, 0, 255], '#f008': [255, 0, 0, 136],
+            'rgba(1, 2, 3, .5)': [1, 2, 3, 128], 'rgb(1 2 3)': [1, 2, 3, 255],
+            'hsl(120 100% 50%)': [0, 255, 0, 255], 'Red ': [255, 0, 0, 255],
+            'oklch(50% 0.1 20)': [148, 74, 75, 255],
+            **{c: f'Invalid badge background color: "{c}"' for c in ('ButtonText', '', 'nope')}})
+
+    def test_answers_without_functions(self):
+        """Group Speed Dial answers its content script with objects that have functions."""
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['cs.js']}]},
+            background="""
+              const ring = {a: 1, f() {}};
+              ring.self = ring;
+              const answers = {
+                nested: () => ({a: {g() {}, n: 1}, n: 2}),
+                list: () => [1, () => 2, 3],
+                accessor: () => ({get x() { return 5; }, f() {}, y: 1}),
+                map: () => ({m: new Map([["a", {f() {}, n: 1}]])}),
+                instance: () => Object.assign(new (class { x = 1; })(), {f: () => 1}),
+                proxy: () => ({p: new Proxy({a: 1}, {}), n: 1}),
+                ring: () => ring,
+                typed: () => ({bytes: new Uint8Array([1, 2]), f() {}}),
+                function: () => () => 1,
+                symbol: () => ({s: Symbol("a"), n: 1}),
+                element: () => ({e: document.createElement("p"), n: 1}),
+              };
+              addEventListener("unhandledrejection", e => browser.test.fail(`${e.reason}`));
+              browser.runtime.onMessage.addListener(async name => name ? answers[name]() : Object.keys(answers));""",
+            files={'cs.js': """(async () => {
+              const describe = v => {
+                if (v instanceof Map) return {map: [...v].map(([k, e]) => [k, describe(e)])};
+                if (v instanceof Uint8Array) return {bytes: [...v]};
+                if (Array.isArray(v)) return {length: v.length, ...v};
+                if (v?.self) return v.self === v ? {...v, self: "itself"} : "another";
+                return v && typeof v == "object"
+                  ? Object.fromEntries(Object.entries(v).map(([k, e]) => [k, describe(e)])) : v;
+              };
+              const found = {};
+              for (const name of await browser.runtime.sendMessage("")) {
+                found[name] = await browser.runtime.sendMessage(name).then(describe, e => e.message);
+              }
+              browser.test.sendMessage("result", found);
+            })()"""})
+        extension.startup()
+        page = self.open_tab('http://example.com/')
+        nobody = 'Could not establish connection. Receiving end does not exist.'
+        self.assertEqual(extension.await_message('result'), {
+            'nested': {'a': {'n': 1}, 'n': 2}, 'list': {'length': 3, '0': 1, '2': 3}, 'accessor': {'y': 1},
+            'map': {'m': {'map': [['a', {'n': 1}]]}}, 'instance': {'x': 1}, 'proxy': {'n': 1},
+            'ring': {'a': 1, 'self': 'itself'}, 'typed': {'bytes': {'bytes': [1, 2]}},
+            'function': nobody, 'symbol': nobody, 'element': nobody})
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_script_results_are_clones(self):
+        """SoundFixer's popup gets a Map from each frame."""
+        page = self.open_tab('http://example.com/')
+        script = """(() => ({
+          map: new Map([["a", {n: 1}]]), date: new Date(5), list: [undefined, NaN, 3n],
+          bytes: new Uint8Array([1, 2]), own: {"dubna-structured-clone": "AAAA"}}))()"""
+        check = """r => [
+          r.map instanceof Map && r.map.get("a").n, r.date instanceof Date && r.date.getTime(),
+          r.list[0] === undefined, Number.isNaN(r.list[1]), r.list[2] === 3n,
+          r.bytes instanceof Uint8Array && r.bytes[1], r.own["dubna-structured-clone"]]"""
+        results = self.background("""async () => {
+          const check = %s;
+          const [tab] = await browser.tabs.query({url: "http://example.com/*"});
+          const run = code => browser.tabs.executeScript(tab.id, {code});
+          const [result] = await run(%s);
+          const [list] = await run("[1, [2]]");
+          const [text] = await run("'text'");
+          const [{result: injected}] = await browser.scripting.executeScript(
+            {target: {tabId: tab.id}, func: () => new Map([["b", 2]])});
+          return [check(result), list, text, injected instanceof Map && injected.get("b")];
+        }""" % (check, json.dumps(script)), ['<all_urls>', 'tabs', 'scripting'])
+        self.assertEqual(results, [[1, 5, True, True, True, 2, 'AAAA'], [1, [2]], 'text', 2])
+        self.browser.close_target(page)
 
     def test_tab_icon(self):
         extension = self.load_extension(
