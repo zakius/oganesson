@@ -1112,10 +1112,12 @@ class Browser:
 
     def accept_install_prompt(self):
         """Clicks "Add extension" in the install prompt of an add-on, once it
-        can be clicked."""
+        can be clicked. At its left end: the bubble that says the last add-on
+        was added can cover the rest, and without a window manager it doesn't
+        close when the prompt takes the focus."""
         button = self.wait_view(
             'MdTextButton', match=lambda v: v['Enabled'] == 'true' and v['Text'] == 'Add extension')
-        self.click_view(button)
+        self.xdotool('mousemove', str(button.bounds['x'] + 12), str(button.center[1]), 'click', '1')
 
     def extension_info(self, extension_id, collect_errors=False):
         """What chrome://extensions knows of the add-on (developerPrivate's

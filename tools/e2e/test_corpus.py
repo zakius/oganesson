@@ -24,6 +24,7 @@ KEY = ('MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDJnRbHexNTjRkPiiY/aArVJM+iKGwGLV6K
 KEYED_ID = corpus.installed_id(Path('/nonexistent'), {'browser_specific_settings': {
     'gecko': {'id': 'keyed@corpus.test'}}})
 POPUP = {'browser_action': {'default_popup': 'popup.html'}}
+SIDEBAR = {'sidebar_action': {'default_panel': 'panel.html', 'open_at_install': True}}
 CONTENT = {'content_scripts': [{'matches': ['https://*.example.org/*'], 'js': ['content.js']}]}
 # Each add-on: its manifest (text or JSON), background.js, the level, and its
 # other files.
@@ -102,12 +103,18 @@ ADDONS = {
     'popup-closes': ({**BACKGROUND_MV2, **POPUP}, 'self.started = true;', 'L3',
                      {'popup.html': '<!doctype html><script src=popup.js></script>',
                       'popup.js': 'setTimeout(() => self.close(), 10);'}),
-    # The sidebar opens on install. Its script must not run again in
-    # the background check just because it happened to install last.
-    'install-sidebar': ({**BACKGROUND_MV2, 'sidebar_action': {
-        'default_panel': 'panel.html', 'open_at_install': True}}, '', 'L3',
-        {'panel.html': '<!doctype html><script src=panel.js></script>',
-         'panel.js': 'throw new Error("install UI");'}),
+    # Its sidebar opens twice: on install, whose error must not count, and for
+    # the sidebar check. Once more between them, as in the background check, and
+    # the sidebar check is the third time, which throws.
+    'install-sidebar': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L3',
+                        {'panel.html': '<!doctype html><p>Panel</p><script src=panel.js></script>',
+                         'panel.js': """localStorage.opened = Number(localStorage.opened ?? 0) + 1;
+                                        if (localStorage.opened != 2) throw new Error("install UI");"""}),
+    'sidebar-throws': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L2',
+                       {'panel.html': '<!doctype html><p>Panel</p><script src=panel.js></script>',
+                        'panel.js': 'browser.notAnApi.call();'}),
+    'sidebar-empty': ({**BACKGROUND_MV2, **SIDEBAR}, '', 'L2',
+                      {'panel.html': '<!doctype html><body>'}),
     'content-runs': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L3',
                      {'content.js': 'document.body.dataset.ran = location.host;'}),
     'content-throws': ({**BACKGROUND_MV2, **CONTENT}, 'self.started = true;', 'L2',
@@ -151,6 +158,8 @@ class CorpusTest(unittest.TestCase):
         self.assertIn('Uncaught', results['missing-api'][1])
         self.assertIn("reading 'call'", results['popup-throws'][1])
         self.assertEqual(results['popup-empty'][1], 'the popup shows nothing')
+        self.assertIn("reading 'call'", results['sidebar-throws'][1])
+        self.assertEqual(results['sidebar-empty'][1], 'the sidebar shows nothing')
         self.assertIn("reading 'remove'", results['content-throws'][1])
         self.assertIn('because it appears to be corrupt', results['no-gecko-id'][1])
         self.assertIn("Could not decode image: 'icon.png'", results['broken-icon'][1])

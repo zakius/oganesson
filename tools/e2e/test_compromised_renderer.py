@@ -32,10 +32,16 @@ def web_renderers(browser):
 
 def overwrite(pid, old, new):
     """Replaces `old` in the writable memory of the process `pid`, and returns
-    how many times it was there."""
+    how many times it was there: never in a process that has exited, as a spare
+    renderer may right after web_renderers() lists it."""
     assert len(old) == len(new)
     count = 0
-    with open(f'/proc/{pid}/maps') as maps, open(f'/proc/{pid}/mem', 'r+b', 0) as memory:
+    try:
+        maps = open(f'/proc/{pid}/maps')
+        memory = open(f'/proc/{pid}/mem', 'r+b', 0)
+    except FileNotFoundError:
+        return 0
+    with maps, memory:
         for line in maps:
             area, access = line.split()[:2]
             if not access.startswith('rw'):
