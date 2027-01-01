@@ -1,9 +1,7 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_contentscript_json_api.js.
 
-Firefox's content script also reads the page's objects through
-window.wrappedJSObject and turns them into JSON (dubna#100): left out. That
-the page has replaced its own JSON is checked in the page."""
+The page and the content script are Firefox's, as they are."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import html
@@ -15,6 +13,8 @@ class ContentScriptJsonApiTest(FirefoxTest):
       // Clobber the JSON API to allow us to confirm that the page's value for
       // the "JSON" object does not affect the content script's JSON API.
       window.JSON = new String("overridden by page");
+      window.objFromPage = { serializeMe: "thanks" };
+      window.objWithToJSON = { toJSON: () => "toJSON ran", should_not_see: 1 };
       </script>
     ''')}
 
@@ -56,14 +56,30 @@ class ContentScriptJsonApiTest(FirefoxTest):
           "JSON.parse with toJSON method"
         );
 
+        browser.test.assertEq(
+          JSON.stringify(window.wrappedJSObject.objFromPage),
+          `{"serializeMe":"thanks"}`,
+          "JSON.parse with value from the page"
+        );
+
+        browser.test.assertEq(
+          JSON.stringify(window.wrappedJSObject.objWithToJSON),
+          `"toJSON ran"`,
+          "JSON.parse with object with toJSON method from the page"
+        );
+
         browser.test.assertTrue(JSON === globalThis.JSON, "JSON === this.JSON");
         browser.test.assertTrue(JSON === window.JSON, "JSON === window.JSON");
+        browser.test.assertEq(
+          "overridden by page",
+          window.wrappedJSObject.JSON.toString(),
+          "page's JSON object is still the original value (overridden by page)"
+        );
         browser.test.sendMessage("done");
       }''')})
         extension.startup()
         page = self.open_tab('http://example.com/dummy')
         extension.await_message('done')
-        self.assertEqual(page.eval('JSON.toString()'), 'overridden by page')
         self.browser.close_target(page)
         extension.unload()
 

@@ -162,10 +162,16 @@ RESULTS = {
     'no navigator.userAgentData': "!('userAgentData' in navigator)",
 }
 WORKER = 'postMessage(typeof dump);'
-# Tells the page whether this extension's content script has dump() and drawWindow(), and the background its tab.
-CONTENT = """
+# Firefox's names for the page's own objects (test_firefox_page_objects.py).
+PAGE_OBJECTS = ['cloneInto', 'exportFunction', 'createObjectIn', 'XPCNativeWrapper',
+                'wrappedJSObject']
+# Tells the page which of Firefox's names this extension's content script has, whether it has dump()
+# and drawWindow(), and the background its tab.
+CONTENT = f"""
+document.documentElement.setAttribute('page-objects-' + chrome.runtime.id,
+  {PAGE_OBJECTS}.filter(name => name in window || name in document));
 document.documentElement.setAttribute('draw-' + chrome.runtime.id,
-                                       typeof CanvasRenderingContext2D.prototype.drawWindow);
+                                      typeof CanvasRenderingContext2D.prototype.drawWindow);
 document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);
 chrome.runtime.sendMessage('tab');
 """
@@ -288,6 +294,17 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
             new Worker(script).onmessage = event => resolve(event.data);
         }})'''), 'undefined')
+
+    def test_page_objects_in_a_web_page(self):
+        page = self.browser.new_tab(self.server.url('/page.html'))
+        for folder, expected in ((self.firefox, ','.join(PAGE_OBJECTS)), (self.chrome, '')):
+            attribute = json.dumps(f'page-objects-{extension_id(folder)}')
+            read = f'document.documentElement?.getAttribute({attribute})'
+            # '' is an answer, and null is none yet.
+            wait_for(lambda read=read: page.eval(f'typeof {read}') == 'string',
+                     what=f"{folder.name}'s content script")
+            self.assertEqual(page.eval(read), expected, folder.name)
+        self.assertEqual(page.eval(f'{PAGE_OBJECTS}.filter(name => name in window)'), [])
 
     def test_url_isolation(self):
         for folder in (self.firefox, self.chrome):
