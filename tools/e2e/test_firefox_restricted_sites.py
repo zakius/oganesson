@@ -14,7 +14,7 @@ NORMAL, RESTRICTED = 'example.org', 'addons.mozilla.org'
 
 
 class FirefoxRestrictedSitesTest(MochitestTest):
-    https_hosts = (NORMAL, RESTRICTED)
+    https_hosts = (NORMAL, RESTRICTED, f'{NORMAL}.', f'{RESTRICTED}.')
     routes = {
         '/page': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><title>page</title>'),
         '/data': (200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': 'null'},
@@ -76,6 +76,7 @@ class FirefoxRestrictedSitesTest(MochitestTest):
                 'insertCSS': run('css', tab),
                 # The add-on's own requests are its own to see.
                 'fetch': run('fetch', f'https://{host}/data'),
+                'fetch with a dot': run('fetch', f'https://{host}./data'),
                 'page fetch': fetched,
                 'seen': sorted({url.split('?')[0].rsplit('/', 1)[1] for url in run('seen')
                                 if 'data' not in url and 'favicon' not in url}),
@@ -94,6 +95,7 @@ class FirefoxRestrictedSitesTest(MochitestTest):
             'executeScript': '2',
             'insertCSS': 'done',
             'fetch': 'data',
+            'fetch with a dot': 'data',
             'page fetch': {'/seen': 'data', '/blocked': 'failed', 'other': 'data'},
             'seen': ['blocked', 'page', 'seen'],
         })
@@ -102,9 +104,23 @@ class FirefoxRestrictedSitesTest(MochitestTest):
             'executeScript': 'refused',
             'insertCSS': 'refused',
             'fetch': 'refused',
+            'fetch with a dot': 'refused',
             'page fetch': {'/seen': 'data', '/blocked': 'data', 'other': 'data'},
             'seen': [],
         })
+
+        # A link away from such a site: the add-on sees the page it opens.
+        page = self.open_tab(f'https://{RESTRICTED}/page')
+        run('seen')
+        page.eval(f'''(() => {{
+            const link = document.createElement("a");
+            link.href = "https://{NORMAL}/page?left";
+            document.body.append(link);
+            link.click();
+        }})()''')
+        wait_for(lambda: page.eval('location.host') == NORMAL, what='the page behind the link')
+        self.assertIn(f'https://{NORMAL}/page?left', run('seen'))
+        self.browser.close_target(page)
         extension.unload()
 
     def test_chrome_extension(self):
