@@ -2,10 +2,12 @@
 toolkit/components/extensions/test/xpcshell/test_ext_webRequest_startup_StreamFilter.js.
 
 The add-on's code is Firefox's, as it is. Firefox's restart of the add-on
-manager is a restart of the browser. Firefox fetches the filtered URL while it
-holds the background page back; here a page that the browser opens as it starts,
-from its command line, fetches it as it loads (test_ext_proxy_startup.py). The
-background is slow for less than the second that a request waits at most."""
+manager is a restart of the browser from the profile, which keeps the listener
+that early requests wait for (restart_from_profile()). Firefox fetches the
+filtered URL while it holds the background page back; here a page that the
+browser opens as it starts, from its command line, fetches it as it loads
+(test_ext_proxy_startup.py). The background is slow for less than the second
+that a request waits at most."""
 
 import json
 
@@ -54,7 +56,7 @@ const fetched = fetch("http://example.com/data/file_sample.html").then(r => r.te
   }''', json.dumps(DATA)))
         extension.startup()
 
-        self.restart_browser('http://example.com/early')
+        self.restart_from_profile('http://example.com/early')
         page = self.browser.page('http://example.com/early')
         page.wait_loaded('http://example.com/early')
         self.is_(page.eval('fetched'), DATA,
