@@ -35,12 +35,20 @@ def overwrite(pid, old, new):
     how many times it was there."""
     assert len(old) == len(new)
     count = 0
-    with open(f'/proc/{pid}/maps') as maps, open(f'/proc/{pid}/mem', 'r+b', 0) as memory:
+    try:
+        maps = Path(f'/proc/{pid}/maps').read_text().splitlines()
+        memory = open(f'/proc/{pid}/mem', 'r+b', 0)
+    except (FileNotFoundError, ProcessLookupError):  # It was exiting.
+        return 0
+    with memory:
         for line in maps:
             area, access = line.split()[:2]
             if not access.startswith('rw'):
                 continue
             start, end = (int(n, 16) for n in area.split('-'))
+            # ASan's shadow memory, terabytes that hold no page's data.
+            if end - start > 1 << 32:
+                continue
             try:
                 memory.seek(start)
                 data = memory.read(end - start)
