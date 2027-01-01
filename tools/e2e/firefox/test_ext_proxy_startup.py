@@ -169,7 +169,9 @@ class ProxyStartupTest(FirefoxTest):
         res = self.fetch('http://example.com/', 'http://example.com/wr')
         self.is_(res, 'response_from_webRequest', 'Request succeeded')
 
-        self.restart_browser('http://example.com/early')
+        # From the profile, which keeps the webRequest listener that early
+        # requests wait for.
+        self.restart_from_profile('http://example.com/early')
         page = self.early_page('http://example.com/early')
         self.is_(page.eval('proxyPromise'), 'ok', 'Got /?proxy response')
         self.is_(page.eval('wrPromise'), 'response_from_webRequest', 'Got /wr reply')
