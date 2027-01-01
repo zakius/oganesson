@@ -27,6 +27,8 @@ Sites in a container can show notifications, and a click on one goes to the cont
 
 A temporary container gets a name such as "Temporary 2" and a random color. Its data is deleted at a start once no tab, closed tab or restorable session uses it.
 
+**Delete browsing data** and **Delete on exit** clear the cookies, site data and cache of every container along with those outside containers, as in Firefox. The data of a deleted container that waits for the next start goes then. A site that asks to clear its own data (`Clear-Site-Data`) only does so in its tab's container.
+
 ### Traffic Control
 
 The same Settings page has Traffic Control's rules: sites that match a rule open in its container, a new temporary container each time, or outside containers, whichever tab they start in. A rule's sites are patterns of the URL blocklist policy's format (`example.com`, `https://*.example.org/path`), one per line; lines that start with `#` are comments. The first enabled rule that matches wins.
@@ -84,6 +86,7 @@ Lines are the lines a patch adds or changes, includes counted. Shared, in `dubna
 | `content/browser/notifications/notification_event_dispatcher_impl.cc` | 7 | A click on that notification, or its close, goes to the container's service worker: Chromium looks for the worker in the site's own partition. |
 | `content/browser/push_messaging/push_messaging_manager.cc` | 10 | No push subscriptions in containers: Chromium delivers a push message to the site's own partition. |
 | `chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc` | 2 | Builds the service factory at startup, which registers the prefs. |
+| `chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.cc`, `BUILD.gn` | 3 | A removal of browsing data that names no partition clears the containers too. Helium's `clear-data.patch` asks here for more partitions; ours answers with `GetPartitionsToClear()` in place of Brave's. |
 | `chrome/browser/chrome_content_browser_client_navigation_throttles.cc` | 2 | Traffic Control's throttle. |
 | `chrome/browser/BUILD.gn` | 1 | Links `//chrome/browser/containers/platform`. |
 
