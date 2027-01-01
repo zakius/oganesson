@@ -43,6 +43,9 @@ TabSearchTabMenu::TabSearchTabMenu(content::WebContents& tab_search,
   TabMenuModel* tab_menu_model = model.get();
   controller_->LoadModel(std::move(model), tab_menu_model);
 
+  // The menu's own Close runs this too, from inside `controller_`. The menu
+  // code expects a command to delete its delegate, and the controller does
+  // nothing after the command.
   tab_will_detach_subscription_ = tab.RegisterWillDetach(base::BindRepeating(
       [](TabSearchTabMenu* menu, tabs::TabInterface*,
          tabs::TabInterface::DetachReason) { menu->controller_.reset(); },
