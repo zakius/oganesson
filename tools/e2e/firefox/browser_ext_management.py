@@ -19,6 +19,7 @@ from test_firefox_add_ons import gecko_extension_id
 
 class ManagementInstallTest(FirefoxTest):
     hosts = ('localhost',)
+    routes = {}
 
     def test_management_install(self):
         extension = self.load_extension(

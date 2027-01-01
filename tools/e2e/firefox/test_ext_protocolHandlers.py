@@ -4,7 +4,8 @@ toolkit/components/extensions/test/mochitest/test_ext_protocolHandlers.html.
 Read the registered web handlers and their default in Settings.
 Keep Firefox's MV2 manifests. Chromium requires MV3 (dubna#510).
 The command line opens a URL in the running browser. Check the
-disabled entry in the private window's chooser. For an unregistered
+disabled entry in the private window's chooser. Chromium asks the user
+to allow a handler at its first use, which the test does. For an unregistered
 scheme, onUpdated completes at about:blank instead of ext+missing:test.
 Firefox's harness fails on schema warnings, so check the two target
 manifests for install warnings even when startup succeeds.
@@ -40,6 +41,19 @@ class ProtocolHandlersTest(FirefoxTest):
                     for entry in group['handlers']]
         finally:
             self.browser.close_target(page)
+
+    def await_handler(self, extension, what):
+        """Waits for the handler's page, and allows the handler when Chromium asks at its first use."""
+        def opened():
+            if extension.messages:
+                return True
+            for button in self.browser.views('MdTextButton'):
+                if button.visible and button['Enabled'] == 'true' and button['Text'] == 'Allow':
+                    self.browser.click_view(button)
+                    break
+            return False
+
+        self.wait_reports(opened, what)
 
     def check_handlers(self, extension, protocol, count, preferred=None):
         handlers = self.handlers(protocol, preferred)
@@ -101,6 +115,7 @@ class ProtocolHandlersTest(FirefoxTest):
         self.assertEqual(self.check_handlers(extension, 'ext+foo', 1), url + '?val=%s')
         extension.send_message('open', 'ext+foo:test')
         tab = extension.await_message('opened')
+        self.await_handler(extension, "the handler's tab")
         self.assertEqual(extension.await_message('test-query'), '?val=ext%2Bfoo%3Atest')
         self.assertEqual(extension.await_message('test-tab'), tab)
         extension.send_message('close', tab)
@@ -109,17 +124,7 @@ class ProtocolHandlersTest(FirefoxTest):
         subprocess.run([str(self.browser.binary), f'--user-data-dir={self.browser.profile}',
                         f'--ozone-platform={"wayland" if self.browser.labwc else "x11"}',
                         'ext+foo:cmdline'], env=self.browser.env(), timeout=60, check=True)
-        # Accept a permission prompt when the browser asks for one.
-        def opened():
-            if extension.messages:
-                return True
-            for button in self.browser.views('MdTextButton'):
-                if button.visible and button['Enabled'] == 'true' and (button['Text'] or '').startswith('Open'):
-                    self.browser.click_view(button)
-                    break
-            return False
-
-        self.wait_reports(opened, 'command-line navigation')
+        self.await_handler(extension, 'command-line navigation')
         self.assertEqual(extension.await_message('test-query'), '?val=ext%2Bfoo%3Acmdline')
         extension.send_message('close', extension.await_message('test-tab'))
         extension.await_message('closed')
@@ -237,6 +242,7 @@ class ProtocolHandlersTest(FirefoxTest):
         self.assertEqual(self.check_handlers(extension, 'ftp', 1, template),
                          f'moz-extension://{extension.id}/ftp.html?val=%s')
         extension.send_message('run')
+        self.await_handler(extension, "the FTP handler's tab")
         self.assertEqual(extension.await_message('test-query'),
                          '?val=ftp%3A%2F%2Fexample.com%2Ffile.txt')
         extension.unload()

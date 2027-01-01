@@ -90,6 +90,7 @@ class ManagementPolicyTest(UpdateTest):
         self.assertEqual(manager.await_message('target-type', timeout=10),
                          'admin' if force_target else 'normal')
         manager.await_message('done', timeout=10)
+        self.assertEqual(manager.messages, [])
 
     def test_enterprise_management_works(self):
         script = '''async function background(TEST_ADDON_ID) {

@@ -1,9 +1,8 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_contentscript_structured_clone.js.
 
-There is no switch for Gecko's legacyStructuredCloneBehavior. Run
-both sets of expectations, selected by Firefox's URL fragment. Both
-need cloneInto (dubna#100)."""
+Left out the run with Gecko's legacyStructuredCloneBehavior pref turned
+off: Firefox ships with it on. Needs cloneInto (dubna#100)."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import html, start_with_error_reports
@@ -13,7 +12,7 @@ class StructuredCloneTest(FirefoxTest):
     hosts = ('example.com',)
     routes = {'/test': html('<!DOCTYPE html><html><body></body></html>')}
 
-    def structured_clone(self, legacy):
+    def test_structured_clone_legacy(self):
         url = 'http://example.com/test'
         extension = self.load_extension(
             manifest={'content_scripts': [{'matches': [url], 'js': ['cs.js']}]},
@@ -123,13 +122,7 @@ class StructuredCloneTest(FirefoxTest):
         browser.test.sendMessage("done");
       }''')})
         start_with_error_reports(extension, 'cs.js')
-        page = self.open_tab(f'{url}#{legacy}')
+        page = self.open_tab(f'{url}#true')
         extension.await_message('done')
         self.browser.close_target(page)
         extension.unload()
-
-    def test_structured_clone_legacy(self):
-        self.structured_clone('true')
-
-    def test_structured_clone_nonlegacy(self):
-        self.structured_clone('false')

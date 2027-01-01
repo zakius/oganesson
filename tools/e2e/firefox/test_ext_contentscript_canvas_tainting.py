@@ -4,8 +4,9 @@ toolkit/components/extensions/test/xpcshell/test_ext_contentscript_canvas_tainti
 Reading as the page needs wrappedJSObject (dubna#100). The HTTP image
 loads without Firefox's mixed-content pref, but img.decode() stays
 pending in the background page. Start the content script before waiting
-for the background so it still checks the cross-origin pixel. Even with
-<all_urls>, getImageData throws in the content script."""
+for the background so it still checks the cross-origin pixel. The
+errors are Chromium's, where Firefox says "The operation is insecure".
+"""
 
 import base64
 
@@ -34,7 +35,7 @@ READ_IMAGE = '''async function canReadFromCrossOriginImage() {
     } catch (e) {
       browser.test.assertEq(
         e.message,
-        "The operation is insecure.",
+        "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.",
         "Expected error message when canvas read fails."
       );
       return false;
@@ -104,7 +105,7 @@ class CanvasTaintingTest(FirefoxTest):
     );
     browser.test.assertThrows(
       readByWeb,
-      /operation is insecure/,
+      /canvas has been tainted by cross-origin data/,
       "Content can't read extension's image"
     );
     browser.test.assertEq(
@@ -117,12 +118,12 @@ class CanvasTaintingTest(FirefoxTest):
     await draw("http://red.example.com/data/pixel_red.gif");
     browser.test.assertThrows(
       readByWeb,
-      /operation is insecure/,
+      /canvas has been tainted by cross-origin data/,
       "Content can't read third party image"
     );
     browser.test.assertThrows(
       readByExt,
-      /operation is insecure/,
+      /canvas has been tainted by cross-origin data/,
       "Extension can't read fully tainted"
     );
 
@@ -132,12 +133,12 @@ class CanvasTaintingTest(FirefoxTest):
     );
     browser.test.assertThrows(
       readByWeb,
-      /operation is insecure/,
+      /canvas has been tainted by cross-origin data/,
       "Canvas still fully tainted for content"
     );
     browser.test.assertThrows(
       readByExt,
-      /operation is insecure/,
+      /canvas has been tainted by cross-origin data/,
       "Canvas still fully tainted for extension"
     );
 

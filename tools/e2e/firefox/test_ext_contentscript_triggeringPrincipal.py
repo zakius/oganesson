@@ -4,7 +4,7 @@ toolkit/components/extensions/test/xpcshell/test_ext_contentscript_triggeringPri
 Use webRequest for Firefox's http-on-modify-request observer.
 Left out the comparison of Gecko's channel.loadInfo.triggeringPrincipal
 with its expanded sandbox principal and the prefs for Gecko's CSP report
-limits. Keep the actual loads, blocked URLs, inline samples and extension
+limits. A report's sample is the style's first 40 characters. Keep the actual loads, blocked URLs, inline samples and extension
 CSP listener. Both the inline CSS and element tests need wrappedJSObject
 (dubna#100)."""
 
@@ -16,6 +16,9 @@ from extension_test_utils import JS, FirefoxTest
 BASE = 'http://example.com'
 CSP = ("default-src 'none' 'report-sample'; script-src 'nonce-deadbeef' "
        "'unsafe-eval' 'report-sample'; report-uri /csp-report.sjs;")
+
+# A CSP report's script-sample has the first 40 characters.
+SAMPLE_LENGTH = 40
 
 ELEMENTS = [
     {'element': ['audio', {}], 'src': 'audio.webm'},
@@ -643,7 +646,7 @@ def expectations(css, csp, version):
         else:
             expected.add(url)
     if csp:
-        samples.update(item['css'] for item in css['sources'] if item['origin'] == 'page')
+        samples.update(item['css'].strip()[:SAMPLE_LENGTH] for item in css['sources'] if item['origin'] == 'page')
     return expected, forbidden, blocked, samples
 
 
