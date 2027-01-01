@@ -162,3 +162,19 @@ def set_site_access(test, extension, access):
     "ON_SPECIFIC_SITES" (none of them yet) or "ON_ALL_SITES"."""
     developer_private(test, 'updateExtensionConfiguration',
                       {'extensionId': extension.id, 'hostAccess': access})
+
+
+def start_with_error_reports(extension, *scripts):
+    """Report a thrown error even when it prevents the script from sending
+    the message the test awaits. Keep synchronous scripts synchronous."""
+    extension.on_message('script-error', extension.test.fail)
+    for name in scripts:
+        script = extension.files[name]
+        extension.files[name] = f'''(async () => {{
+  try {{
+    await {script}
+  }} catch (e) {{
+    browser.test.sendMessage("script-error", String(e));
+  }}
+}})();'''
+    extension.startup()
