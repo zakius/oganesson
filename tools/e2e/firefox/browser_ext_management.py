@@ -3,8 +3,8 @@ browser/components/extensions/test/browser/browser_ext_management.js.
 
 Use the two unsigned XPIs Firefox serves, with the SHA-256 of the
 theme. Check its frame colour in the browser window. Left out Gecko's
-AddonManager installTelemetryInfo. This browser has management.get but
-no management.install (dubna#510)."""
+AddonManager installTelemetryInfo. This browser installs unsigned themes
+too, so it asks the user first: accept its install prompt."""
 
 import hashlib
 import json
@@ -74,6 +74,7 @@ class ManagementInstallTest(FirefoxTest):
         extension.await_message('ready')
 
         self.browser.click_view(self.browser.toolbar_button(extension.id))
+        self.browser.accept_install_prompt('Add theme')
         self.wait_reports(lambda: extension.messages, 'theme installation result')
         result, info = extension.messages.pop(0)
         self.is_(result, 'installed', f'Static web extension theme installed ({info})')
