@@ -10790,7 +10790,8 @@ class FirefoxCaptureDataPageTest(FirefoxTest):
     neither page."""
 
     hosts = ('example.com',)
-    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><title>page</title>')}
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!DOCTYPE html><body style="background: lime">')}
     GREEN = 'data:text/html,<body style="background: lime">'
     CAPTURE = JS("""function background() {
       browser.test.onMessage.addListener(async () => {
