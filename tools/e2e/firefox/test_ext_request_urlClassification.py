@@ -1,10 +1,15 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_request_urlClassification.html.
 
-Keep Firefox's tracker and non-tracker URLs and its expectations for both
-proxy and webRequest. This browser has no equivalent to Gecko's test tracker
-list. Report a missing classification to browser.test before dereferencing
-it, so that a thrown listener exception cannot go unnoticed. Left out the UrlClassifierTestUtils setup and cleanup."""
+Keep Firefox's tracker and non-tracker URLs, for both proxy and webRequest.
+Firefox's tracker lists aren't here, so no request is a tracker: both lists of
+the classification are there and empty, where Firefox's test expects "tracking"
+for the URLs in its test list. Firefox turned the field off by default on
+2026-12-16, ahead of its removal (bug 2089613), and its test turns it on. Report
+a missing classification to browser.test before dereferencing it, so that a
+thrown listener exception cannot go unnoticed. Left out the
+UrlClassifierTestUtils setup and cleanup. The check that UrlClassificationFlags
+is undefined is from Firefox's test_ext_webRequest_urlclassification.js."""
 
 import json
 
@@ -59,15 +64,16 @@ document.body.appendChild(img);
             },
             background=JS('''function () {
       const { REDIRECT_TEST } = JSON.parse(browser.runtime.getManifest().description);
+      browser.test.assertEq(browser.webRequest.UrlClassificationFlags, undefined, "no UrlClassificationFlags");
       let expected = {
-        "http://tracking.example.org/": {first: "tracking", thirdParty: false, },
+        "http://tracking.example.org/": { thirdParty: false, },
         "http://mochi.test:8888/tests/toolkit/components/extensions/test/mochitest/file_third_party.html?domain=tracking.example.org": { thirdParty: false, },
-        "http://tracking.example.org/tests/toolkit/components/extensions/test/mochitest/file_image_bad.png": {third: "tracking", thirdParty: true, },
+        "http://tracking.example.org/tests/toolkit/components/extensions/test/mochitest/file_image_bad.png": { thirdParty: true, },
         "http://mochi.test:8888/tests/toolkit/components/extensions/test/mochitest/file_third_party.html?domain=example.net": { thirdParty: false, },
         "http://example.net/tests/toolkit/components/extensions/test/mochitest/file_image_bad.png": { thirdParty: true, },
         [REDIRECT_TEST.TOP_URL]: { thirdParty: false, },
         [REDIRECT_TEST.EMBEDDED_PRE_REDIRECT_URL]: { thirdParty: false, },
-        [REDIRECT_TEST.REDIRECT_TARGET]: {third: "tracking", thirdParty: true, },
+        [REDIRECT_TEST.REDIRECT_TARGET]: { thirdParty: true, },
       };
       function testRequest(details) {
         // Speculative connections have no channel, so they are never classified.
@@ -80,16 +86,8 @@ document.body.appendChild(img);
           if (!details.urlClassification) {
             return false;
           }
-          if (expect.first) {
-            browser.test.assertTrue(details.urlClassification.firstParty.includes("tracking"), "tracking firstParty");
-          } else {
-            browser.test.assertEq(details.urlClassification.firstParty.length, 0, "not tracking firstParty");
-          }
-          if (expect.third) {
-            browser.test.assertTrue(details.urlClassification.thirdParty.includes("tracking"), "tracking thirdParty");
-          } else {
-            browser.test.assertEq(details.urlClassification.thirdParty.length, 0, "not tracking thirdParty");
-          }
+          browser.test.assertEq(details.urlClassification.firstParty.length, 0, "not tracking firstParty");
+          browser.test.assertEq(details.urlClassification.thirdParty.length, 0, "not tracking thirdParty");
 
           browser.test.assertEq(details.thirdParty, expect.thirdParty, "3rd party flag matches");
           return true;
