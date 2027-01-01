@@ -1,33 +1,34 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_storage_managed.js.
 
-Supply the native manifest's data by policy (head_storage_managed.py).
-Keep the null value, key order and missing-manifest expectations. Left out the console warnings
-from Gecko's unimplemented storage.managed.onChanged event."""
+The data comes from a native manifest in the test's home directory
+(head_storage_managed.py). Left out the console warnings from Gecko's
+unimplemented storage.managed.onChanged event."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import data_routes
-from firefox.head_storage_managed import managed_extension
+from firefox.head_storage_managed import write_manifest
 
 ID = 'test-storage-managed@mozilla.com'
 DATA = {'null': None, 'str': 'hello', 'obj': {'a': [2, 3], 'b': True}}
-PROPERTIES = {
-    # No null type in Chromium's schema. Supply the null value anyway.
-    'null': {'type': 'string'},
-    'str': {'type': 'string'},
-    'obj': {'type': 'object', 'properties': {
-        'a': {'type': 'array', 'items': {'type': 'integer'}},
-        'b': {'type': 'boolean'},
-    }},
-}
 
 
 class StorageManagedTest(FirefoxTest):
     hosts = ('example.com',)
     routes = data_routes('file_sample.html')
 
+    def managed_extension(self, background=None, files=None, **manifest):
+        write_manifest(self, ID, DATA)
+        extension = self.load_extension(manifest={
+            'browser_specific_settings': {'gecko': {'id': ID}},
+            'permissions': ['storage'],
+            **manifest,
+        }, files=files, background=background)
+        extension.startup()
+        return extension
+
     def test_storage_managed(self):
-        extension = managed_extension(self, ID, DATA, PROPERTIES, background=JS('''async function () {
+        extension = self.managed_extension(background=JS('''async function () {
       await browser.test.assertRejects(
         browser.storage.managed.set({ a: 1 }),
         /storage.managed is read-only/,
@@ -90,12 +91,15 @@ class StorageManagedTest(FirefoxTest):
         extension.unload()
 
     def test_storage_managed_from_content_script(self):
-        extension = managed_extension(self, ID, DATA, PROPERTIES, script=JS('''async function () {
+        extension = self.managed_extension(
+            content_scripts=[{'js': ['contentscript.js'], 'matches': ['*://*/*'],
+                              'run_at': 'document_end'}],
+            files={'contentscript.js': JS('''async function () {
         browser.test.sendMessage(
           "results",
           await browser.storage.managed.get()
         );
-      }'''))
+      }''')})
         page = self.open_tab('http://example.com/data/file_sample.html')
         self.is_(extension.await_message('results'), DATA, 'Content script reads managed values')
         self.browser.close_target(page)

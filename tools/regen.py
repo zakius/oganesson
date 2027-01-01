@@ -167,13 +167,17 @@ def anchored_apply(path):
 
 def fetch_files(path):
     """Adds the files `path` edits to the sparse checkout, if they aren't in it yet."""
+    nested = repos()[1:]
+    missing = {}
     for name in re.findall(r'^--- a/(\S+)', path.read_text(), re.M):
         if (src / name).exists():
             continue
         # The file may be in one of the nested checkouts.
-        repo = next((r for r in repos()[1:] if (src / name).is_relative_to(r)), src)
-        git('sparse-checkout', 'add', '/' + str((src / name).relative_to(repo)), check=False,
-            repo=repo)
+        repo = next((r for r in nested if (src / name).is_relative_to(r)), src)
+        missing.setdefault(repo, []).append('/' + str((src / name).relative_to(repo)))
+    # One call for all: each rewrites the index, seconds in Chromium's tree.
+    for repo, names in missing.items():
+        git('sparse-checkout', 'add', *names, check=False, repo=repo)
 
 
 def patch_cmd(path, fuzz, *extra):

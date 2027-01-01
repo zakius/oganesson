@@ -148,6 +148,7 @@ RESULTS = {
         chrome.runtime.sendNativeMessage('missing', {}, () => resolve(
             chrome.runtime.lastError.message === 'No such native application missing')))""",
     'dump': "typeof dump === 'function'",
+    'canvas.drawWindow': "'drawWindow' in CanvasRenderingContext2D.prototype",
     'dump in a worker': """await new Promise(resolve => {
         new Worker('worker.js').onmessage = event => resolve(event.data === 'function');
     })""",
@@ -161,8 +162,10 @@ RESULTS = {
     'no navigator.userAgentData': "!('userAgentData' in navigator)",
 }
 WORKER = 'postMessage(typeof dump);'
-# Tells the page whether this extension's content script has dump(), and the background its tab.
+# Tells the page whether this extension's content script has dump() and drawWindow(), and the background its tab.
 CONTENT = """
+document.documentElement.setAttribute('draw-' + chrome.runtime.id,
+                                       typeof CanvasRenderingContext2D.prototype.drawWindow);
 document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);
 chrome.runtime.sendMessage('tab');
 """
@@ -270,7 +273,7 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
     def test_chrome_extension(self):
         self.assertEqual(self.probe(extension_id(self.chrome)), CHROMIUM)
 
-    def test_dump_in_a_web_page(self):
+    def test_content_script_and_web_page(self):
         page = self.browser.new_tab(self.server.url('/page.html'))
         for folder, expected in ((self.firefox, 'function'), (self.chrome, 'undefined')):
             attribute = json.dumps(f'dump-{extension_id(folder)}')
@@ -278,6 +281,8 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             found = wait_for(lambda: page.eval(f'document.documentElement?.getAttribute({attribute})'),
                              what=f"{folder.name}'s content script")
             self.assertEqual(found, expected, folder.name)
+            self.assertEqual(page.eval(f'document.documentElement.getAttribute({attribute.replace("dump-", "draw-")})'),
+                             expected, folder.name)
         self.assertEqual(page.eval('typeof dump'), 'undefined')
         self.assertEqual(page.eval(f'''new Promise(resolve => {{
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));

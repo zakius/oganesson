@@ -4,10 +4,9 @@ toolkit/components/extensions/test/xpcshell/test_ext_contentscript_module_import
 The errors have Chromium's text. Left out:
 - test_disallowed_import: a Manifest V2 content script may import a data:,
   blob: or http: module in Chromium.
-- test_import_non_web_accessible_non_strict: Firefox's default lets a Manifest
-  V2 content script import a file that isn't in web_accessible_resources.
-  Chromium never does, so the test of a sandboxed document lists its module
-  there.
+- test_import_non_web_accessible_strict: it sets a pref that Firefox leaves off,
+  which keeps a Manifest V2 content script from importing a file that isn't in
+  web_accessible_resources. The page's part of it is in the non_strict test.
 - Imports of the page that the content script starts with window.eval() and
   exportFunction() (dubna#100). The page starts them itself here.
 """
@@ -73,11 +72,31 @@ class ContentScriptModuleImportTest(FirefoxTest):
         }
 
         browser.test.sendMessage("done");
-      }'''), path='/sandbox.html', web_accessible_resources=['module2.js'])
+      }'''), path='/sandbox.html')
         extension.await_message('done')
         self.end(extension, page)
 
-    def check_non_web_accessible(self, manifest_version):
+    def test_import_non_web_accessible_non_strict(self):
+        extension, page = self.start(JS('''async function () {
+          try {
+            let mod = await import(browser.runtime.getURL("module1.js"));
+            browser.test.assertEq(mod.bar, 2);
+            browser.test.assertEq(mod.counter(), 0);
+          } catch (e) {
+            browser.test.assertTrue(
+              false,
+              `Threw while importing module: ${e}`
+            );
+          }
+
+          browser.test.sendMessage("done");
+        }'''))
+        extension.await_message('done')
+        # Web page can not import non-web-accessible files, even after the content script did.
+        self.assert_page_cannot_import(extension, page, 'main.js', 'module1.js', 'module2.js')
+        self.end(extension, page)
+
+    def test_import_non_web_accessible_mv3(self):
         extension, page = self.start(JS('''async () => {
           const url = browser.runtime.getURL("module1.js");
 
@@ -88,17 +107,11 @@ class ContentScriptModuleImportTest(FirefoxTest):
           );
 
           browser.test.sendMessage("done");
-        }'''), manifest_version=manifest_version)
+        }'''), manifest_version=3)
         extension.await_message('done')
         # Web page can not import non-web-accessible files.
         self.assert_page_cannot_import(extension, page, 'main.js', 'module1.js', 'module2.js')
         self.end(extension, page)
-
-    def test_import_non_web_accessible_strict(self):
-        self.check_non_web_accessible(2)
-
-    def test_import_non_web_accessible_mv3(self):
-        self.check_non_web_accessible(3)
 
     def test_import_web_accessible(self):
         extension, page = self.start(JS('''async function () {

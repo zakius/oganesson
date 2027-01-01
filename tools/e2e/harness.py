@@ -1153,8 +1153,11 @@ class Browser:
                                             for e in info['manifestErrors'] + info['runtimeErrors']]
         sources = (f'chrome-extension://{extension_id}/', f'moz-extension://{extension_id}/')
         with open(self.log_path, errors='replace') as log:
-            errors += [line for line in log.read().splitlines()
-                       if 'CONSOLE' in line and any(source in line for source in sources)]
+            # An unchecked lastError has the line that called the API on a
+            # line of its own.
+            lines = log.read().replace('\n    at ', ' at ').splitlines()
+        errors += [line for line in lines
+                   if 'CONSOLE' in line and any(source in line for source in sources)]
         return errors
 
     def open_popup(self, extension_id, title=None):

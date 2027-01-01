@@ -173,7 +173,9 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 # content script registered with scripting.registerContentScripts() persists
 # across a restart by default, in Firefox too, so registering its ID again at
 # the next start is refused there as well ("is already registered"); 7TV does
-# it at every start, uncaught.
+# it at every start, uncaught. storage.managed.get() rejects for an add-on
+# that nobody manages, in Firefox's text: IE View WE asks at every start
+# without a handler.
 # Eagle's popup asks the Eagle desktop app on localhost and, when none
 # answers, calls eagle.dialog, which its popup page doesn't load: the popup
 # throws in every browser without the app, a moment after it opens, so the
@@ -181,7 +183,8 @@ RACES = ('Receiving end does not exist', 'message channel closed before a respon
 FIREFOX_TOO = ('Cannot access a chrome:// URL',
                'Cannot access a chrome-extension:// URL of different extension',
                'Missing host permission for the tab',
-               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'")
+               'Duplicate script ID', "reading 'showEagleNotOpenedDialog'",
+               'Managed storage manifest not found')
 REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered')
 # The same for one add-on, as its text is too common to let off for all.
 # LibRedirect's popup reads the service of the active tab's page without
