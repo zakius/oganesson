@@ -6,9 +6,7 @@ give it a different ID and turn off Firefox APIs. Install signed XPIs
 in a fresh test profile and set their install location to the one
 Chromium uses for a policy download before starting under the policy.
 Check the installed types before letting the management script run.
-Firefox's Install + Locked policy is ExtensionInstallForcelist here.
-A policy manager can currently disable even a force-installed target
-(dubna#510)."""
+Firefox's Install + Locked policy is ExtensionInstallForcelist here."""
 
 import json
 from contextlib import contextmanager
