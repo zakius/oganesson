@@ -2,10 +2,9 @@
 browser/components/extensions/test/browser/browser_ext_settings_overrides_default_search.js.
 
 Use built-in engines from Settings for Firefox's three test engines.
-Removing a built-in from Settings is Firefox's engine.hidden. Check for
-the settings override dialog where Firefox asks about an external engine.
-Leave out Gecko's telemetry, the ExtensionSettingsStore entry, and the
-doorhanger's icon attribute."""
+Removing a built-in from Settings is Firefox's engine.hidden. Leave out
+Gecko's telemetry, the ExtensionSettingsStore entry, and the doorhanger's icon
+attribute."""
 
 from extension_test_utils import FirefoxTest
 from firefox import head

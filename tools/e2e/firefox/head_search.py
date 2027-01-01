@@ -44,10 +44,9 @@ def alternative_engines(test):
 
 
 def search_prompt(test, accept):
-    """Firefox asks before changing the default for an external engine.
-    Check for Chromium's settings override dialog before answering it."""
+    """The browser asks whether the add-on's own engine may become the default.
+    The user answers, or with None leaves the question open."""
     from firefox import head_page_overrides as overrides
-    test.assertTrue(overrides.buttons(test, overrides.KEEP_HOME),
-                    'Expected a prompt to switch the default search engine')
+    test.browser.wait_view('MdTextButton', Text='Yes')
     if accept is not None:
-        overrides.answer(test, overrides.KEEP_HOME if accept else overrides.RESTORE_HOME)
+        overrides.answer(test, 'Yes' if accept else 'No')
