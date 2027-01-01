@@ -25,7 +25,8 @@ class PerformanceObserverTest(FirefoxTest):
             },
             files={'cs.js': JS('''function () {
         let obs = new window.PerformanceObserver(list => {
-          list.getEntries().forEach(e => {
+          // The tab's icon: xpcshell has no tabs.
+          list.getEntries().filter(e => !e.name.endsWith("/favicon.ico")).forEach(e => {
             browser.test.sendMessage("observed", {
               url: e.name,
               time: e.connectEnd,
