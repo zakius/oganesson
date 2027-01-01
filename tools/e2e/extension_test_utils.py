@@ -1018,7 +1018,9 @@ class FirefoxTest(BrowserTest):
         sources = tuple(f'{scheme}://{e.id}/' for e in self.extensions
                         for scheme in ('chrome-extension', 'moz-extension')) + ('extensions::',)
         with open(self.browser.log_path, errors='replace') as log:
-            lines = [line.split('] ', 1)[-1] for line in log.read().splitlines()
+            # An unchecked lastError's caller is on a line of its own.
+            lines = [line.split('] ', 1)[-1]
+                     for line in log.read().replace('\n    at ', ' at ').splitlines()
                      if ':CONSOLE' in line and '__fxtest__' not in line
                      and line.rstrip().split('source: ')[-1].startswith(sources)]
         return lines[-5:]

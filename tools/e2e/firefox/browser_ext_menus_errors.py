@@ -5,7 +5,8 @@ test_create_error watches the console for unchecked lastError values, as
 Firefox's SimpleTest.monitorConsole() does. This browser writes them as
 "Unchecked runtime.lastError: <message>"; the port reads them from the
 browser's log and writes them in Firefox's form, "Unchecked lastError value:
-Error: <message>", before it matches Firefox's patterns."""
+Error: <message>", before it matches Firefox's patterns. The line that called
+the API follows the message on a line of its own."""
 
 import re
 
@@ -22,7 +23,7 @@ class MenusErrorsTest(FirefoxTest):
             lines = log.read().splitlines()
         return [f'Unchecked lastError value: Error: {m.group(1)}' for line in lines
                 if 'CONSOLE' in line
-                for m in [re.search(r'Unchecked runtime\.lastError: (.*?)", source: ', line)] if m]
+                for m in [re.search(r'Unchecked runtime\.lastError: (.*?)(?:", source: |$)', line)] if m]
 
     def test_01_create_error(self):
         # lastError is the only means to communicate errors in the menus.create API,
