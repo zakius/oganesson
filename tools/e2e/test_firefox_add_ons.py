@@ -14838,7 +14838,8 @@ class FirefoxPrivateTabTest(FirefoxTest):
     and the APIs join it to the add-on's one background, as in Firefox. An
     add-on that the user didn't allow there gets no such tab."""
 
-    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')}
+    routes = {'/': (200, {'Content-Type': 'text/html'},
+                    b'<!doctype html><title>page</title>words and words')}
     MANIFEST = {'permissions': ['cookies', 'storage', 'tabs', 'http://localhost/*'],
                 'web_accessible_resources': ['open.html']}
     BACKGROUND = JS(r"""async function() {
@@ -14974,10 +14975,14 @@ class FirefoxPrivateTabTest(FirefoxTest):
 
     def test_normal_tabs(self):
         """The add-on's private tab works on the normal windows too, as a tab
-        manager does (dubna#496), and what it opens stays private."""
-        extension = self.private_add_on(permissions=[
-            *self.MANIFEST['permissions'], 'downloads', 'scripting', 'sessions', 'tabGroups',
-            'webNavigation', 'http://127.0.0.1/*'], browser_action={})
+        manager does (dubna#496, dubna#512), and what it opens stays private."""
+        extension = self.private_add_on(
+            permissions=[*self.MANIFEST['permissions'], 'declarativeNetRequest',
+                         'declarativeNetRequestFeedback', 'downloads', 'find', 'scripting',
+                         'search', 'sessions', 'tabGroups', 'theme', 'webNavigation',
+                         'http://127.0.0.1/*'],
+            browser_action={}, sidebar_action={'default_panel': 'open.html'},
+            content_scripts=[{'matches': ['http://127.0.0.1/*'], 'js': ['content.js']}])
         self.assertEqual(self.run_task(extension, 'download', self.server.url('/')), 'complete')
         page, _ = self.open_private_tab(extension)
         url = self.server.url('/')
@@ -15055,6 +15060,11 @@ class FirefoxPrivateTabTest(FirefoxTest):
             'frames': [url],
             'button': 'normal tab',
             'downloads': [False],
+        'content.js': r"""
+  browser.runtime.onMessage.addListener(async message => `${message} to the page`);
+  browser.runtime.onConnect.addListener(port => port.onMessage.addListener(
+    message => port.postMessage(`${message} to the page`)));
+""",
             'stores': ['firefox-default', 'firefox-private'],
             'create': [True, True],
             # As in Firefox, a tab doesn't move between normal and private windows.
@@ -15196,3 +15206,111 @@ class FirefoxPrivateTabTest(FirefoxTest):
 
 if __name__ == '__main__':
     unittest.main()
+          await check("message", () => browser.tabs.sendMessage(tab.id, "hello"));
+          await check("port", () => new Promise((resolve, reject) => {{
+            const port = browser.tabs.connect(tab.id);
+            port.onMessage.addListener(resolve);
+            port.onDisconnect.addListener(() => reject(port.error));
+            port.postMessage("ping");
+          }}));
+          await check("find", async () =>
+            (await browser.find.find("words", {{tabId: tab.id}})).count);
+          await check("highlight", async () =>
+            await browser.find.highlightResults({{tabId: tab.id}}) ?? "highlighted");
+          await check("sidebar tab", async () => {{
+            await browser.sidebarAction.setTitle({{tabId: tab.id, title: "of the tab"}});
+            return browser.sidebarAction.getTitle({{tabId: tab.id}});
+          }});
+          await check("sidebar window", async () => {{
+            await browser.sidebarAction.setTitle({{windowId: normal.id, title: "of the window"}});
+            return [await browser.sidebarAction.getTitle({{windowId: normal.id}}),
+                    await browser.sidebarAction.isOpen({{windowId: normal.id}})];
+          }});
+          await check("theme", async () => {{
+            await browser.theme.update(normal.id, {{colors: {{frame: "red"}}}});
+            return [(await browser.theme.getCurrent(normal.id)).colors?.frame,
+                    (await browser.theme.getCurrent(own.windowId)).colors?.frame === "red"];
+          }});
+          await check("rules", () =>
+            browser.declarativeNetRequest.getMatchedRules({{tabId: tab.id}}));
+          await check("search", async () => {{
+            const {{id}} = await browser.tabs.create({{url, windowId: normal.id}});
+            await browser.search.search({{query: "words", tabId: id}});
+            await new Promise(resolve => setTimeout(resolve, 500));
+            const {{pendingUrl, url: now}} = await browser.tabs.get(id);
+            await browser.tabs.remove(id);
+            return (pendingUrl ?? now) !== url;
+          }});
+          // Without a tab, the results stay in the page's own window.
+          await check("new search", async () => {{
+            const known = (await browser.tabs.query({{}})).map(({{id}}) => id);
+            await browser.search.search({{query: "words"}});
+            const [found] = (await browser.tabs.query({{}})).filter(({{id}}) => !known.includes(id));
+            await browser.tabs.remove(found.id);
+            return [found.incognito, found.windowId === own.windowId];
+          }});
+            'message': 'hello to the page',
+            'port': 'ping to the page',
+            'find': 2,
+            'highlight': 'highlighted',
+            'sidebar tab': 'of the tab',
+            'sidebar window': ['of the window', False],
+            'theme': ['red', False],
+            'rules': {'rulesMatchedInfo': []},
+            'search': True,
+            'new search': [True, True],
+    def test_service_worker(self):
+        """The private tab's runtime.getContexts() lists a service worker background."""
+        extension = self.load_extension(
+            files={'manifest.json': {
+                'manifest_version': 3, 'name': 'Service worker', 'version': '1',
+                'background': {'service_worker': 'background.js'},
+                'browser_specific_settings': {'gecko': {'id': 'private-worker@oganesson.test'}}},
+                   'background.js': """
+              browser.test.onMessage.addListener(async url => {
+                await browser.windows.create({url, incognito: true});
+                browser.test.sendMessage("opened");
+              });""",
+                   'tab.html': '<!doctype html><title>tab</title>'},
+            incognito_override='spanning')
+        extension.startup()
+        extension.send_message('tab.html')
+        extension.await_message('opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        contexts = page.eval('''browser.runtime.getContexts({}).then(contexts => contexts
+          .map(({contextType, incognito}) => [contextType, incognito]).sort())''')
+        self.assertEqual(contexts, [['BACKGROUND', False], ['TAB', True]])
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
+
+    def test_user_script(self):
+        """A Manifest V3 add-on's private tab runs a user script in a normal tab."""
+        gecko_id = 'private-user-script@oganesson.test'
+        head_userScripts.grant_user_scripts(self, gecko_id)
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'optional_permissions': ['userScripts'],
+                      'permissions': ['tabs'], 'host_permissions': ['http://127.0.0.1/*'],
+                      'granted_host_permissions': True,
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            background=JS("""function() {
+              browser.test.onMessage.addListener(async url => {
+                await browser.windows.create({url, incognito: true});
+                browser.test.sendMessage("opened");
+              });
+            }"""),
+            files={'tab.html': '<!doctype html><title>tab</title>'}, incognito_override='spanning')
+        extension.startup()
+        normal = self.open_tab(self.server.url('/'))
+        extension.send_message('tab.html')
+        extension.await_message('opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        titles = page.eval('''(async () => {
+          const [{id}] = await browser.tabs.query({title: "page"});
+          return (await browser.userScripts.execute({
+            target: {tabId: id}, js: [{code: "document.title"}]})).map(({result}) => result);
+        })().catch(String)''')
+        self.assertEqual(titles, ['page'])
+        head.close_window(self, head.window_of(self, page))
+        self.browser.close_target(normal)
+        extension.unload()
+
