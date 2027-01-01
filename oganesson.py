@@ -593,8 +593,10 @@ def test(args):
     env = dict(os.environ, OGANESSON_BINARY=str(binary))
     # Test profiles, kept when a test fails, go under work/ on the home disk:
     # /tmp is a tmpfs with a per-user quota.
+    # Where a worktree's work/ link points, as a Wayland socket's path has to
+    # be shorter than 108 characters.
     (WORK / 'tmp').mkdir(parents=True, exist_ok=True)
-    env['TMPDIR'] = str(WORK / 'tmp')
+    env['TMPDIR'] = str((WORK / 'tmp').resolve())
     if args.keep:
         env['OGANESSON_E2E_KEEP'] = '1'
     sys.exit(subprocess.run([sys.executable, 'run.py', f'--jobs={args.jobs}', f'--repeat={args.repeat}',
