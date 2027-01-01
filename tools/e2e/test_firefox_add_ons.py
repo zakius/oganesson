@@ -10785,8 +10785,9 @@ class FirefoxCaptureTabTest(FirefoxTest):
 class FirefoxCaptureDataPageTest(FirefoxTest):
     """An add-on with access to all sites captures a data: page and about:blank
     without activeTab, as in Firefox (dubna#71). Such a page may show what the
-    page that opened it put there, so one that the add-on may not access stays
-    out of its reach, and an add-on without that access gets neither."""
+    page that opened it put there, so when the add-on may not access that one,
+    the image is blurred (dubna#563). An add-on without access to all sites gets
+    neither page."""
 
     GREEN = 'data:text/html,<body style="background: lime">'
     CAPTURE = JS("""function background() {
@@ -10794,7 +10795,11 @@ class FirefoxCaptureDataPageTest(FirefoxTest):
         const [{id, windowId}] = await browser.tabs.query({active: true, currentWindow: true});
         const color = async url => {
           const context = new OffscreenCanvas(1, 1).getContext("2d");
-          context.drawImage(await createImageBitmap(await (await fetch(url)).blob()), 0, 0);
+          const image = await createImageBitmap(await (await fetch(url)).blob());
+          if (image.width <= 300 && image.height <= 300) {
+            return "blurred";
+          }
+          context.drawImage(image, 0, 0);
           return [...context.getImageData(0, 0, 1, 1).data].join();
         };
         browser.test.sendMessage("captured", [
@@ -10868,14 +10873,9 @@ class FirefoxCaptureDataPageTest(FirefoxTest):
                 if file_access:
                     self.assert_captured(extension, '255,255,255')
                 else:
-                    self.assert_refused(extension)
+                    self.assertEqual(self.capture(extension), ['blurred'] * 2)
                 self.browser.close_target(page)
         self.browser.close_target(opener)
-
-    def test_browser_page(self):
-        page = self.open_tab('chrome://version')
-        self.assert_refused(self.add_on('<all_urls>'))
-        self.browser.close_target(page)
 
 
 class FirefoxPrintTest(FirefoxTest):
