@@ -618,7 +618,8 @@ def base_url(url):
     return parts._replace(query=urlencode(query)).geturl()
 
 
-def expectations(css, csp, mv3):
+def expectations(css, csp, version):
+    mv3 = version == 3
     expected, forbidden, blocked, samples = set(), set(), set(), set()
     for test in ELEMENTS:
         for source, live_only in PAGE_SOURCES.items():
@@ -702,9 +703,14 @@ class TriggeringPrincipalTest(FirefoxTest):
             page.call('Network.clearBrowserCache')
             self.load_url(page, BASE + '/page.html')
             # testInlineCSS reports its own failure instead of sending css-sources.
-            self.wait_reports(lambda: extension.messages or self.failures, 'CSS sources')
+            def css_ready():
+                return extension.messages or any(
+                    token == extension.token and message.startswith('Error: ')
+                    for token, message in self.failures)
+
+            self.wait_reports(css_ready, 'CSS sources')
             if not extension.messages:
-                self.fail(self.failures[0][1])
+                return  # tearDown reports the add-on's failure.
             css = extension.await_message('css-sources')
             expected, forbidden, blocked, inline = expectations(css, csp, version)
 
