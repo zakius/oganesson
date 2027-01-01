@@ -2204,6 +2204,23 @@ class FirefoxBrowsingDataHostnamesTest(FirefoxTest):
         self.assertEqual(extension.await_message('left'), ['site', 'sub'])
         extension.unload()
 
+    def test_hostnames_passwords(self):
+        """Passwords can't go for some sites only. Firefox ignores the list
+        and removes them all; this browser refuses."""
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData']},
+            background=JS('''async function background() {
+              const hostnames = ["a.example.com"];
+              browser.test.sendMessage("errors", await Promise.all([
+                browser.browsingData.remove({hostnames}, {passwords: true}),
+                browser.browsingData.removePasswords({hostnames}),
+              ].map(call => call.then(() => null, ({message}) => message))));
+            }'''))
+        extension.startup()
+        self.assertEqual(extension.await_message('errors'),
+                         ["Passwords can't be cleared for some sites only."] * 2)
+        extension.unload()
+
 
 class FirefoxDottedHostCookieTest(FirefoxTest):
     """cookies.set() with a URL whose host starts with a dot (dubna#211), as
@@ -9896,6 +9913,8 @@ class FirefoxNotificationsTest(FirefoxTest):
     notification that Chromium refuses (dubna#77): options that don't fit the
     type, an icon that doesn't load, and a priority below 0."""
 
+    routes = {'/icon.png': (200, {'Content-Type': 'image/png'}, png(10))}
+
     def test_refused_by_chromium(self):
         extension = self.load_extension(
             manifest={'permissions': ['notifications']},
@@ -9903,6 +9922,7 @@ class FirefoxNotificationsTest(FirefoxTest):
               const text = {title: "Title", message: "Message"};
               const cases = {
                 badIcon: {...text, type: "basic", iconUrl: "missing.png"},
+                badMask: {...text, type: "basic", appIconMaskUrl: "missing.png"},
                 lowPriority: {...text, type: "basic", priority: -1},
                 imageWithoutImage: {...text, type: "image"},
                 listWithoutItems: {...text, type: "list"},
@@ -9929,9 +9949,34 @@ class FirefoxNotificationsTest(FirefoxTest):
             }"""))
         extension.startup()
         result = extension.await_message('result')
-        self.assertEqual(len(result), 6)
+        self.assertEqual(len(result), 7)
         for notification, shown in result.items():
             self.assertEqual(shown, notification)
+
+    def test_other_sites_images(self):
+        """The mask and a button's icon from another site (dubna#508): the
+        notification shows, and the browser doesn't end the add-on's page for
+        an image that isn't pixels."""
+        extension = self.load_extension(
+            manifest={'permissions': ['notifications']},
+            background=JS("""function background() {
+              browser.notifications.onShown.addListener(id => {
+                browser.test.sendMessage("shown", id);
+              });
+              browser.test.onMessage.addListener((id, options) => {
+                browser.notifications.create(id, {
+                  type: "basic", title: "Title", message: "Message", ...options});
+              });
+            }"""))
+        extension.startup()
+        icon = self.server.url('/icon.png')
+        for name, options in {
+            'mask': {'iconUrl': icon, 'appIconMaskUrl': icon},
+            'button': {'iconUrl': icon, 'buttons': [{'title': 'Button', 'iconUrl': icon}]},
+            'image': {'iconUrl': icon, 'type': 'image', 'imageUrl': icon},
+        }.items():
+            extension.send_message(name, options)
+            self.assertEqual(extension.await_message('shown'), name)
         extension.unload()
 
 
@@ -12649,6 +12694,27 @@ class FirefoxBrowsingDataTest(FirefoxTest):
         '/cached': (200, {'Content-Type': 'text/plain', 'Cache-Control': 'max-age=3600'}, b'x'),
     }
 
+    def test_remove_passwords(self):
+        """removePasswords() itself: Firefox's test of passwords only gets to
+        remove()."""
+        page = self.open_tab('chrome://password-manager')
+        wait_for(lambda: page.eval('!!chrome.passwordsPrivate'), what='password manager')
+        page.eval("""chrome.passwordsPrivate.addPassword({url: 'https://example.com/',
+            username: 'name', password: 'password', note: '', useAccountStore: false})""")
+        def saved():
+            return page.eval('chrome.passwordsPrivate.getSavedPasswordList().then(list => list.length)')
+        wait_for(lambda: saved() == 1, what='the saved password')
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData']},
+            background=JS("""async function background() {
+              browser.test.sendMessage("removed", await browser.browsingData.removePasswords({})
+                .then(() => null, String));
+            }"""))
+        extension.startup()
+        self.assertIsNone(extension.await_message('removed'))
+        wait_for(lambda: saved() == 0, what='no saved password')
+        extension.unload()
+
     def addresses(self, page):
         return page.eval('chrome.autofillPrivate.getAddressList().then(list => list.length)')
 
@@ -14757,6 +14823,16 @@ class FirefoxPrivateTabTest(FirefoxTest):
       }),
       contexts: async () => (await browser.runtime.getContexts({}))
         .map(({contextType, incognito}) => [contextType, incognito]).sort(),
+      download: async url => {
+        const id = await browser.downloads.download({url, filename: "normal.html"});
+        return new Promise(resolve => {
+          const look = async () => {
+            const [{state}] = await browser.downloads.search({id});
+            state === "in_progress" ? setTimeout(look, 50) : resolve(state);
+          };
+          look();
+        });
+      },
     };
     browser.test.onMessage.addListener(async (task, ...args) => {
       browser.test.sendMessage(task, await tasks[task](...args));
@@ -14860,6 +14936,99 @@ class FirefoxPrivateTabTest(FirefoxTest):
         self.assertEqual(self.open_private_tab(extension)[1]['stored'], {})
         extension.unload()
         self.assertEqual(self.private_tabs(extension), [])
+
+    def test_normal_tabs(self):
+        """The add-on's private tab works on the normal windows too, as a tab
+        manager does (dubna#496), and what it opens stays private."""
+        extension = self.private_add_on(permissions=[
+            *self.MANIFEST['permissions'], 'downloads', 'scripting', 'sessions', 'tabGroups',
+            'webNavigation', 'http://127.0.0.1/*'], browser_action={})
+        self.assertEqual(self.run_task(extension, 'download', self.server.url('/')), 'complete')
+        page, _ = self.open_private_tab(extension)
+        url = self.server.url('/')
+        result = page.eval(f'''(async url => {{
+          const normal = await browser.windows.create({{url, incognito: false}});
+          const [tab] = normal.tabs;
+          const own = await browser.tabs.getCurrent();
+          const loaded = async id => {{
+            while ((await browser.tabs.get(id)).status !== "complete") {{
+              await new Promise(resolve => setTimeout(resolve, 50));
+            }}
+          }};
+          await loaded(tab.id);
+          const result = {{}};
+          const check = async (name, call) => {{
+            result[name] = await Promise.resolve().then(call).catch(String);
+          }};
+          const kinds = list => [...new Set(list.map(({{incognito}}) => incognito))].sort();
+          await check("query", async () => kinds(await browser.tabs.query({{}})));
+          await check("windows", async () => kinds(await browser.windows.getAll()));
+          await check("current", async () => (await browser.tabs.query({{currentWindow: true}}))
+            .map(({{id}}) => id === own.id));
+          await check("getCurrent", async () =>
+            (await browser.windows.getCurrent()).id === own.windowId);
+          await check("get", async () => (await browser.tabs.get(tab.id)).incognito);
+          await check("update", async () =>
+            (await browser.tabs.update(tab.id, {{pinned: true}})).pinned);
+          await check("group", async () => {{
+            await browser.tabs.update(tab.id, {{pinned: false}});
+            const groupId = await browser.tabs.group({{tabIds: tab.id,
+              createProperties: {{windowId: normal.id}}}});
+            const groups = await browser.tabGroups.query({{}});
+            return groups.map(({{id, windowId}}) => id === groupId && windowId === normal.id);
+          }});
+          await check("script", async () => (await browser.scripting.executeScript(
+            {{target: {{tabId: tab.id}}, func: () => document.title}})).map(({{result}}) => result));
+          await check("frames", async () =>
+            (await browser.webNavigation.getAllFrames({{tabId: tab.id}})).map(({{url}}) => url));
+          await check("button", async () => {{
+            await browser.browserAction.setTitle({{tabId: tab.id, title: "normal tab"}});
+            return browser.browserAction.getTitle({{tabId: tab.id}});
+          }});
+          await check("downloads", async () =>
+            (await browser.downloads.search({{}})).map(({{incognito}}) => incognito));
+          await check("stores", async () =>
+            (await browser.cookies.getAllCookieStores()).map(({{id}}) => id).sort());
+          await check("create", async () => {{
+            const {{id, incognito, windowId}} = await browser.tabs.create({{url, active: false}});
+            await browser.tabs.remove(id);
+            return [incognito, windowId === own.windowId];
+          }});
+          await check("move", () => browser.tabs.move(tab.id, {{windowId: own.windowId, index: -1}})
+            .then(async () => (await browser.tabs.get(tab.id)).windowId === normal.id));
+          await check("closed", async () => {{
+            const other = await browser.tabs.create({{url, windowId: normal.id}});
+            await loaded(other.id);
+            await browser.tabs.remove(other.id);
+            return (await browser.sessions.getRecentlyClosed()).some(({{tab}}) => tab?.url === url);
+          }});
+          await check("remove", async () => {{
+            await browser.windows.remove(normal.id);
+            return (await browser.windows.getAll()).some(({{id}}) => id === normal.id);
+          }});
+          return result;
+        }})({json.dumps(url)})''')
+        self.assertEqual(result, {
+            'query': [False, True],
+            'windows': [False, True],
+            'current': [True],
+            'getCurrent': True,
+            'get': False,
+            'update': True,
+            'group': [True],
+            'script': ['page'],
+            'frames': [url],
+            'button': 'normal tab',
+            'downloads': [False],
+            'stores': ['firefox-default', 'firefox-private'],
+            'create': [True, True],
+            # As in Firefox, a tab doesn't move between normal and private windows.
+            'move': True,
+            'closed': True,
+            'remove': False,
+        })
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
 
     def test_windows_create(self):
         """The add-on's private tab opens a normal window only if it asks for

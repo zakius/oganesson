@@ -195,12 +195,15 @@ REGISTERED_TWICE = re.compile('Content script with id ".*" is already registered
 # ColorfulTabs asks for each tab that changes and reads the answer without
 # checking that there is one, so it throws in every browser when the tab has
 # closed meanwhile, as the runner's do.
+# MetaMask's script for connect.trezor.io calls `new Compartment()`, which
+# no browser has: only MetaMask's own pages load the library that adds it.
 # Privacy Pass calls chrome.alarms.clear() at every browser start without the
 # alarms permission, so chrome.alarms is undefined in Firefox too.
 OWN_ERRORS = {'7esoorv3@alefvanoon.anonaddy.me': "reading 'service'",
               '{4ee0a760-13e0-4ee5-af22-03099a45936d}': "reading 'nextElementSibling'",
               '{0545b830-f0aa-4d7e-8820-50a4629a56fe}': "reading 'url'",
-              '{48748554-4c01-49e8-94af-79662bf34d50}': "reading 'clear'"}
+              '{48748554-4c01-49e8-94af-79662bf34d50}': "reading 'clear'",
+              'webextension@metamask.io': 'Compartment is not defined'}
 # The runner installs no native messaging hosts, so an add-on's
 # runtime.connectNative() port disconnects at once; an add-on that posts to it
 # afterwards throws, in Firefox too, with the same text, and how often depends
