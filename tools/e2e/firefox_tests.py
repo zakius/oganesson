@@ -10,14 +10,6 @@ in firefox/ made with extension_test_utils.py) of each test file whose state
 is `ported`, each port in a process and a browser of its own, --jobs of
 them at a time (by default half the CPUs, at most 16). A port passes when all its tests pass.
 
-A test that fails in the committed score waits for something not built yet,
-most of them until a timeout, so a full run leaves it out until its API may
-have changed: until the code or the port changed since that score in a line or
-a file with a word of the port's file name in it ("cookies" or "partition" for
-test_ext_cookies_partitionKey.py), or the browser moved to another Chromium
-milestone. In the 66 scores until 2026-12-23, that rule runs all 115 ports with
-a test that began to pass.
-
 A full run writes <dubna>/webextensions/score/oganesson-firefox-tests.json:
 the date, the browser's version, the commits it was built from, how many
 ported files pass, how many are ported, how many files there are that aren't
@@ -25,11 +17,11 @@ ported files pass, how many are ported, how many files there are that aren't
 pass. --only (ports' file names, such as firefox/test_ext_scripting_mv2.py)
 runs all the tests of those and writes nothing. Either way it prints each
 port's result next to the committed score's (HEAD of the --dubna tree, so a
-rerun compares with the same score), then each of its tests: pass, FAIL, or
-known for one left out. It exits 3 when a test that passed then and still
-exists doesn't pass now (DOWN), and keeps the profiles and logs of that port's
-failed tests (OGANESSON_E2E_KEEP=1 keeps every port's); any other exit status
-but 0 means the run itself failed.
+rerun compares with the same score), then each of its tests: pass or FAIL. It
+exits 3 when a test that passed then and still exists doesn't pass now (DOWN),
+and keeps the profiles and logs of that port's failed tests
+(OGANESSON_E2E_KEEP=1 keeps every port's); any other exit status but 0 means
+the run itself failed.
 
 A port that the list sets `ported` only in a dubna worktree runs with
 --dubna pointing there.
@@ -127,46 +119,6 @@ def committed_score(dubna, score_path):
     sys.exit(f'firefox_tests.py: no committed score in {dubna}: {shown.stderr.strip()}')
 
 
-def words(text):
-    """The words in the text's names, in lower case and the singular:
-    contextMenus and context_menu both have context and menu."""
-    return {word.lower().rstrip('s')
-            for word in re.findall(r'[A-Z]?[a-z][a-z0-9]*|[A-Z]+(?![a-z])', text)}
-
-
-def port_words(port):
-    """The words that say what a port tests, from its file name. Words of two
-    letters, such as "on", say nothing."""
-    return {word for word in words(Path(port).stem)
-            if len(word) > 2} - {'test', 'ext', 'browser'}
-
-
-def changed_words(old):
-    """The words of what changed since the old score's run: the changed lines
-    and file names of the browser's source, and the changed ports' names. None
-    when anything may have changed: a new Chromium milestone, or a score
-    without its commits here."""
-    def milestone(browser):
-        return re.search(r'\d+', browser).group()
-
-    if 'commits' not in old or milestone(old['browser']) != milestone(version()):
-        return None
-    changed = []
-    for name, *diff in (
-            ('oganesson', '-U0', 'src', 'patches', 'late', 'linux/late',
-             'tools/e2e/extension_test_utils.py'),
-            ('oganesson', '--name-only', 'tools/e2e/firefox'),
-            ('dubna', '-U0', 'src', 'patches')):
-        shown = subprocess.run(['git', '-C', str(REPOSITORIES[name]), 'diff', diff[0],
-                                old['commits'][name], '--', *diff[1:]],
-                               capture_output=True, text=True, errors='replace', check=False)
-        if shown.returncode != 0:
-            return None
-        # Not the unchanged function names in the @@ lines.
-        changed += [line for line in shown.stdout.splitlines() if not line.startswith('@@')]
-    return words('\n'.join(changed))
-
-
 def module_of(port):
     return port.removesuffix('.py').replace('/', '.')
 
@@ -175,8 +127,6 @@ def run_port(port, names):
     """Whether the port's tests `names` pass, its first failure, those that
     pass, and the folders its browsers kept (harness.py's "kept <root>" lines:
     a failed test's profile and log)."""
-    if not names:
-        return True, None, [], []
     with subprocess.Popen([sys.executable, '-m', 'unittest', '-v',
                            *(f'-k*.{name}' for name in names), module_of(port)], cwd=HERE,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as child:
@@ -253,34 +203,21 @@ def main():
 def compare(ported, results, kept, score, args, tests, score_path):
     """Runs the ports, prints each one's result next to the committed
     score's, and writes the score unless --only; the exit status."""
-    # Each port's tests, and those of them that a full run leaves out.
     names = {test['path']: test_names(module_of(test['port'])) for test in ported}
     old = score.get('tests', {})
-    changed = None if args.only else changed_words(score)
-    known = {test['path']: set() for test in ported}
-    if changed is not None:
-        for test in ported:
-            path = test['path']
-            if path in old and not port_words(test['port']) & changed:
-                known[path] = set(names[path]) - set(old[path]['passing'])
-        print(f'{sum(map(len, known.values()))} known failures left out: nothing they test changed')
     with ThreadPoolExecutor(args.jobs) as pool:
         try:
             # The longest ports first, as run.py does, so none starts last; one
             # not timed yet may be long.
             times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
             runs = {test['path']: pool.submit(
-                        timed_port, test['port'],
-                        [name for name in names[test['path']] if name not in known[test['path']]])
+                        timed_port, test['port'], names[test['path']])
                     for test in sorted(ported, key=lambda test: -times.get(test['port'], TIMEOUT))}
             for number, test in enumerate(ported, 1):
                 path = test['path']
                 run, took = runs[path].result()
-                if not known[path]:
-                    times[test['port']] = took
+                times[test['port']] = took
                 passed, error, passing, kept[path] = run
-                if known[path]:
-                    passed, error = False, error or old[path]['error']
                 results[path] = {'port': test['port'], 'passed': passed, 'error': error,
                                  'passing': passing}
                 print(f"{number}/{len(ported)} {'pass' if passed else 'FAIL'} {test['port']}"
@@ -313,8 +250,7 @@ def compare(ported, results, kept, score, args, tests, score_path):
                 if root.exists():  # A browser that outlived its port wrote on.
                     print(f'  could not remove {root}')
         for name in names[path]:
-            print('  pass' if name in result['passing'] else
-                  '  known' if name in known[path] else '  FAIL', name)
+            print('  pass' if name in result['passing'] else '  FAIL', name)
     if args.only:
         return DOWN if down else 0
     score = {
