@@ -53,7 +53,11 @@ from harness import DEVELOPER_MODE, BrowserTest, Page, Server, extension_id, wai
 # The add-on's browser.test, from Firefox's toolkit/components/extensions/
 # child/ext-test.js. %TOKEN% tells this add-on's reports from others'.
 TEST_API = r'''(() => {
-  if (globalThis.browser && globalThis.browser.test && globalThis.browser.test.__fxtest) {
+  // Not on globalThis in the scripts of GNOME Shell integration, which only see
+  // them as constants (dubna#532).
+  const api = typeof browser === "undefined" ? undefined : browser;
+  const chromeApi = typeof chrome === "undefined" ? undefined : chrome;
+  if (api?.test?.__fxtest) {
     return;
   }
   const TOKEN = "%TOKEN%";
@@ -241,7 +245,7 @@ TEST_API = r'''(() => {
       },
     },
   };
-  for (const namespace of [globalThis.browser, globalThis.chrome]) {
+  for (const namespace of [api, chromeApi]) {
     if (namespace) {
       Object.defineProperty(namespace, "test", {value: test, configurable: true});
     }
@@ -264,10 +268,10 @@ TEST_API = r'''(() => {
       return original.call(this, Array.isArray(options) ? options.map(add) : add(options), ...rest);
     };
   };
-  withTestApi(globalThis.browser?.contentScripts, "register", {file: "/%FILE%"});
-  withTestApi(globalThis.browser?.scripting, "registerContentScripts", "/%FILE%");
-  withTestApi(globalThis.browser?.scripting, "updateContentScripts", "/%FILE%");
-  const getRegistered = globalThis.browser?.scripting?.getRegisteredContentScripts;
+  withTestApi(api?.contentScripts, "register", {file: "/%FILE%"});
+  withTestApi(api?.scripting, "registerContentScripts", "/%FILE%");
+  withTestApi(api?.scripting, "updateContentScripts", "/%FILE%");
+  const getRegistered = api?.scripting?.getRegisteredContentScripts;
   if (getRegistered) {
     browser.scripting.getRegisteredContentScripts = async function (...args) {
       const scripts = await getRegistered.apply(this, args);
@@ -276,7 +280,7 @@ TEST_API = r'''(() => {
   }
   // So do the scripts it injects with tabs.executeScript(), as in Firefox:
   // this file runs first, in the same frames. A refusal refuses both.
-  const executeScript = globalThis.browser?.tabs?.executeScript;
+  const executeScript = api?.tabs?.executeScript;
   if (executeScript) {
     browser.tabs.executeScript = function (...args) {
       const withTab = typeof args[0] !== "object" || args[0] === null;
@@ -301,7 +305,7 @@ TEST_API = r'''(() => {
   }
   // And with scripting.executeScript(): first of the add-on's files, or in a
   // call of its own before a function that uses browser.test.
-  const executeInjection = globalThis.browser?.scripting?.executeScript;
+  const executeInjection = api?.scripting?.executeScript;
   if (executeInjection) {
     browser.scripting.executeScript = function (injection, ...rest) {
       const {files, func, target, world, injectImmediately} = injection || {};
@@ -971,7 +975,12 @@ class FirefoxTest(BrowserTest):
             page.eval(f'globalThis.__fxtestDeliver && __fxtestDeliver({json.dumps(args)})')
         finally:
             page.close()
+        self.allow_until_message(extension, done)
+        return extension.await_message(done)
 
+    def allow_until_message(self, extension, done):
+        """Allows the prompt that the browser shows, until the add-on has sent
+        the message `done`."""
         # The prompt ignores clicks for a moment after it shows (Chromium's
         # InputEventActivationProtector), so Allow is clicked until then.
         def answered():
@@ -984,7 +993,6 @@ class FirefoxTest(BrowserTest):
                 self.browser.click_view(buttons[0])
             return False
         wait_for(answered, interval=0.5, what=f'the message {done!r}')
-        return extension.await_message(done)
 
     def console_reports(self, page):
         """The reports in `page`'s console since the last call."""

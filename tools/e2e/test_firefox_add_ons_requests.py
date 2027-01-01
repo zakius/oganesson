@@ -121,6 +121,17 @@ class RequestsTest(FirefoxTest):
     def assert_refused(self, page, url='http://allowed.test/echo', **ask):
         self.assertEqual(self.ask(page, url, **ask), 'refused')
 
+    def assert_gone(self, page, url='http://allowed.test/echo', name='script'):
+        """The script `name` no longer answers, and sends no request."""
+        before = len(self.server.requests)
+        request = json.dumps({'how': 'fetch', 'url': url, 'options': {}})
+        self.assertIsNone(page.eval(f'''new Promise(resolve => {{
+            addEventListener("answer-{name}", event => resolve(event.detail), {{once: true}});
+            dispatchEvent(new CustomEvent("ask-{name}", {{detail: {json.dumps(request)}}}));
+            setTimeout(resolve, 1000, null);
+        }})'''))
+        self.assertNotIn('/echo', self.server.requests[before:])
+
     def open_page(self, path='/page', name='script'):
         page = self.open_tab(f'http://page.test{path}')
         self.wait_ready(page, name)
@@ -327,8 +338,8 @@ class RequestPermissionsTest(RequestsTest):
         self.assert_allowed(self.open_page(name='registered'), name='registered')
 
     def test_add_on_goes(self):
-        """The scripts go on in the open page of an add-on that the user turned
-        off, and in a private page once the user took it out of those."""
+        """The scripts end in the open page of an add-on that the user turned off,
+        and in a private page once the user took it out of those."""
         extension = self.add_on(incognito_override='spanning')
         extension.startup()
         private = head.open_private_window(self)
@@ -342,16 +353,16 @@ class RequestPermissionsTest(RequestsTest):
             'extensionId': extension.id, 'incognitoAccess': False})
         wait_for(lambda: self.browser.extension_info(extension.id)['incognitoAccess']['isActive']
                  is False, what='the switch')
-        self.assert_refused(private)
+        self.assert_gone(private)
         # The add-on has loaded again, and may do the same in normal windows.
         self.assert_allowed(self.open_page())
-        self.assert_refused(private)
+        self.assert_gone(private)
         head.close_window(self, head.window_of(self, private))
 
         page = self.open_page()
         self.assert_allowed(page)
         head.set_enabled(self, extension, False)
-        self.assert_refused(page)
+        self.assert_gone(page)
         extension.unload(check=False)
 
     def test_not_allowed_in_private_windows(self):

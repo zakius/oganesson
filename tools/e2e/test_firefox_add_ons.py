@@ -4547,7 +4547,7 @@ class FirefoxActiveTabUrlTest(BrowserTest):
             self.browser.close_target(new_tab)
 
     def test_active_tab_url_on_new_tab_page(self):
-        self.assertEqual(self.popup_url('firefox'), ['chrome://newtab/'])
+        self.assertEqual(self.popup_url('firefox'), ['about:newtab'])
 
     def test_active_tab_url_chrome_extension(self):
         self.assertEqual(self.popup_url('chrome'), [None])
@@ -10279,6 +10279,72 @@ class FirefoxOpenPagesTest(FirefoxTest):
         second.unload()
         self.browser.close_target(page)
         self.browser.close_target(other)
+
+    def test_old_scripts_end(self):
+        """When an add-on stops, all that its content scripts do ends, and what
+        they added to the page stays (dubna#530)."""
+        # Each part counts in an attribute of the page's <html>.
+        script = """
+            const version = browser.runtime.getManifest().version[0];
+            const count = name => {
+              const data = document.documentElement.dataset;
+              data[name + version] = Number(data[name + version] ?? 0) + 1;
+            };
+            setInterval(() => count('timer'), 20);
+            addEventListener('click', () => count('click'));
+            new MutationObserver(() => count('observer')).observe(document.body, {attributes: true});
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => setTimeout(() => channel.port2.postMessage(1), 20, count('port'));
+            channel.port2.postMessage(1);
+            (async () => { for (;;) { await new Promise(go => setTimeout(go, 20)); count('promise'); } })();
+            const button = document.createElement('button');
+            button.id = 'made' + version;
+            button.onclick = () => count('button');
+            document.body.append(button);
+            exportFunction(() => 5, window, {defineAs: 'exported' + version});
+            browser.test.sendMessage('ready');"""
+        work = """
+            new Promise(done => {
+              document.querySelectorAll('button').forEach(button => button.click());
+              document.body.setAttribute('x', Math.random());
+              setTimeout(done, 300);
+            }).then(() => ({...document.documentElement.dataset}))"""
+        parts = ('timer', 'click', 'observer', 'port', 'promise', 'button')
+
+        def add_on(version):
+            return self.load_extension(
+                manifest={'version': version,
+                          'browser_specific_settings': {'gecko': {'id': 'end@oganesson.test'}},
+                          'content_scripts': [{'matches': ['http://example.com/*'], 'js': ['page.js']}]},
+                files={'page.js': script})
+
+        def worked(page):
+            """The names of the parts that count while the page is used."""
+            before = page.eval('({...document.documentElement.dataset})')
+            after = page.eval(work)
+            return {name for name in after if after[name] != before.get(name)}
+
+        page = self.open_tab('http://example.com/page')
+        first = add_on('1.0')
+        first.startup()
+        first.await_message('ready')
+        self.assertEqual(worked(page), {part + '1' for part in parts})
+        self.assertEqual(page.eval('exported1()'), 5)
+
+        second = add_on('2.0')
+        second.startup()
+        second.await_message('ready')
+        self.assertEqual(worked(page), {part + '2' for part in parts})
+        self.assertEqual(page.eval('try { exported1() } catch (e) { String(e) }'),
+                         "TypeError: can't access dead object")
+        self.assertEqual(page.eval('exported2()'), 5)
+        first.unload()
+
+        second.unload()
+        wait_for(lambda: not worked(page), what='the scripts of a removed add-on to end')
+        self.assertEqual(page.eval('[...document.querySelectorAll("button")].map(b => b.id)'),
+                         ['made1', 'made2'])
+        self.browser.close_target(page)
 
     def test_registered_scripts(self):
         """Registering a script sends the page the add-on's scripts again:

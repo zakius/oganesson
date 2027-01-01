@@ -1,12 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_pageAction_context.js.
 
-The add-ons' code is Firefox's, but for the URL of Firefox's new tab page,
-about:newtab: a new tab here opens chrome://newtab/, which loads
-chrome://new-tab-page/, the URL that webNavigation gives. runTests() is
-head_pageAction.py's, whose checks of the page action's button in the
-location bar wait for that button. example.com is a
-local server here.
+The add-ons' code is Firefox's. runTests() is head_pageAction.py's, whose checks
+of the page action's button in the location bar wait for that button.
+example.com is a local server here.
 
 Left out of test_02_multiple_windows: the pref that stops Firefox preloading
 its new tab page (browser.newtab.preload), a Gecko internal.
@@ -227,7 +224,7 @@ function (tabs, windows) {
   return [
     async expect => {
       browser.test.log("Create a new tab, expect hidden pageAction.");
-      let promise = promiseWebNavigationCompleted("chrome://new-tab-page/");
+      let promise = promiseWebNavigationCompleted("about:newtab");
       let tab = await browser.tabs.create({ active: true });
       await promise;
       tabs.push(tab.id);

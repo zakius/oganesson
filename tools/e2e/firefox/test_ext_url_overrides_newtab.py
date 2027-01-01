@@ -2,7 +2,7 @@
 browser/components/extensions/test/xpcshell/test_ext_url_overrides_newtab.js.
 
 AboutNewTab.newTabURL is the page of a new tab that the user opens here. Its
-default is this browser's own new tab page, chrome://newtab/ to an add-on.
+default is this browser's own new tab page, about:newtab to an add-on.
 
 Chromium loads no add-on without the page that its manifest names, so the add-ons
 have theirs. Left out: Gecko's prefs browser.newtab.privateAllowed and
@@ -13,7 +13,7 @@ no such install."""
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_page_overrides
 
-DEFAULT_NEW_TAB_URL = 'chrome://newtab/'
+DEFAULT_NEW_TAB_URL = 'about:newtab'
 NEWTAB_URI_2 = 'webext-newtab-1.html'
 NEWTAB_URI_3 = 'webext-newtab-2.html'
 EXT_2_ID = 'ext2@tests.mozilla.org'

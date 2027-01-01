@@ -1,9 +1,9 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_create_url.js.
 
-The add-ons' code is Firefox's. This browser's new windows and new tabs show
-chrome://newtab/, also private ones, where Firefox has about:home, about:newtab
-and about:privatebrowsing.
+The add-ons' code is Firefox's. This browser's new windows, and its private
+windows and tabs, show about:newtab too, where Firefox has about:home and
+about:privatebrowsing.
 
 Left out: the start with several homepages, with every window private and with
 no private windows, which are Firefox's prefs and its policy."""
@@ -12,7 +12,7 @@ from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
 from harness import Page, wait_for
 
-NEW_TAB = 'chrome://newtab/'
+NEW_TAB = 'about:newtab'
 
 
 class TabsCreateUrlTest(TabsTest):

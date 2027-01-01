@@ -2,19 +2,21 @@
 toolkit/components/extensions/test/mochitest/test_ext_protocolHandlers.html.
 
 Read the registered web handlers and their default in Settings.
-Keep Firefox's MV2 manifests. Chromium requires MV3 (dubna#510).
-The command line opens a URL in the running browser. Check the
-disabled entry in the private window's chooser. Chromium asks the user
-to allow a handler at its first use, which the test does. For an unregistered
-scheme, onUpdated completes at about:blank instead of ext+missing:test.
-Firefox's harness fails on schema warnings, so check the two target
-manifests for install warnings even when startup succeeds.
+The command line opens a URL in the running browser. In a private
+window, where Firefox's chooser has the handler disabled, nothing opens
+and nothing asks. Chromium asks the user to allow a handler at its
+first use, which the test does. For an unregistered scheme, onUpdated
+completes at about:blank instead of ext+missing:test: the tab never goes
+to an address that nothing opens.
+Chromium doesn't register a handler at an http: address, which could be
+read on the way, and warns about it; the add-on loads, as in Firefox.
 Left out Gecko's nsIHandlerApp classes, preferredAction and
 alwaysAskBeforeHandling flags, its XUL dialog URIs and the
 NS_ERROR_FILE_NOT_FOUND console diagnostic."""
 
 import json
 import subprocess
+import time
 
 from extension_test_utils import JS, FirefoxTest
 
@@ -41,19 +43,6 @@ class ProtocolHandlersTest(FirefoxTest):
                     for entry in group['handlers']]
         finally:
             self.browser.close_target(page)
-
-    def await_handler(self, extension, what):
-        """Waits for the handler's page, and allows the handler when Chromium asks at its first use."""
-        def opened():
-            if extension.messages:
-                return True
-            for button in self.browser.views('MdTextButton'):
-                if button.visible and button['Enabled'] == 'true' and button['Text'] == 'Allow':
-                    self.browser.click_view(button)
-                    break
-            return False
-
-        self.wait_reports(opened, what)
 
     def check_handlers(self, extension, protocol, count, preferred=None):
         handlers = self.handlers(protocol, preferred)
@@ -115,7 +104,7 @@ class ProtocolHandlersTest(FirefoxTest):
         self.assertEqual(self.check_handlers(extension, 'ext+foo', 1), url + '?val=%s')
         extension.send_message('open', 'ext+foo:test')
         tab = extension.await_message('opened')
-        self.await_handler(extension, "the handler's tab")
+        self.allow_until_message(extension, 'test-query')
         self.assertEqual(extension.await_message('test-query'), '?val=ext%2Bfoo%3Atest')
         self.assertEqual(extension.await_message('test-tab'), tab)
         extension.send_message('close', tab)
@@ -124,7 +113,7 @@ class ProtocolHandlersTest(FirefoxTest):
         subprocess.run([str(self.browser.binary), f'--user-data-dir={self.browser.profile}',
                         f'--ozone-platform={"wayland" if self.browser.labwc else "x11"}',
                         'ext+foo:cmdline'], env=self.browser.env(), timeout=60, check=True)
-        self.await_handler(extension, 'command-line navigation')
+        self.allow_until_message(extension, 'test-query')
         self.assertEqual(extension.await_message('test-query'), '?val=ext%2Bfoo%3Acmdline')
         extension.send_message('close', extension.await_message('test-tab'))
         extension.await_message('closed')
@@ -133,9 +122,9 @@ class ProtocolHandlersTest(FirefoxTest):
         window = private.await_message('opened')
         private.send_message('nav', {'url': 'ext+foo:test', 'tabId': window['tabId']})
         private.await_message('navigated')
-        entry = self.browser.wait_view('Label', Text=FOO['name'])
-        self.assertEqual(entry['Enabled'], 'false', 'Private handler disabled')
-        self.browser.key('Escape')
+        time.sleep(1)
+        self.assertEqual([view['Text'] for view in self.browser.views('MdTextButton') if view.visible], [],
+                         'Private handler disabled')
         private.send_message('close', window['windowId'])
         private.await_message('closed')
         private.unload()
@@ -149,18 +138,20 @@ class ProtocolHandlersTest(FirefoxTest):
         self.check_handlers(extension, 'ext+foo', 2)
         extension.unload()
 
-    def target(self, scheme):
+    def target(self, scheme, warnings=()):
         handler = {**FOO, 'name': 'http target', 'uriTemplate': f'{scheme}://example.com/foo.html?val=%s'}
         extension = self.load_extension(manifest={'protocol_handlers': [handler]})
         extension.startup()
-        self.assertEqual(self.browser.install_warnings(extension.id), [], f'{scheme} uriTemplate accepted')
+        self.assertEqual(self.browser.install_warnings(extension.id), list(warnings),
+                         f'{scheme} uriTemplate accepted')
         extension.unload()
 
     def test_protocol_handler_https_target(self):
         self.target('https')
 
     def test_protocol_handler_http_target(self):
-        self.target('http')
+        self.target('http', ["The custom handler scheme is not considered as "
+                             "'Potentially Trustworthy'."])
 
     def refused(self, protocol, template, key):
         handler = {'protocol': protocol, 'name': 'take over the http protocol', 'uriTemplate': template}
@@ -193,7 +184,7 @@ class ProtocolHandlersTest(FirefoxTest):
           return;
         }
         browser.test.log(`tabs.onUpdated fired with changeInfo ${JSON.stringify(changeInfo)}`);
-        if (!urlSeen && changeInfo.url == "ext+missing:test") {
+        if (!urlSeen && changeInfo.url == "about:blank") {
             urlSeen = true;
         }
         if (urlSeen && changeInfo.status == "complete") {
@@ -242,7 +233,7 @@ class ProtocolHandlersTest(FirefoxTest):
         self.assertEqual(self.check_handlers(extension, 'ftp', 1, template),
                          f'moz-extension://{extension.id}/ftp.html?val=%s')
         extension.send_message('run')
-        self.await_handler(extension, "the FTP handler's tab")
+        self.allow_until_message(extension, 'test-query')
         self.assertEqual(extension.await_message('test-query'),
                          '?val=ftp%3A%2F%2Fexample.com%2Ffile.txt')
         extension.unload()

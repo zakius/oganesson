@@ -2,7 +2,6 @@
 browser/components/extensions/test/browser/browser_ext_tabs_create.js.
 
 The add-ons' code is Firefox's, but for these parts of the first test:
-- The new tab page is chrome://newtab/ here, where Firefox has about:newtab.
 - Firefox's test turns on its pref for HTTPS-First, dom.security.https_first,
   and expects http:// pages to load as https://. The harness turns such
   upgrades off, so they load as they are.
@@ -44,7 +43,7 @@ class TabsCreateTest(TabsTest):
             windowId: activeWindow,
             active: true,
             pinned: false,
-            url: "chrome://newtab/",
+            url: "about:newtab",
             mutedInfo: {
               muted: false,
               extensionId: undefined,
@@ -67,7 +66,7 @@ class TabsCreateTest(TabsTest):
             },
             {
               create: {},
-              result: { url: "chrome://newtab/" },
+              result: { url: "about:newtab" },
             },
             {
               create: { active: false },
