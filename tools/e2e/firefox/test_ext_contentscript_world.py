@@ -2,8 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_contentscript_world.js.
 
 The scripts of the MAIN world are Firefox's. Changed:
-- Firefox's content script reads what they leave in the page through
-  window.wrappedJSObject (dubna#100). The test reads it in the page here.
+- In two of the tests Firefox's content script reads what they leave in the page
+  through window.wrappedJSObject. The test reads it in the page here.
 - The error for a world that doesn't exist is Chromium's.
 - An error's stack is V8's, and V8 has no error.fileName. The test checks that
   a MAIN world script's stack doesn't name the add-on or its file.
@@ -57,14 +57,40 @@ class ContentScriptWorldTest(FirefoxTest):
           window.varInPage,
           "varInPage not directly visible in contentscript in ISOLATED world"
         );
+        browser.test.assertEq(
+          "varInPage",
+          window.wrappedJSObject.varInPage,
+          "After waiving xrays content script can see varInPage from page"
+        );
+
+        // Verify that main.js has executed.
+        browser.test.assertEq(
+          "varFromExt",
+          window.wrappedJSObject.varFromExt,
+          "MAIN world script has executed"
+        );
+        browser.test.assertEq(
+          "varInPage",
+          window.wrappedJSObject.varInPageReadByExt,
+          "MAIN world script ran after the page's own scripts by default"
+        );
+
+        // Verify some more state in the main script.
+        browser.test.assertTrue(
+          window.wrappedJSObject.thisIsGlobalThis,
+          "this === globalThis in MAIN script"
+        );
+        browser.test.assertTrue(
+          window.wrappedJSObject.thisIsWindow,
+          "this === window in MAIN script"
+        );
+        browser.test.assertTrue(
+          window.wrappedJSObject.browserIsUndefined,
+          "extension APIs are not defined (browser is undefined)"
+        );
         browser.test.sendMessage("done");
       }'''),
             })
-        self.assertEqual(page.eval('varFromExt'), 'varFromExt', 'MAIN world script has executed')
-        self.assertEqual(page.eval('varInPageReadByExt'), 'varInPage',
-                         "MAIN world script ran after the page's own scripts")
-        for state in ('thisIsGlobalThis', 'thisIsWindow', 'browserIsUndefined'):
-            self.assertTrue(page.eval(state), state)
         self.browser.close_target(page)
         extension.unload()
 

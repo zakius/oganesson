@@ -1,9 +1,7 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_devtools_network.js.
 
-The add-on's code is Firefox's but for `window.wrappedJSObject.location`, the
-page's own location, which is `window.location` here: content scripts have no
-wrappedJSObject yet (zakius/dubna#100), and this file tests devtools.network."""
+The add-on's code is Firefox's, as it is."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head_devtools
