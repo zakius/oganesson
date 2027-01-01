@@ -8263,8 +8263,9 @@ class FirefoxAmoUpdateTest(BrowserTest):
     """A packed Firefox add-on updates from addons.mozilla.org (AMO), as in
     Firefox: the browser asks AMO's API for the add-on's current version, by
     its Gecko ID and without cookies, and installs a higher one that AMO signed
-    for that ID. It keeps the add-on's storage. While the browser traffic
-    settings' Firefox add-ons row is On request, only "Update now" does. One
+    for that ID. It keeps the add-on's storage, an unsigned add-on's too.
+    While the browser traffic settings' Firefox add-ons row is On request, only
+    "Update now" does. One
     that needs more permissions waits, with the old version on, until the user
     accepts them in the notice in the app menu (dubna#438). A lower version,
     one that isn't signed for the add-on or isn't the version
@@ -8324,10 +8325,11 @@ class FirefoxAmoUpdateTest(BrowserTest):
         self.server.routes[path] = (200, {'Content-Type': 'application/x-xpinstall'},
                                     zipped(files))
 
-    def install(self, gecko_id, **gecko):
+    def install(self, gecko_id, signed=True, **gecko):
         """Installs version 1.0 of the add-on from AMO's page, and returns
         its ID."""
-        self.serve('/old.xpi', amo_signed(self.add_on(gecko_id, '1.0', **gecko), gecko_id))
+        files = self.add_on(gecko_id, '1.0', **gecko)
+        self.serve('/old.xpi', amo_signed(files, gecko_id) if signed else files)
         self.browser.download(f'https://{AMO_HOST}/', '/old.xpi')
         self.browser.accept_install_prompt()
         add_on = gecko_extension_id(gecko_id)
@@ -8396,6 +8398,20 @@ class FirefoxAmoUpdateTest(BrowserTest):
         self.assertEqual(self.browser.extension_info(add_on)['state'], 'ENABLED')
         for path in (self.api_path(gecko_id), self.file_path(gecko_id)):
             self.assertNotIn('Cookie', self.server.headers[path])
+
+    def test_update_of_an_unsigned_add_on(self):
+        """AMO's add-on of the same Gecko ID takes over an unsigned one, and its
+        storage, as in Firefox with xpinstall.signatures.required off, which
+        doesn't look at the old one's signature (dubna#514)."""
+        gecko_id = 'amo-update-unsigned@oganesson.test'
+        add_on = self.install(gecko_id, signed=False)
+        self.background_eval(add_on, "browser.storage.local.set({kept: 'from the unsigned one'})")
+        self.list_on_amo(gecko_id, '2.0', amo_signed(self.add_on(gecko_id, '2.0'), gecko_id))
+
+        self.restart()
+        self.wait_version(add_on, '2.0')
+        self.assertEqual(self.background_eval(add_on, "browser.storage.local.get('kept')"),
+                         {'kept': 'from the unsigned one'})
 
     def test_on_request(self):
         gecko_id = 'amo-on-request@oganesson.test'
