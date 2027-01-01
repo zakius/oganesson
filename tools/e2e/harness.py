@@ -709,6 +709,8 @@ class Browser:
         self.window_flags = window_flags
         # Policies (name: value) that the next start sets.
         self.policies = {}
+        # A folder that the next start sees as /usr/lib/mozilla.
+        self.system_mozilla = None
         self.proc = None
         self.log_offset = 0
         BROWSERS.add(self)
@@ -730,22 +732,35 @@ class Browser:
             env.update(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR=str(self.labwc.runtime))
         return env
 
-    def policy_command(self):
-        """The command that runs the browser with `policies`. It reads them
-        only from /etc/oganesson, so it gets an /etc of its own: the system's
-        entries and that folder."""
-        if not self.policies:
+    def system_command(self):
+        """The command that runs the browser with `policies` and
+        `system_mozilla`. It reads them only from /etc/oganesson and
+        /usr/lib/mozilla, so it gets an /etc or a /usr/lib of its own: the
+        system's entries and that folder."""
+        command = []
+        if self.policies:
+            managed = self.root / 'policies/managed'
+            managed.mkdir(parents=True, exist_ok=True)
+            (managed / 'test.json').write_text(json.dumps(self.policies))
+            command += [*self.entries_without('/etc', 'oganesson'),
+                        '--ro-bind', str(managed.parent), '/etc/oganesson/policies']
+        if self.system_mozilla:
+            command += [*self.entries_without('/usr/lib', 'mozilla'),
+                        '--ro-bind', str(self.system_mozilla), '/usr/lib/mozilla']
+        if not command:
             return []
-        managed = self.root / 'policies/managed'
-        managed.mkdir(parents=True, exist_ok=True)
-        (managed / 'test.json').write_text(json.dumps(self.policies))
-        command = ['bwrap', '--die-with-parent', '--dev-bind', '/', '/', '--tmpfs', '/etc']
-        for entry in Path('/etc').iterdir():
+        return ['bwrap', '--die-with-parent', '--dev-bind', '/', '/', *command]
+
+    def entries_without(self, folder, name):
+        """bwrap's arguments for a `folder` with the system's entries but
+        `name`."""
+        args = ['--tmpfs', folder]
+        for entry in Path(folder).iterdir():
             if entry.is_symlink():
-                command += ['--symlink', os.readlink(entry), str(entry)]
-            elif entry.name != 'oganesson':
-                command += ['--ro-bind', str(entry), str(entry)]
-        return [*command, '--ro-bind', str(managed.parent), '/etc/oganesson/policies']
+                args += ['--symlink', os.readlink(entry), str(entry)]
+            elif entry.name != name:
+                args += ['--ro-bind', str(entry), str(entry)]
+        return args
 
     def start(self):
         """Starts (or restarts, with the same profile) the browser."""
@@ -767,7 +782,7 @@ class Browser:
                        str(self.binary), '--remote-debugging-pipe']
             self.pipe_next_id, self.pipe_buffer = 0, b''
         self.proc = subprocess.Popen(
-            [*self.policy_command(), *command, f'--ozone-platform={"wayland" if self.labwc else "x11"}',
+            [*self.system_command(), *command, f'--ozone-platform={"wayland" if self.labwc else "x11"}',
              f'--user-data-dir={self.profile}',
              '--remote-debugging-port=0', '--enable-ui-devtools=0', '--lang=en-US',
              '--password-store=basic', '--enable-logging=stderr',

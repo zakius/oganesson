@@ -4,10 +4,8 @@ it runs on Linux.
 
 Firefox's setupHosts() (head_native_messaging.js) has Gecko look for the
 native applications' manifests in a folder of the test's own. Here they are in
-the test profile's NativeMessagingHosts, where this browser looks first
-(setup_hosts()). The manifests are Firefox's, and each also has Chromium's
-allowed_origins, which this browser reads in place of allowed_extensions, for
-the same add-on.
+the test's home directory, in .mozilla/native-messaging-hosts
+(setup_hosts()).
 
 Firefox's getSubprocessCount() and waitForSubprocessExit() count the processes
 that Gecko started; here they count the native applications that run with this
@@ -24,11 +22,6 @@ test_19 and test_20, terminateBackground() is EVENT_PAGE_ARGS' short idle
 time. Where Firefox's expects the idle time to start again
 (expectStopped: false), the event page stays for longer than that time.
 
-Firefox starts an application with the path of its manifest and the add-on's
-Gecko ID as arguments. Here an application is registered with Chromium's
-manifest, for Chromium's extensions too, so it gets Chromium's one argument, the
-add-on's origin, and test_15 checks that.
-
 Left out, as Gecko internals: AddonTestUtils' setup of Gecko's add-on manager,
 app info and certificates; the messages of NativeMessaging, NativeManifests
 and Subprocess in Gecko's console (testBrokenApp()'s
@@ -41,7 +34,6 @@ test_relative_path, test_relative_dotdot_path and test_cmd_file.
 The add-ons' code is Firefox's, as it is, but for the size of the messages in
 test_11 and test_12."""
 
-import hashlib
 import json
 import sys
 import time
@@ -51,7 +43,7 @@ from extension_test_utils import EVENT_PAGE_ARGS, JS, FirefoxTest
 from harness import processes, wait_for
 
 ID = 'native@tests.mozilla.org'
-TYPE_SLUG = 'NativeMessagingHosts'
+TYPE_SLUG = 'native-messaging-hosts'
 
 ECHO_BODY = r'''
 import struct
@@ -160,13 +152,6 @@ SCRIPTS = [
 ]
 
 
-def chromium_id(gecko_id):
-    """The extension ID of the add-on with `gecko_id` (dubna's
-    firefox_gecko_id.h)."""
-    digest = hashlib.sha256(gecko_id.encode()).hexdigest()[:32]
-    return digest.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
-
-
 class NativeMessagingBase(FirefoxTest):
     """The tasks' helpers, which Firefox's other native messaging tests share."""
 
@@ -179,9 +164,9 @@ class NativeMessagingBase(FirefoxTest):
 
     @classmethod
     def setup_hosts(cls):
-        """setupHosts(scripts), in the profile's folder."""
-        cls.hosts_dir = cls.browser.profile / TYPE_SLUG
-        cls.hosts_dir.mkdir(exist_ok=True)
+        """setupHosts(scripts), in the home directory."""
+        cls.hosts_dir = cls.browser.home / '.mozilla' / TYPE_SLUG
+        cls.hosts_dir.mkdir(parents=True)
         for name, description, body, changes in cls.scripts:
             script = cls.hosts_dir / f'{name}.py'
             script.write_text(f'#!{sys.executable} -u\n{body}')
@@ -192,7 +177,6 @@ class NativeMessagingBase(FirefoxTest):
                 'path': str(script),
                 'type': 'stdio',
                 'allowed_extensions': [ID],
-                'allowed_origins': [f'chrome-extension://{chromium_id(ID)}/'],
                 **changes(str(script)),
             }
             (cls.hosts_dir / f'{name}.json').write_text(json.dumps(manifest))
@@ -615,8 +599,11 @@ class NativeMessagingTest(NativeMessagingBase):
         extension.startup()
 
         msg = extension.await_message('result')
-        self.is_(msg['args'][1:], [f'chrome-extension://{extension.id}/'],
-                 'Command line argument is the origin of the calling extension')
+        self.is_(len(msg['args']), 3, 'Received two command line arguments')
+        self.is_(msg['args'][1], str(self.hosts_dir / 'info.json'),
+                 'Command line argument is the path to the native host manifest')
+        self.is_(msg['args'][2], ID,
+                 'Second command line argument is the ID of the calling extension')
         self.is_(msg['cwd'], str(self.hosts_dir.resolve()),
                  'Working directory is the directory containing the native appliation')
 

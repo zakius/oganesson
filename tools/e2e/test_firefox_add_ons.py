@@ -2475,11 +2475,25 @@ class FirefoxSearchEngineTest(FirefoxTest):
         extension.unload()
 
 
+def register_for_firefox(browser, name, program, allowed_extensions):
+    """Registers the native application `name` for Firefox, in the browser's
+    own home directory. Returns its manifest's path."""
+    manifest = browser.home / '.mozilla/native-messaging-hosts' / f'{name}.json'
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({
+        'name': name, 'description': name, 'path': str(program), 'type': 'stdio',
+        'allowed_extensions': allowed_extensions}))
+    return manifest
+
+
 class FirefoxNativeMessagingErrorsTest(FirefoxTest):
-    """Native messaging's errors (dubna#352) that Firefox's
+    """Native messaging's errors (dubna#352, dubna#362) that Firefox's
     test_ext_native_messaging.js doesn't check: sendNativeMessage() to an
-    application that exits without a reply or replies with too big a message,
-    and a name that Chromium doesn't take and Firefox does."""
+    application that exits without a reply, replies with too big a message or
+    with something that isn't JSON, a name that Chromium doesn't take and
+    Firefox does, one that neither takes, and an application registered for
+    Firefox whose program is missing. The others are registered for
+    Chromium, and allow the add-on's origin."""
 
     hosts = ('example.com',)
     routes = {'/page': (200, {'Content-Type': 'text/html'}, b'<title>page</title>')}
@@ -2489,6 +2503,10 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
                    'sys.stdout.buffer.write(struct.pack("@I", 1024 * 1024 + 1))\n'
                    'sys.stdout.buffer.flush()\n'
                    'sys.stdin.read()',
+        'not_json': 'import struct, sys\n'
+                    'sys.stdout.buffer.write(struct.pack("@I", 5) + b"{oops")\n'
+                    'sys.stdout.buffer.flush()\n'
+                    'sys.stdin.read()',
     }
 
     def test_errors(self):
@@ -2498,9 +2516,24 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
             background=JS("""function background() {
               browser.test.onMessage.addListener(async () => {
                 const errors = {};
-                for (const name of ["exits", "too_big", "Not.Installed"]) {
+                for (const name of ["exits", "too_big", "not_json", "Not.Installed",
+                                    "no_program"]) {
                   errors[name] = await browser.runtime.sendNativeMessage(name, {}).then(
                     () => null, error => error.message);
+                }
+                errors["not_json port"] = await new Promise(resolve =>
+                  browser.runtime.connectNative("not_json").onDisconnect.addListener(
+                    port => resolve(port.error?.message)));
+                // Firefox's schema refuses it, so the call throws.
+                for (const [call, ...args] of [["sendNativeMessage", "a b", {}],
+                                               ["connectNative", "a b"]]) {
+                  try {
+                    browser.runtime[call](...args);
+                    errors[call] = null;
+                  } catch (error) {
+                    errors[call] = error.message.includes(
+                      'Type error for parameter application (String "a b" must match ');
+                  }
                 }
                 browser.test.sendMessage("errors", errors);
               });
@@ -2514,12 +2547,19 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
             (folder / f'{name}.json').write_text(json.dumps(
                 {'name': name, 'description': name, 'path': str(path), 'type': 'stdio',
                  'allowed_origins': [f'chrome-extension://{extension.id}/']}))
+        register_for_firefox(self.browser, 'no_program', folder / 'no_program.py',
+                             ['native@example.com'])
         extension.send_message('send')
         self.assertEqual(extension.await_message('errors'), {
             'exits': 'An unexpected error occurred',
             'too_big': 'Native application tried to send a message of 1048577 bytes, '
                        'which exceeds the limit of 1048576 bytes.',
+            'not_json': 'An unexpected error occurred',
             'Not.Installed': 'No such native application Not.Installed',
+            'no_program': 'An unexpected error occurred',
+            'not_json port': 'An unexpected error occurred',
+            'sendNativeMessage': True,
+            'connectNative': True,
         })
         extension.unload()
 
@@ -2541,6 +2581,143 @@ class FirefoxNativeMessagingErrorsTest(FirefoxTest):
                          ['An unexpected error occurred'] * 2)
         self.browser.close_target(page)
         extension.unload()
+
+
+class FirefoxNativeHostsTest(BrowserTest):
+    """Who starts a native application registered for Firefox (dubna#362):
+    an add-on that its manifest names, signed by AMO or loaded unpacked. An
+    unsigned .xpi with the Gecko ID that the manifest names doesn't, since
+    anyone can write one, nor does an add-on that it doesn't name, nor a
+    Chrome extension. An application registered for Chromium still starts for
+    the add-on whose origin it allows."""
+
+    SIGNED = 'native-signed@oganesson.test'
+    UNSIGNED = 'native-unsigned@oganesson.test'
+    UNPACKED = 'native-unpacked@oganesson.test'
+    BOTH = 'native-both@oganesson.test'
+    UNNAMED = 'native-unnamed@oganesson.test'
+    # Answers with its arguments.
+    APP = f'''#!{sys.executable}
+import json, struct, sys
+message = json.dumps(sys.argv[1:]).encode()
+sys.stdout.buffer.write(struct.pack("@I", len(message)) + message)
+sys.stdout.buffer.flush()
+sys.stdin.read()
+'''
+    prefs = DEVELOPER_MODE
+    debugging_pipe = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server({
+            '/': (200, {'Content-Type': 'text/html'}, b'<p>add-ons</p>'),
+            '/signed.xpi': (200, {'Content-Type': 'application/x-xpinstall'}, zipped(
+                amo_signed(cls.add_on(cls.SIGNED), cls.SIGNED))),
+            '/unsigned.xpi': (200, {'Content-Type': 'application/x-xpinstall'}, zipped(
+                cls.add_on(cls.UNSIGNED))),
+        })
+        cls.browser_args = ('--enable-unsafe-extension-debugging', signature_root_arg())
+        super().setUpClass()
+        cls.program = cls.browser.root / 'app.py'
+        cls.program.write_text(cls.APP)
+        cls.program.chmod(0o755)
+        cls.manifest = register_for_firefox(cls.browser, 'app', cls.program,
+                                            [cls.SIGNED, cls.UNSIGNED, cls.UNPACKED])
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.server.stop()
+
+    @staticmethod
+    def add_on(gecko_id=None):
+        """The files of an add-on, or of a Chrome extension without
+        `gecko_id`. Its connect() gives an application's answer, or the error
+        that closed the port."""
+        manifest = {'manifest_version': 2, 'name': gecko_id or 'Chrome extension',
+                    'version': '1', 'permissions': ['nativeMessaging'],
+                    'background': {'scripts': ['background.js']}}
+        if gecko_id:
+            manifest['browser_specific_settings'] = {'gecko': {'id': gecko_id}}
+        return {'manifest.json': json.dumps(manifest), 'background.js': '''
+            self.connect = name => new Promise(resolve => {
+              const port = chrome.runtime.connectNative(name);
+              port.onMessage.addListener(message => {
+                port.disconnect();
+                resolve(message);
+              });
+              port.onDisconnect.addListener(
+                () => resolve(port.error?.message ?? chrome.runtime.lastError?.message));
+            });'''}
+
+    def load_unpacked(self, name, files):
+        folder = self.browser.root / name
+        folder.mkdir()
+        for file, content in files.items():
+            (folder / file).write_text(content)
+        return self.browser.pipe_call('Extensions.loadUnpacked', path=str(folder))['id']
+
+    def install(self, path):
+        self.browser.download(self.server.url('/'), path)
+        self.browser.accept_install_prompt()
+
+    def connect(self, add_on, name='app'):
+        background = self.browser.extension_background(add_on, timeout=30)
+        try:
+            wait_for(lambda: background.eval('!!self.connect'), what='the background script')
+            return background.eval(f'connect({json.dumps(name)})')
+        finally:
+            background.close()
+
+    def test_signed(self):
+        self.install('/signed.xpi')
+        add_on = gecko_extension_id(self.SIGNED)
+        self.assertEqual(self.connect(add_on), [str(self.manifest), self.SIGNED])
+        # The profile keeps that it is signed.
+        self.browser.quit()
+        self.browser.start()
+        self.assertEqual(self.connect(add_on), [str(self.manifest), self.SIGNED])
+
+    def test_unsigned(self):
+        self.install('/unsigned.xpi')
+        add_on = gecko_extension_id(self.UNSIGNED)
+        self.assertEqual(self.connect(add_on), 'No such native application app')
+        # Chromium's own registration names this browser's ID of the add-on.
+        folder = self.browser.profile / 'NativeMessagingHosts'
+        folder.mkdir(exist_ok=True)
+        origin = f'chrome-extension://{add_on}/'
+        (folder / 'for_chromium.json').write_text(json.dumps({
+            'name': 'for_chromium', 'description': 'for Chromium', 'type': 'stdio',
+            'path': str(self.program), 'allowed_origins': [origin]}))
+        self.assertEqual(self.connect(add_on, 'for_chromium'), [origin])
+
+    def test_unpacked(self):
+        add_on = self.load_unpacked('unpacked', self.add_on(self.UNPACKED))
+        self.assertEqual(self.connect(add_on), [str(self.manifest), self.UNPACKED])
+
+    def test_registered_for_both(self):
+        # Firefox's registration comes first, as the add-on's application
+        # expects Firefox's arguments.
+        add_on = self.load_unpacked('both', self.add_on(self.BOTH))
+        manifest = register_for_firefox(self.browser, 'both', self.program, [self.BOTH])
+        folder = self.browser.profile / 'NativeMessagingHosts'
+        folder.mkdir(exist_ok=True)
+        (folder / 'both.json').write_text(json.dumps({
+            'name': 'both', 'description': 'both', 'type': 'stdio', 'path': str(self.program),
+            'allowed_origins': [f'chrome-extension://{add_on}/']}))
+        self.assertEqual(self.connect(add_on, 'both'), [str(manifest), self.BOTH])
+
+    def test_unnamed(self):
+        add_on = self.load_unpacked('unnamed', self.add_on(self.UNNAMED))
+        self.assertEqual(self.connect(add_on), 'No such native application app')
+
+    def test_chrome_extension(self):
+        add_on = self.load_unpacked('chrome', self.add_on())
+        # Not even one whose ID the manifest names.
+        register_for_firefox(self.browser, 'names_chrome', self.program, [add_on])
+        for name in ('app', 'names_chrome'):
+            self.assertEqual(self.connect(add_on, name),
+                             'Specified native messaging host not found.')
 
 
 class FirefoxOptionsPageInTabTest(FirefoxTest):
@@ -14879,6 +15056,11 @@ class FirefoxPrivateTabTest(FirefoxTest):
     browser.test.sendMessage("ready");
   }""")
     FILES = {
+        'content.js': r"""
+  browser.runtime.onMessage.addListener(async message => `${message} to the page`);
+  browser.runtime.onConnect.addListener(port => port.onMessage.addListener(
+    message => port.postMessage(`${message} to the page`)));
+""",
         'open.html': '<!doctype html><title>open</title>',
         'tab.html': '<!doctype html><title>tab</title><script src="tab.js"></script>',
         'tab.js': r"""
@@ -15025,6 +15207,49 @@ class FirefoxPrivateTabTest(FirefoxTest):
             await browser.browserAction.setTitle({{tabId: tab.id, title: "normal tab"}});
             return browser.browserAction.getTitle({{tabId: tab.id}});
           }});
+          await check("message", () => browser.tabs.sendMessage(tab.id, "hello"));
+          await check("port", () => new Promise((resolve, reject) => {{
+            const port = browser.tabs.connect(tab.id);
+            port.onMessage.addListener(resolve);
+            port.onDisconnect.addListener(() => reject(port.error));
+            port.postMessage("ping");
+          }}));
+          await check("find", async () =>
+            (await browser.find.find("words", {{tabId: tab.id}})).count);
+          await check("highlight", async () =>
+            await browser.find.highlightResults({{tabId: tab.id}}) ?? "highlighted");
+          await check("sidebar tab", async () => {{
+            await browser.sidebarAction.setTitle({{tabId: tab.id, title: "of the tab"}});
+            return browser.sidebarAction.getTitle({{tabId: tab.id}});
+          }});
+          await check("sidebar window", async () => {{
+            await browser.sidebarAction.setTitle({{windowId: normal.id, title: "of the window"}});
+            return [await browser.sidebarAction.getTitle({{windowId: normal.id}}),
+                    await browser.sidebarAction.isOpen({{windowId: normal.id}})];
+          }});
+          await check("theme", async () => {{
+            await browser.theme.update(normal.id, {{colors: {{frame: "red"}}}});
+            return [(await browser.theme.getCurrent(normal.id)).colors?.frame,
+                    (await browser.theme.getCurrent(own.windowId)).colors?.frame === "red"];
+          }});
+          await check("rules", () =>
+            browser.declarativeNetRequest.getMatchedRules({{tabId: tab.id}}));
+          await check("search", async () => {{
+            const {{id}} = await browser.tabs.create({{url, windowId: normal.id}});
+            await browser.search.search({{query: "words", tabId: id}});
+            await new Promise(resolve => setTimeout(resolve, 500));
+            const {{pendingUrl, url: now}} = await browser.tabs.get(id);
+            await browser.tabs.remove(id);
+            return (pendingUrl ?? now) !== url;
+          }});
+          // Without a tab, the results stay in the page's own window.
+          await check("new search", async () => {{
+            const known = (await browser.tabs.query({{}})).map(({{id}}) => id);
+            await browser.search.search({{query: "words"}});
+            const [found] = (await browser.tabs.query({{}})).filter(({{id}}) => !known.includes(id));
+            await browser.tabs.remove(found.id);
+            return [found.incognito, found.windowId === own.windowId];
+          }});
           await check("downloads", async () =>
             (await browser.downloads.search({{}})).map(({{incognito}}) => incognito));
           await check("stores", async () =>
@@ -15059,12 +15284,17 @@ class FirefoxPrivateTabTest(FirefoxTest):
             'script': ['page'],
             'frames': [url],
             'button': 'normal tab',
+            'message': 'hello to the page',
+            'port': 'ping to the page',
+            'find': 2,
+            'highlight': 'highlighted',
+            'sidebar tab': 'of the tab',
+            'sidebar window': ['of the window', False],
+            'theme': ['red', False],
+            'rules': {'rulesMatchedInfo': []},
+            'search': True,
+            'new search': [True, True],
             'downloads': [False],
-        'content.js': r"""
-  browser.runtime.onMessage.addListener(async message => `${message} to the page`);
-  browser.runtime.onConnect.addListener(port => port.onMessage.addListener(
-    message => port.postMessage(`${message} to the page`)));
-""",
             'stores': ['firefox-default', 'firefox-private'],
             'create': [True, True],
             # As in Firefox, a tab doesn't move between normal and private windows.
@@ -15073,6 +15303,61 @@ class FirefoxPrivateTabTest(FirefoxTest):
             'remove': False,
         })
         head.close_window(self, head.window_of(self, page))
+        extension.unload()
+
+    def test_service_worker(self):
+        """The private tab's runtime.getContexts() lists a service worker background."""
+        extension = self.load_extension(
+            files={'manifest.json': {
+                'manifest_version': 3, 'name': 'Service worker', 'version': '1',
+                'background': {'service_worker': 'background.js'},
+                'browser_specific_settings': {'gecko': {'id': 'private-worker@oganesson.test'}}},
+                   'background.js': """
+              browser.test.onMessage.addListener(async url => {
+                await browser.windows.create({url, incognito: true});
+                browser.test.sendMessage("opened");
+              });""",
+                   'tab.html': '<!doctype html><title>tab</title>'},
+            incognito_override='spanning')
+        extension.startup()
+        extension.send_message('tab.html')
+        extension.await_message('opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        contexts = page.eval('''browser.runtime.getContexts({}).then(contexts => contexts
+          .map(({contextType, incognito}) => [contextType, incognito]).sort())''')
+        self.assertEqual(contexts, [['BACKGROUND', False], ['TAB', True]])
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
+
+    def test_user_script(self):
+        """A Manifest V3 add-on's private tab runs a user script in a normal tab."""
+        gecko_id = 'private-user-script@oganesson.test'
+        head_userScripts.grant_user_scripts(self, gecko_id)
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'optional_permissions': ['userScripts'],
+                      'permissions': ['tabs'], 'host_permissions': ['http://127.0.0.1/*'],
+                      'granted_host_permissions': True,
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}}},
+            background=JS("""function() {
+              browser.test.onMessage.addListener(async url => {
+                await browser.windows.create({url, incognito: true});
+                browser.test.sendMessage("opened");
+              });
+            }"""),
+            files={'tab.html': '<!doctype html><title>tab</title>'}, incognito_override='spanning')
+        extension.startup()
+        normal = self.open_tab(self.server.url('/'))
+        extension.send_message('tab.html')
+        extension.await_message('opened')
+        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
+        titles = page.eval('''(async () => {
+          const [{id}] = await browser.tabs.query({title: "page"});
+          return (await browser.userScripts.execute({
+            target: {tabId: id}, js: [{code: "document.title"}]})).map(({result}) => result);
+        })().catch(String)''')
+        self.assertEqual(titles, ['page'])
+        head.close_window(self, head.window_of(self, page))
+        self.browser.close_target(normal)
         extension.unload()
 
     def test_windows_create(self):
@@ -15206,111 +15491,3 @@ class FirefoxPrivateTabTest(FirefoxTest):
 
 if __name__ == '__main__':
     unittest.main()
-          await check("message", () => browser.tabs.sendMessage(tab.id, "hello"));
-          await check("port", () => new Promise((resolve, reject) => {{
-            const port = browser.tabs.connect(tab.id);
-            port.onMessage.addListener(resolve);
-            port.onDisconnect.addListener(() => reject(port.error));
-            port.postMessage("ping");
-          }}));
-          await check("find", async () =>
-            (await browser.find.find("words", {{tabId: tab.id}})).count);
-          await check("highlight", async () =>
-            await browser.find.highlightResults({{tabId: tab.id}}) ?? "highlighted");
-          await check("sidebar tab", async () => {{
-            await browser.sidebarAction.setTitle({{tabId: tab.id, title: "of the tab"}});
-            return browser.sidebarAction.getTitle({{tabId: tab.id}});
-          }});
-          await check("sidebar window", async () => {{
-            await browser.sidebarAction.setTitle({{windowId: normal.id, title: "of the window"}});
-            return [await browser.sidebarAction.getTitle({{windowId: normal.id}}),
-                    await browser.sidebarAction.isOpen({{windowId: normal.id}})];
-          }});
-          await check("theme", async () => {{
-            await browser.theme.update(normal.id, {{colors: {{frame: "red"}}}});
-            return [(await browser.theme.getCurrent(normal.id)).colors?.frame,
-                    (await browser.theme.getCurrent(own.windowId)).colors?.frame === "red"];
-          }});
-          await check("rules", () =>
-            browser.declarativeNetRequest.getMatchedRules({{tabId: tab.id}}));
-          await check("search", async () => {{
-            const {{id}} = await browser.tabs.create({{url, windowId: normal.id}});
-            await browser.search.search({{query: "words", tabId: id}});
-            await new Promise(resolve => setTimeout(resolve, 500));
-            const {{pendingUrl, url: now}} = await browser.tabs.get(id);
-            await browser.tabs.remove(id);
-            return (pendingUrl ?? now) !== url;
-          }});
-          // Without a tab, the results stay in the page's own window.
-          await check("new search", async () => {{
-            const known = (await browser.tabs.query({{}})).map(({{id}}) => id);
-            await browser.search.search({{query: "words"}});
-            const [found] = (await browser.tabs.query({{}})).filter(({{id}}) => !known.includes(id));
-            await browser.tabs.remove(found.id);
-            return [found.incognito, found.windowId === own.windowId];
-          }});
-            'message': 'hello to the page',
-            'port': 'ping to the page',
-            'find': 2,
-            'highlight': 'highlighted',
-            'sidebar tab': 'of the tab',
-            'sidebar window': ['of the window', False],
-            'theme': ['red', False],
-            'rules': {'rulesMatchedInfo': []},
-            'search': True,
-            'new search': [True, True],
-    def test_service_worker(self):
-        """The private tab's runtime.getContexts() lists a service worker background."""
-        extension = self.load_extension(
-            files={'manifest.json': {
-                'manifest_version': 3, 'name': 'Service worker', 'version': '1',
-                'background': {'service_worker': 'background.js'},
-                'browser_specific_settings': {'gecko': {'id': 'private-worker@oganesson.test'}}},
-                   'background.js': """
-              browser.test.onMessage.addListener(async url => {
-                await browser.windows.create({url, incognito: true});
-                browser.test.sendMessage("opened");
-              });""",
-                   'tab.html': '<!doctype html><title>tab</title>'},
-            incognito_override='spanning')
-        extension.startup()
-        extension.send_message('tab.html')
-        extension.await_message('opened')
-        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
-        contexts = page.eval('''browser.runtime.getContexts({}).then(contexts => contexts
-          .map(({contextType, incognito}) => [contextType, incognito]).sort())''')
-        self.assertEqual(contexts, [['BACKGROUND', False], ['TAB', True]])
-        head.close_window(self, head.window_of(self, page))
-        extension.unload()
-
-    def test_user_script(self):
-        """A Manifest V3 add-on's private tab runs a user script in a normal tab."""
-        gecko_id = 'private-user-script@oganesson.test'
-        head_userScripts.grant_user_scripts(self, gecko_id)
-        extension = self.load_extension(
-            manifest={'manifest_version': 3, 'optional_permissions': ['userScripts'],
-                      'permissions': ['tabs'], 'host_permissions': ['http://127.0.0.1/*'],
-                      'granted_host_permissions': True,
-                      'browser_specific_settings': {'gecko': {'id': gecko_id}}},
-            background=JS("""function() {
-              browser.test.onMessage.addListener(async url => {
-                await browser.windows.create({url, incognito: true});
-                browser.test.sendMessage("opened");
-              });
-            }"""),
-            files={'tab.html': '<!doctype html><title>tab</title>'}, incognito_override='spanning')
-        extension.startup()
-        normal = self.open_tab(self.server.url('/'))
-        extension.send_message('tab.html')
-        extension.await_message('opened')
-        page = Page(wait_for(lambda: self.private_tabs(extension), what='the private tab')[0])
-        titles = page.eval('''(async () => {
-          const [{id}] = await browser.tabs.query({title: "page"});
-          return (await browser.userScripts.execute({
-            target: {tabId: id}, js: [{code: "document.title"}]})).map(({result}) => result);
-        })().catch(String)''')
-        self.assertEqual(titles, ['page'])
-        head.close_window(self, head.window_of(self, page))
-        self.browser.close_target(normal)
-        extension.unload()
-
