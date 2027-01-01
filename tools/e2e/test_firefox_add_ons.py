@@ -110,7 +110,7 @@ class FirefoxAddOnsTest(FirefoxAddOn):
         self.assertRegex(info['version'], r'^\d+\.\d+\.\d+\.\d+$')
         self.assertGreaterEqual(int(info['version'].split('.')[0]), 157)
 
-    def test_managed_storage_without_schema(self):
+    def test_managed_storage_without_data(self):
         result = self.background_eval('''(async () => {
             const managed = browser.storage.managed;
             return Promise.all([
@@ -118,10 +118,10 @@ class FirefoxAddOnsTest(FirefoxAddOn):
                 managed.set({key: 1}), managed.remove('key'), managed.clear(),
             ].map(p => p.catch(error => error.message)));
         })()''')
-        # IE View WE reads managed storage at startup without a rejection
-        # handler. Keep an empty store when there is no policy schema.
+        # Neither a policy nor a native manifest: Firefox's errors.
+        missing = 'Managed storage manifest not found'
         readonly = 'storage.managed is read-only'
-        self.assertEqual(result, [{}, [], 0, readonly, readonly, readonly])
+        self.assertEqual(result, [missing, missing, 0, readonly, readonly, readonly])
 
     def test_storage_session(self):
         # Firefox has storage.session in Manifest V2 too (Ghostery, KeePassXC):
