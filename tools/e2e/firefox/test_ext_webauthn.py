@@ -4,7 +4,8 @@ toolkit/components/extensions/test/mochitest/test_ext_webauthn.html.
 The virtual CTAP 2.1 authenticator is a DevTools one. DevTools scopes
 authenticators to a tab, so give the web tab the same virtual credential
 before the add-on makes its web assertion. Check SecurityError by name,
-since DOMException messages differ between engines."""
+since DOMException messages differ between engines. Hash the manifest's
+Gecko ID, which is Firefox's runtime.id, as this browser's is Chromium's ID."""
 
 from extension_test_utils import JS
 from firefox.head import HttpsTest
@@ -27,7 +28,7 @@ ALLOWED = JS(r'''async function allowed_rpid_script() {
     return `moz-extension://${hashEncoded}`;
   }
 
-  let expectedOrigin = await getExpectedOrigin(browser.runtime.id);
+  let expectedOrigin = await getExpectedOrigin(browser.runtime.getManifest().browser_specific_settings.gecko.id);
   let storedCredential = null;
 
   try {
@@ -177,7 +178,7 @@ ORIGIN = JS(r'''async function extension_origin_rpid_script() {
     return `moz-extension://${hashEncoded}`;
   }
 
-  let expectedOrigin = await getExpectedOrigin(browser.runtime.id);
+  let expectedOrigin = await getExpectedOrigin(browser.runtime.getManifest().browser_specific_settings.gecko.id);
 
   let challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
