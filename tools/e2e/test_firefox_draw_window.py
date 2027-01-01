@@ -22,21 +22,79 @@ PIXEL = '''
       return ctx.getImageData(10, 10, 1, 1).data.slice(0, 3).join();
     }'''
 
+# Ways to paint a link's colour, some of which Blink works out before it paints. Each shows
+# nothing else, in a row of 50 px.
+LINKS = {
+    'text': '<a href="%s">link</a>',
+    'underline': '<a href="%s" style="text-decoration: underline 20px">link</a>',
+    'background': '<a href="%s" class="block" style="display: block; height: 30px"></a>',
+    'border': '<a href="%s" style="border: 12px solid">link</a>',
+    'child': '<a href="%s"><b style="background: linear-gradient(currentcolor, red)">child</b></a>',
+    'text shadow': '<a href="%s" style="text-shadow: 90px 0 currentcolor">shadow</a>',
+    'box shadow': '<a href="%s" style="box-shadow: 120px 0 currentcolor">box</a>',
+    'filter': '<a href="%s" style="display: inline-block; '
+              'filter: drop-shadow(150px 0 currentcolor)">filter</a>',
+    'table': '<a href="%s" style="display: table; border-collapse: collapse">'
+             '<i style="display: table-cell; border: 10px solid currentcolor">t</i></a>',
+    'SVG gradient': '<svg width="300" height="40"><a href="%s"><linearGradient id="g">'
+                    '<stop stop-color="currentcolor"/></linearGradient></a>'
+                    '<rect width="250" height="30" fill="url(#g)"/></svg>',
+    'SVG filter': '<svg width="300" height="40"><a href="%s"><rect width="100" height="20" '
+                  'style="filter: drop-shadow(120px 0 currentcolor)"/></a></svg>',
+    'SVG flood': '<svg width="300" height="40"><a href="%s"><filter id="f">'
+                 '<feFlood flood-color="currentcolor"/></filter></a>'
+                 '<rect width="200" height="20" filter="url(#f)"/></svg>',
+    'SVG use': '<svg width="300" height="40"><defs><circle id="c" r="12" cx="12" cy="12"/></defs>'
+               '<a href="%s" fill="currentcolor"><use href="#c" x="40"/></a></svg>',
+    'border image': '<a href="%s" style="border: 8px solid; '
+                    'border-image: linear-gradient(currentcolor, blue) 1">image</a>',
+    'marker': '<a href="%s" style="display: list-item; margin-left: 60px"></a>',
+    'columns': '<a href="%s" style="display: block; width: 200px; height: 20px; columns: 2; '
+               'column-rule: 15px solid"><br><br></a>',
+    'emphasis': '<a href="%s" style="text-emphasis: filled">mark</a>',
+    'first letter': '<a href="%s" class="letter" style="display: inline-block">first</a>',
+    'transition': '<a href="%s" style="transition: all 60s; outline: 9px solid">moving</a>',
+}
+# The pixels of each row of a canvas, as text.
+ROWS = '''
+    function rows(canvas) {
+      const ctx = canvas.getContext("2d");
+      const texts = [];
+      for (let y = 0; y < canvas.height; y += 50) {
+        const pixels = new Uint32Array(ctx.getImageData(0, y, canvas.width, 50).data.buffer);
+        let hash = 0;
+        for (const pixel of pixels) hash = (Math.imul(hash, 31) + pixel) | 0;
+        texts.push(`${hash} of ${new Set(pixels).size} colours`);
+      }
+      return texts;
+    }'''
+
+
+def links(url):
+    """A page with each of LINKS, to `url`."""
+    return html('''<!DOCTYPE html><style>
+        body { margin: 0; font: 16px sans-serif }
+        div { height: 50px; overflow: hidden; padding: 10px; box-sizing: border-box }
+        a { color: rgb(0,128,0) }
+        a:visited { color: rgb(255,0,0) }
+        .letter::first-letter { text-decoration: underline 9px; font-size: 20px }
+        .block { background-color: rgb(0,128,0) }
+        .block:visited { background-color: rgb(255,0,0) }
+        </style>''' + ''.join(f'<div>{link % url}</div>' for link in LINKS.values()))
+
 
 class FirefoxDrawWindowTest(FirefoxTest):
     hosts = ('example.com', 'other.example')
     routes = {
         '/': html('<!DOCTYPE html><canvas id="canvas"></canvas>'),
         '/bands.html': html(f'<!DOCTYPE html><body style="margin:0">{BANDS}'),
-        '/links.html': html('''<!DOCTYPE html><style>
-            body { margin: 0 }
-            a { display: block; height: 100px; background-color: rgb(0,255,0); color: rgb(0,255,0) }
-            a:visited { background-color: rgb(255,0,0); color: rgb(255,0,0) }
-            </style><a id="link" href="/visited.html">link</a>'''),
+        '/links.html': links('/visited.html'),
+        '/links-unvisited.html': links('/never.html'),
         '/visited.html': html('<!DOCTYPE html>visited'),
         '/frame.html': html('''<!DOCTYPE html><body style="margin:0;background:rgb(0,0,255)">
-            <iframe src="http://other.example/bands.html"
-                    style="border:0;display:block;width:100px;height:100px"></iframe>'''),
+            <style>iframe { border: 0; display: block; width: 100px; height: 100px }</style>
+            <iframe src="http://other.example/bands.html"></iframe>
+            <iframe src="/bands.html"></iframe>'''),
     }
 
     def add_on(self, content, permissions=('<all_urls>',), **manifest):
@@ -138,41 +196,69 @@ class FirefoxDrawWindowTest(FirefoxTest):
         extension.unload()
 
     def test_visited_link(self):
+        """The picture of a page with visited links is the one it had before they were visited."""
         page = self.open_tab(SITE + '/links.html')
-        page.eval('document.getElementById("link").click()')
+        page.eval('document.querySelector("a").click()')
         wait_for(lambda: page.eval('location.pathname') == '/visited.html', what='the visited page')
-        extension = self.add_on(f'''{PIXEL}
-            browser.test.onMessage.addListener(() =>
-                browser.test.sendMessage("pixel", pixel(window, 200, 50)));
+        extension = self.add_on(f'''{ROWS}
+            browser.test.onMessage.addListener(() => {{
+              const canvas = document.createElement("canvas");
+              canvas.width = 400;
+              canvas.height = {len(LINKS) * 50};
+              canvas.getContext("2d").drawWindow(window, 0, 0, 400, canvas.height, "white");
+              browser.test.sendMessage("rows", rows(canvas));
+            }});
             browser.test.sendMessage("ready", location.pathname);''')
         self.assertEqual(extension.await_message('ready'), '/visited.html', 'the page already open')
-        self.load_url(page, SITE + '/links.html')
-        self.assertEqual(extension.await_message('ready'), '/links.html')
 
-        def painted():
-            data = page.call('Page.captureScreenshot', format='png',
-                             clip={'x': 200, 'y': 50, 'width': 1, 'height': 1, 'scale': 1})['data']
-            return page.eval(f'''(async () => {{
+        def shown():
+            """The rows of the window itself."""
+            data = page.call('Page.captureScreenshot', format='png', clip={
+                'x': 0, 'y': 0, 'width': 400, 'height': len(LINKS) * 50, 'scale': 1},
+                captureBeyondViewport=True)['data']
+            return page.eval(f'''(async () => {{ {ROWS}
                 const image = new Image();
                 image.src = "data:image/png;base64,{data}";
                 await image.decode();
-                const ctx = document.createElement("canvas").getContext("2d");
-                ctx.drawImage(image, 0, 0);
-                return ctx.getImageData(0, 0, 1, 1).data.slice(0, 3).join();
+                const canvas = document.createElement("canvas");
+                canvas.width = image.width;
+                canvas.height = image.height;
+                canvas.getContext("2d").drawImage(image, 0, 0);
+                return rows(canvas);
             }})()''')
-        wait_for(lambda: painted() == '255,0,0', what='the link painted as visited')
-        extension.send_message('draw')
-        self.assertEqual(extension.await_message('pixel'), '0,255,0')
-        self.assertEqual(painted(), '255,0,0', 'The window itself keeps its colour')
+
+        def open_links(path):
+            self.load_url(page, SITE + path)
+            self.assertEqual(extension.await_message('ready'), path)
+
+        def draw():
+            extension.send_message('draw')
+            return extension.await_message('rows')
+
+        open_links('/links-unvisited.html')
+        unvisited_window, unvisited_picture = shown(), draw()
+        self.assertEqual(len(set(unvisited_picture)), len(LINKS), 'Every row has its link')
+        open_links('/links.html')
+        # The browser tells the page a moment after it loads.
+        wait_for(lambda: shown()[0] != unvisited_window[0], what='the links painted as visited')
+        window = shown()
+        for name, visited, unvisited in zip(LINKS, window, unvisited_window, strict=True):
+            self.assertNotEqual(visited, unvisited, f'The window shows the visit: {name}')
+        self.assertEqual(dict(zip(LINKS, draw())), dict(zip(LINKS, unvisited_picture)))
+        self.assertEqual(shown(), window, 'The window itself keeps its colours')
         self.browser.close_target(page)
         extension.unload()
 
     def test_frame_of_another_site(self):
         """Another site's frame is in another process, which isn't asked for its picture."""
         extension = self.add_on(f'''{PIXEL}
-            browser.test.sendMessage("pixels", [pixel(window, 20, 20), pixel(window, 20, 200)]);''')
+            const draw = () => browser.test.sendMessage("pixels",
+                [pixel(window, 20, 20), pixel(window, 20, 120), pixel(window, 20, 220)]);
+            // By then the frames have loaded.
+            if (document.readyState == "complete") draw();
+            else addEventListener("load", draw);''')
         page = self.open_tab(SITE + '/frame.html')
-        self.assertEqual(extension.await_message('pixels'), ['0,0,255', '0,0,255'])
+        self.assertEqual(extension.await_message('pixels'), ['0,0,255', '255,0,0', '0,0,255'])
         self.browser.close_target(page)
         extension.unload()
 
