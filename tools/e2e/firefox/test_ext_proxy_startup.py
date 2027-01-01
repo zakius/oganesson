@@ -2,7 +2,8 @@
 toolkit/components/extensions/test/xpcshell/test_ext_proxy_startup.js.
 
 The add-ons' code is Firefox's, as it is. Firefox's restart of the add-on
-manager is a restart of the browser (restart_browser()). Firefox makes the
+manager is a restart of the browser (restart_browser(), or for the second
+task's webRequest listener restart_from_profile()). Firefox makes the
 requests after a restart while it holds the background page back. Here the
 browser starts the page as it loads the add-on, so the requests come as early
 as a user can make them: from pages that the browser opens as it starts, from
@@ -169,7 +170,9 @@ class ProxyStartupTest(FirefoxTest):
         res = self.fetch('http://example.com/', 'http://example.com/wr')
         self.is_(res, 'response_from_webRequest', 'Request succeeded')
 
-        self.restart_browser('http://example.com/early')
+        # From the profile, which keeps the webRequest listener that early
+        # requests wait for.
+        self.restart_from_profile('http://example.com/early')
         page = self.early_page('http://example.com/early')
         self.is_(page.eval('proxyPromise'), 'ok', 'Got /?proxy response')
         self.is_(page.eval('wrPromise'), 'response_from_webRequest', 'Got /wr reply')
