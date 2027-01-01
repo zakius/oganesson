@@ -7,7 +7,8 @@ and Alt+Enter in the address bar stay in the tab's container, the New Tab
 button can ask where to open, and commands open a new tab in a container.
 A site's zoom level is the same in every container. A click on a container's
 notification reaches the container's service worker, and push subscriptions
-fail in containers. A container's sessionStorage that no restored tab uses
+fail in containers. Delete browsing data and Delete on exit clear the
+containers too, and a site's Clear-Site-Data only its tab's. A container's sessionStorage that no restored tab uses
 goes at the next start.
 
 The tests are steps of one session, in order. A tab's container shows in its
@@ -69,7 +70,9 @@ class ContainersTest(BrowserTest):
         cls.server = Server({'/page': (200, {'Content-Type': 'text/html'}, PAGE),
                              '/other': (200, {'Content-Type': 'text/html'}, OTHER),
                              '/popup': (200, {'Content-Type': 'text/html'}, OTHER),
-                             '/worker.js': (200, {'Content-Type': 'text/javascript'}, WORKER)})
+                             '/worker.js': (200, {'Content-Type': 'text/javascript'}, WORKER),
+                             '/clear': (200, {'Content-Type': 'text/html',
+                                              'Clear-Site-Data': '"cookies", "storage"'}, OTHER)})
         # The test server may show notifications (step 9f).
         site = f'{cls.server.url("")},*'
         cls.prefs = {**cls.prefs, 'profile': {'content_settings': {'exceptions': {
@@ -599,6 +602,57 @@ class ContainersTest(BrowserTest):
         finally:
             self.browser.close_target(work)
             self.browser.close_target(default)
+
+    def stored_tabs(self):
+        """A tab outside containers, one in Work and one in a new temporary
+        container, each with a cookie and a localStorage item."""
+        default = self.browser.new_tab(self.url('/page'))
+        wait_for(lambda: default.eval('document.title') == 'page', what='the page')
+        tabs = {'default': default, 'work': self.new_tab_in('Work'),
+                'temporary': self.new_tab_in('New temporary container')}
+        for name, page in tabs.items():
+            self.set_cookie(page, name)
+            page.eval(f"localStorage.setItem('in', {json.dumps(name)})")
+        self.assertEqual({name: self.stored(page) for name, page in tabs.items()},
+                         {name: [f'in={name}', name] for name in tabs})
+        return tabs
+
+    def stored(self, page):
+        """The page's cookies and its localStorage item, as a new load has them."""
+        page.call('Page.navigate', url=self.url(f'/other?{time.monotonic_ns()}'))
+        wait_for(lambda: page.eval("document.title === 'other' && document.readyState"
+                                   " === 'complete'"), what='the page')
+        return page.eval("[document.cookie, localStorage.getItem('in')]")
+
+    def test_9g_delete_browsing_data(self):
+        tabs = self.stored_tabs()
+        # A site's Clear-Site-Data stays in its tab's container.
+        tabs['default'].call('Page.navigate', url=self.url('/clear'))
+        wait_for(lambda: tabs['default'].eval("location.pathname === '/clear' &&"
+                                              " document.readyState === 'complete'"),
+                 what='the page that clears its data')
+        self.assertEqual({name: self.stored(page) for name, page in tabs.items()},
+                         {'default': ['', None], 'work': ['in=work', 'work'],
+                          'temporary': ['in=temporary', 'temporary']})
+        self.browser.clear_browsing_data('browser.clear_data.cookies')
+        self.assertEqual({name: self.stored(page) for name, page in tabs.items()},
+                         {name: ['', None] for name in tabs})
+        for page in tabs.values():
+            self.browser.close_target(page)
+
+    def test_9h_delete_on_exit(self):
+        for page in self.page_tabs():
+            self.browser.close_target(page)
+        self.stored_tabs()
+        self.set_pref('browser.clear_data.cookies_on_exit', True)
+        self.browser.quit()
+        self.browser.start()
+        wait_for(lambda: len(self.page_tabs()) == 3, what='every tab to be restored')
+        for page in self.page_tabs():
+            page.call('Page.bringToFront')
+            self.assertEqual(self.cookie(page, timeout=60), '')
+            self.assertIsNone(page.eval("localStorage.getItem('in')"))
+        self.set_pref('browser.clear_data.cookies_on_exit', False)
 
 
 class ContainersStaleSessionStorageTest(BrowserTest):

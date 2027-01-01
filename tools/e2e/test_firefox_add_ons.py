@@ -12968,8 +12968,8 @@ class FirefoxSecurityInfoErrorTest(FirefoxSecurityInfoTest):
 
 class FirefoxBrowsingDataTest(FirefoxTest):
     """What Firefox's own tests of browsingData (dubna#405) don't check: form
-    data leaves the user's addresses alone, and the cache goes in the
-    containers too, whatever `since` says."""
+    data leaves the user's addresses alone, the cache goes in the containers
+    too, whatever `since` says, and a cookieStoreId clears that store alone."""
 
     # Helium saves no addresses by default.
     prefs = {'autofill': {'profile_enabled': True}}
@@ -12986,6 +12986,12 @@ class FirefoxBrowsingDataTest(FirefoxTest):
               });
             </script>"""),
         '/cached': (200, {'Content-Type': 'text/plain', 'Cache-Control': 'max-age=3600'}, b'x'),
+        # The title says whether localStorage had the item, and then it has.
+        '/storage': (200, {'Content-Type': 'text/html'}, b"""<!doctype html><title>page</title>
+            <script>
+            document.title = localStorage.getItem('item') ?? 'missing';
+            localStorage.setItem('item', 'stored');
+            </script>"""),
     }
 
     def test_remove_passwords(self):
@@ -13060,6 +13066,59 @@ class FirefoxBrowsingDataTest(FirefoxTest):
             }""", json.dumps(self.server.url('/'))))
         extension.startup()
         self.assertEqual(extension.await_message('states'), ['missing', 'cached', 'missing'])
+        extension.unload()
+
+    def test_stores(self):
+        """Without a cookieStoreId every store is cleared, with one only that
+        store: the default one too, and each container."""
+        extension = self.load_extension(
+            manifest={'permissions': ['browsingData', 'cookies', 'tabs', '<all_urls>']},
+            background=JS("""async function background(url) {
+              const stores = ["firefox-default", "firefox-container-1", "firefox-container-2"];
+              const visit = async cookieStoreId => {
+                const {id} = await browser.tabs.create({url, cookieStoreId});
+                let title;
+                do {
+                  await new Promise(resolve => setTimeout(resolve, 50));
+                  title = (await browser.tabs.get(id)).title;
+                } while (title !== "stored" && title !== "missing");
+                await browser.tabs.remove(id);
+                return title === "stored";
+              };
+              // The stores that keep their cookie, and their localStorage, after a removal.
+              const left = async (options, types) => {
+                for (const storeId of stores) {
+                  await visit(storeId);
+                  await browser.cookies.set({url, storeId, name: "a", value: "1"});
+                }
+                await browser.browsingData.remove(options, types);
+                const kept = {cookies: [], localStorage: []};
+                for (const storeId of stores) {
+                  if (await browser.cookies.get({url, storeId, name: "a"})) {
+                    kept.cookies.push(storeId);
+                  }
+                  if (await visit(storeId)) {
+                    kept.localStorage.push(storeId);
+                  }
+                }
+                return kept;
+              };
+              const both = {cookies: true, localStorage: true};
+              const results = [await left({}, both)];
+              for (const cookieStoreId of stores) {
+                results.push(await left({cookieStoreId}, both));
+              }
+              browser.test.sendMessage("left", results);
+              browser.test.sendMessage("hostnames",
+                                       await left({hostnames: ["127.0.0.1"]}, {cookies: true}));
+            }""", json.dumps(self.server.url('/storage'))))
+        extension.startup()
+        stores = ['firefox-default', 'firefox-container-1', 'firefox-container-2']
+        kept = [[]] + [[s for s in stores if s != cleared] for cleared in stores]
+        self.assertEqual(extension.await_message('left', timeout=60),
+                         [{'cookies': k, 'localStorage': k} for k in kept])
+        self.assertEqual(extension.await_message('hostnames'),
+                         {'cookies': [], 'localStorage': stores})
         extension.unload()
 
 
