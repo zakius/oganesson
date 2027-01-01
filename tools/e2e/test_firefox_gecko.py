@@ -17,6 +17,7 @@ import unittest
 import zlib
 
 from extension_test_utils import JS, FirefoxTest
+from firefox import head
 from harness import wait_for
 
 HTML = {'Content-Type': 'text/html'}
@@ -532,6 +533,43 @@ class ApiTest(GeckoTest):
             'hsl(120 100% 50%)': [0, 255, 0, 255], 'Red ': [255, 0, 0, 255],
             'oklch(50% 0.1 20)': [148, 74, 75, 255],
             **{c: f'Invalid badge background color: "{c}"' for c in ('ButtonText', '', 'nope')}})
+
+    def test_transparent_badge(self):
+        """A transparent colour hides the badge's text, or its background and
+        the gap around it, on the button."""
+        icon = (0, 0, 255)
+        extension = self.load_extension(
+            manifest={'browser_action': {'default_area': 'navbar'}, 'icons': {'32': 'icon.png'}},
+            files={'icon.png': png(32, bytes((*icon, 255)))},
+            background=JS("""() => {
+              browser.test.onMessage.addListener(async (background, text) => {
+                await browser.browserAction.setBadgeText({text: "88"});
+                await browser.browserAction.setBadgeBackgroundColor({color: background});
+                await browser.browserAction.setBadgeTextColor({color: text});
+                browser.test.sendMessage("set");
+              });
+            }"""))
+        extension.startup()
+
+        def button(background, text):
+            extension.send_message(background, text)
+            extension.await_message('set')
+            return head.action_button_state(self, {'icon.png': icon})
+
+        red = (255, 0, 0)
+        wait_for(lambda: button('red', 'lime')['badge_background'] == red, what='the red badge')
+        self.assertNotEqual(button('red', 'lime')['badge_text_color'], red)
+        hidden = button('red', 'transparent')
+        self.assertEqual(hidden['badge_background'], red)
+        # The text is there with the least alpha: 1 of 255.
+        self.assertGreaterEqual(hidden['badge_text_color'], (254, 0, 0))
+        wait_for(lambda: not button('transparent', 'lime')['badge'], what='no background')
+        left, top = (head.action_button(self).bounds[side] for side in 'xy')
+        pixels = head.screen_pixels(self, left, top, 28, 28)
+        self.assertEqual(pixels[13][20], icon)
+        self.assertTrue(any(g > 200 and r < 100 and b < 100 for row in pixels for r, g, b in row),
+                        'the text shows')
+        extension.unload()
 
     def test_answers_without_functions(self):
         """Group Speed Dial answers its content script with objects that have functions."""
