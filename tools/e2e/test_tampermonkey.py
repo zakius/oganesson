@@ -115,5 +115,5 @@ class TampermonkeyTest(BrowserTest):
                                      "&& document.body.innerText.includes('Marks the page')"),
                  what='the saved script in the dashboard')
         page = self.browser.new_tab(self.server.url('/'))
-        wait_for(lambda: page.eval('document.documentElement.dataset.userscript') == 'ran',
+        wait_for(lambda: page.eval('document.documentElement?.dataset.userscript') == 'ran',
                  what='the saved script to run')

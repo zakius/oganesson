@@ -12,6 +12,7 @@ What a test expects of a value that both browsers have is what Firefox 162
 gives, run on the same page.
 """
 
+import json
 import unittest
 
 from extension_test_utils import JS, FirefoxTest
@@ -304,6 +305,107 @@ var read = code => {
             page.eval('dispatchEvent(new Event("go")); 0')
             extension.await_message('done')
             self.assertEqual(page.eval('leaks()'), [])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_worlds_of_one_add_on(self):
+        """An api_script and two user scripts can't read what the others gave
+        the page, and a frame's objects are the same through either way."""
+        denied = 'threw Error: Permission denied to access property "a"'
+        read = '''
+const page = window.wrappedJSObject;
+const read = name => {
+  try {
+    return String(page[name].a);
+  } catch (error) {
+    return `threw ${error}`;
+  }
+};
+const results = name => { document.documentElement.dataset[name] =
+  JSON.stringify(["ofApi", "ofFirst", "ofSecond"].map(read)); };
+'''
+        extension = self.load_extension(
+            manifest={'permissions': MATCHES, 'user_scripts': {'api_script': 'api.js'}},
+            background=JS('''async () => {
+  for (const file of ["first.js", "second.js"]) {
+    await browser.userScripts.register({js: [{file}], matches: ["http://example.com/*"],
+                                        runAt: "document_end"});
+  }
+  browser.test.sendMessage("registered");
+}'''),
+            files={
+                'api.js': read + '''page.ofApi = {a: 1};
+addEventListener("go", () => results("api"));
+browser.userScripts.onBeforeScript.addListener(() => {});''',
+                'first.js': read + '''page.ofFirst = {a: 2};
+addEventListener("go", () => {
+  results("first");
+  document.documentElement.dataset.frame = [
+    frames[0].wrappedJSObject === page.frames[0],
+    frames[0].document.body.wrappedJSObject === page.frames[0].document.body,
+    frames[0].HTMLElement.wrappedJSObject === page.frames[0].HTMLElement].join();
+});''',
+                'second.js': read + '''page.ofSecond = {a: 3};
+addEventListener("go", () => results("second"));''',
+            })
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab('http://example.com/page')
+        try:
+            page.eval('''new Promise(resolve => {
+  const frame = document.createElement("iframe");
+  frame.src = "/empty";
+  frame.onload = resolve;
+  document.body.append(frame);
+}).then(() => { dispatchEvent(new Event("go")); })''')
+            for index, name in enumerate(('api', 'first', 'second')):
+                expected = [denied] * 3
+                expected[index] = str(index + 1)
+                self.assertEqual(
+                    json.loads(page.eval(f'document.documentElement.dataset.{name}')), expected, name)
+            self.assertEqual(page.eval('document.documentElement.dataset.frame'), 'true,true,true')
+            self.assertEqual(page.eval('leaks()'), [])
+        finally:
+            self.browser.close_target(page)
+            extension.unload()
+
+    def test_manifest_v3_user_script_and_content_script(self):
+        """Neither finds the other's functions on the call stack when one calls
+        the other through the page."""
+        gecko_id = '@manifest-v3-call-stack'
+        grant_user_scripts(self, gecko_id)
+        spy = '''
+exportFunction(function spy() {
+  let found = [spy.caller];
+  const {prepareStackTrace} = Error;
+  Error.prepareStackTrace = (error, calls) => calls.map(call => call.getFunction());
+  found.push(...new Error().stack.slice(1));
+  Error.prepareStackTrace = prepareStackTrace;
+  document.documentElement.dataset.%s = found.filter(Boolean).length;
+}, window, {defineAs: "%s"});
+function call(secret) { window.wrappedJSObject.%s(); }
+addEventListener("go", () => call(globalThis.browser ?? "secret"));'''
+        extension = self.load_extension(
+            manifest={'manifest_version': 3, 'host_permissions': MATCHES,
+                      'browser_specific_settings': {'gecko': {'id': gecko_id}},
+                      'optional_permissions': ['userScripts'],
+                      'content_scripts': [{'matches': MATCHES, 'js': ['content.js'],
+                                           'run_at': 'document_end'}]},
+            background=JS('''async () => {
+  await browser.userScripts.register([{id: "script", js: [{file: "user.js"}],
+                                       matches: ["http://example.com/*"], runAt: "document_end"}]);
+  browser.test.sendMessage("registered");
+}'''),
+            files={'user.js': spy % ('user', 'spyOfUser', 'spyOfContent'),
+                   'content.js': spy % ('content', 'spyOfContent', 'spyOfUser')})
+        extension.startup()
+        extension.await_message('registered')
+        page = self.open_tab('http://example.com/page')
+        try:
+            page.eval('dispatchEvent(new Event("go")); 0')
+            self.assertEqual(page.eval('[document.documentElement.dataset.user, '
+                                       'document.documentElement.dataset.content].join()'), '0,0')
         finally:
             self.browser.close_target(page)
             extension.unload()
