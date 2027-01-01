@@ -1,0 +1,522 @@
+"""What a Firefox add-on finds in Firefox outside the WebExtensions APIs, and
+what Firefox's APIs do that its own tests don't check: Gecko's members of the DOM
+(dubna#524) and of CSS (#529), a request without cookies (#526), the clipboard without focus
+(#527), the new tab page's address (#528), a tab's icon (#531), and how often
+storage.sync may be written (#533). The corpus scan of 2027-01-01 found them.
+
+Every expected value is what Firefox 162 gives for the same page and add-on,
+but for the sizes that depend on the window.
+"""
+
+import base64
+import json
+import struct
+import unittest
+import zlib
+
+from extension_test_utils import JS, FirefoxTest
+from harness import wait_for
+
+HTML = {'Content-Type': 'text/html'}
+MATCHES = ['http://example.com/*']
+
+
+def png(size, pixel=b'\xff\0\0\xff'):
+    def chunk(kind, data):
+        return (struct.pack('>I', len(data)) + kind + data
+                + struct.pack('>I', zlib.crc32(kind + data)))
+    row = b'\0' + pixel * size
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(row * size)) + chunk(b'IEND', b''))
+
+
+PAGE = b"""<!DOCTYPE html><html><head><link rel="icon" href="/icon.png"><style>
+  body { margin: 0; width: 3000px; height: 3000px; }
+  .box { width: 100px; height: 100px; overflow: auto; scrollbar-width: none; }
+  .box div { width: 300px; height: 500px; }
+</style></head><body>
+<div id="box" class="box"><div></div></div>
+<div id="visible" class="box" style="overflow: visible"><div></div></div>
+<div id="hidden" class="box" style="overflow: hidden"><div style="height: 500.6px"></div></div>
+<div id="rtl" class="box" dir="rtl"><div></div></div>
+<p id="p">Some <b>text</b></p>
+<div id="open"></div><div id="closed"></div>
+<script>
+  // The page clicks inside its shadow roots when it gets `hit`.
+  for (const mode of ["open", "closed"]) {
+    const host = document.getElementById(mode);
+    const root = host.attachShadow({mode});
+    root.innerHTML = '<i id="in">In</i>';
+    host.addEventListener("hit", () => root.firstChild.click());
+  }
+</script></body></html>"""
+
+
+class GeckoTest(FirefoxTest):
+    hosts = ('example.com',)
+
+    def setUp(self):
+        super().setUp()
+        self.cookies = []
+
+        def xhr(headers):
+            self.cookies.append(headers.get('Cookie', ''))
+            return 200, {'Content-Type': 'text/plain',
+                         'Access-Control-Allow-Origin': 'http://example.com',
+                         'Access-Control-Allow-Credentials': 'true'}, b'x'
+        self.server.routes.update({
+            '/page.html': (200, {**HTML, 'Set-Cookie': 'a=1'}, PAGE),
+            '/icon.png': (200, {'Content-Type': 'image/png'}, png(32)),
+            '/xhr': xhr,
+        })
+
+    def content_script(self, script):
+        """What the function `script` returns in a content script of the page."""
+        extension = self.load_extension(
+            manifest={'permissions': MATCHES,
+                      'content_scripts': [{'matches': MATCHES, 'js': ['content.js']}]},
+            files={'content.js': f'''(async () => {{
+              browser.test.sendMessage("result", await ({script})());
+            }})()'''})
+        extension.startup()
+        page = self.open_tab('http://example.com/page.html')
+        result = extension.await_message('result')
+        extension.unload()
+        self.browser.close_target(page)
+        return result
+
+
+class DomTest(GeckoTest):
+
+    def test_scroll_max(self):
+        result = self.content_script(r'''() => {
+          const max = e => [e.scrollTopMax, e.scrollLeftMax];
+          const boxes = ["box", "visible", "hidden", "rtl", "p"].map(
+            id => max(document.getElementById(id)));
+          // 400.6 in Firefox. Chromium scrolls by whole pixels.
+          const hidden = document.getElementById("hidden");
+          hidden.scrollTop = 1e6;
+          const reached = hidden.scrollTop === hidden.scrollTopMax;
+          const html = document.documentElement;
+          scrollTo(1e6, 1e6);
+          const thrown = f => { try { f(); } catch (e) { return e.name; } };
+          const page = [scrollMaxX === Math.round(scrollX), scrollMaxY === Math.round(scrollY),
+                        scrollMaxY > 0, html.scrollTopMax === scrollMaxY,
+                        html.scrollLeftMax === scrollMaxX];
+          const fixed = thrown(() => { "use strict"; html.scrollTopMax = 1; });
+          const wrong = thrown(() => Object.getOwnPropertyDescriptor(Element.prototype, "scrollTopMax")
+                                           .get.call({}));
+          window.scrollMaxY = 1;
+          return {boxes, reached, page, fixed, wrong, replaced: scrollMaxY,
+                  body: max(document.body), detached: max(document.createElement("div")),
+                  screen: [typeof mozInnerScreenX, mozInnerScreenY >= screenY]};
+        }''')
+        self.assertEqual(result, {
+            'boxes': [[400, 200], [0, 0], [401, 200], [400, 0], [0, 0]],
+            'reached': True,
+            'page': [True] * 5, 'fixed': 'TypeError', 'wrong': 'TypeError', 'replaced': 1,
+            'body': [0, 0], 'detached': [0, 0], 'screen': ['number', True]})
+
+    def test_original_target(self):
+        result = self.content_script(r'''() => {
+          const name = n => n === null ? null : n === window ? "window" : n.id || n.nodeName;
+          const seen = [];
+          const record = e => seen.push([name(e.target), name(e.originalTarget),
+                                         name(e.explicitOriginalTarget)]);
+          for (const type of ["click", "x"]) {
+            addEventListener(type, record);
+          }
+          const fresh = new Event("x");
+          seen.push([fresh.originalTarget, fresh.explicitOriginalTarget]);
+          document.querySelector("b").click();
+          for (const id of ["open", "closed"]) {
+            document.getElementById(id).dispatchEvent(new Event("hit"));
+          }
+          document.querySelector("b").firstChild.dispatchEvent(new Event("x", {bubbles: true}));
+          window.dispatchEvent(fresh);
+          return seen;
+        }''')
+        self.assertEqual(result, [
+            [None, None], ['B', 'B', 'B'], ['open', 'in', 'open'], ['closed', 'in', 'closed'],
+            ['#text', '#text', '#text'], ['window', 'window', 'window']])
+
+    def test_original_target_inside_a_control(self):
+        """The browser's own parts of an element aren't the add-on's to see."""
+        result = self.content_script(r'''() => new Promise(resolve => {
+          const input = document.createElement("input");
+          document.body.prepend(input);
+          input.addEventListener("focus", e => resolve(e.originalTarget === input));
+          input.focus();
+        })''')
+        self.assertIs(result, True)
+
+    def test_key_codes(self):
+        result = self.content_script(r'''() => {
+          const event = new KeyboardEvent("keydown", {keyCode: 13});
+          const {writable, enumerable, configurable} =
+            Object.getOwnPropertyDescriptor(KeyboardEvent, "DOM_VK_RETURN");
+          return [event.keyCode === event.DOM_VK_RETURN, KeyboardEvent.DOM_VK_ESCAPE,
+                  KeyboardEvent.DOM_VK_A, KeyboardEvent.DOM_VK_F12, KeyboardEvent.DOM_VK_DELETE,
+                  writable, enumerable, configurable];
+        }''')
+        self.assertEqual(result, [True, 27, 65, 123, 46, False, True, False])
+
+    def test_anonymous_request(self):
+        result = self.content_script(r'''async () => {
+          for (const options of [undefined, {mozAnon: true}, {mozAnon: false}, {mozSystem: true}]) {
+            const request = new XMLHttpRequest(options);
+            request.open("GET", "http://example.com/xhr");
+            await new Promise(resolve => { request.onloadend = resolve; request.send(); });
+          }
+        }''')
+        self.assertIsNone(result)
+        self.assertEqual(self.cookies, ['a=1', '', 'a=1', ''])
+
+    def test_page_has_none(self):
+        """The page's own objects have none of it."""
+        page = self.open_tab('http://example.com/page.html')
+        self.assertEqual(page.eval(r'''(async () => {
+          const request = new XMLHttpRequest({mozAnon: true});
+          request.open("GET", "/xhr");
+          await new Promise(resolve => { request.onloadend = resolve; request.send(); });
+          return ["scrollTopMax" in document.body, "scrollMaxY" in window,
+                  "mozInnerScreenX" in window, "originalTarget" in Event.prototype,
+                  "DOM_VK_RETURN" in KeyboardEvent];
+        })()'''), [False] * 5)
+        self.assertEqual(self.cookies, ['a=1'])
+        self.browser.close_target(page)
+
+
+class CssTest(GeckoTest):
+    """Gecko's own names in CSS (dubna#529). A name that Blink has a counterpart
+    for reads back as that, where Firefox keeps some of its own."""
+
+    SUPPORTS = r'''[
+      ["-moz-appearance", "none"], ["-moz-user-select", "none"], ["-moz-tab-size", "4"],
+      ["-moz-box-sizing", "border-box"], ["-moz-margin-start", "1px"], ["-moz-text-size-adjust", "none"],
+      ["width", "-moz-available"], ["width", "-moz-fit-content"], ["cursor", "-moz-grab"],
+      ["cursor", "url(a.png), -moz-zoom-in"], ["color", "-moz-fieldText"], ["color", "-moz-dialog"],
+      ["background-image", "-moz-linear-gradient(top, red, blue)"],
+      ["image-rendering", "-moz-crisp-edges"], ["text-align", "-moz-center"],
+    ].map(([name, value]) => CSS.supports(name, value) && CSS.supports(`(${name}: ${value})`))'''
+    REFUSED = r'''[
+      ["-moz-osx-font-smoothing", "grayscale"], ["-moz-border-radius", "1px"], ["display", "-moz-box"],
+      ["color", "-moz-sidebar"], ["-moz-column-count", "2"],
+    ].map(([name, value]) => CSS.supports(name, value))'''
+
+    def test_own_page(self):
+        extension = self.load_extension(
+            manifest={},
+            files={'page.html': '''<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="page.css"><style>
+  #inline { -moz-appearance: none; }
+  #variable { --color: -moz-dialog; background-color: var(--color); }
+</style></head><body>
+<input type="checkbox" id="linked"><input type="checkbox" id="inline"><p id="variable">A</p>
+<p id="attribute" style="cursor: -moz-grab; width: 50px">B</p><p id="script">C</p>
+<div style="width: 300px"><p id="available">D</p></div>
+<button id="focus">E</button>
+</body></html>''', 'page.css': '''
+/* -moz-grab */
+#linked { -moz-appearance: none; }
+#linked::before { content: "-moz-grab"; }
+#script { -moz-user-select: none; }
+#available { display: inline-block; width: -moz-available; }
+button:-moz-focusring, ::-moz-selection { color: rgb(1, 2, 3); }
+@-moz-keyframes fade { from { opacity: 0; } }
+@supports (-moz-appearance: none) { #focus { -moz-animation: fade 1s; } }
+.-moz-none { color: rgb(4, 5, 6); }
+'''})
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        self.assertEqual(page.eval(self.SUPPORTS), [True] * 15)
+        self.assertEqual(page.eval(self.REFUSED), [False] * 5)
+        self.assertEqual(page.eval(r'''(() => {
+          const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
+          const script = document.getElementById("script").style;
+          script.cursor = "-moz-grabbing";
+          script.setProperty("-moz-tab-size", "3");
+          document.getElementById("variable").style.cssText = "color: -moz-fieldText";
+          return [style("linked").appearance, style("inline").appearance,
+                  style("linked", "::before").content, style("variable").backgroundColor,
+                  style("attribute").cursor, style("script").userSelect, style("script").cursor,
+                  script.getPropertyValue("-moz-tab-size"), style("available").width,
+                  style("focus").animationName,
+                  document.getElementById("variable").style.color,
+                  [...document.styleSheets[0].cssRules].length,
+                  document.styleSheets[0].cssRules[7].selectorText,
+                  document.styleSheets[0].cssRules[document.styleSheets[0].insertRule(
+                      "::-moz-selection { color: red }", 8)].selectorText];
+        })()'''), ['none', 'none', '"-moz-grab"', 'rgb(240, 240, 240)', 'grab', 'none', 'grabbing',
+                     '3', '300px', 'fade', 'fieldtext', 8, '.-moz-none', '::selection'])
+        extension.unload()
+
+    def test_injected_sheet(self):
+        """A content script's sheet has the names, and the page's own hasn't."""
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': MATCHES, 'css': ['content.css'],
+                                           'run_at': 'document_start'}]},
+            files={'content.css': '#p { cursor: -moz-grab; } #box { cursor: -moz-zoom-in; }'})
+        extension.startup()
+        page = self.open_tab('http://example.com/page.html')
+        self.assertEqual(page.eval(self.SUPPORTS), [False] * 15)
+        # A page doesn't learn that an add-on is installed by taking its address.
+        for scheme in ('chrome-extension', 'moz-extension'):
+            self.assertEqual(page.eval(f'''(() => {{
+              const base = document.head.appendChild(document.createElement("base"));
+              base.href = "{scheme}://{extension.id}/";
+              const probe = document.createElement("p");
+              probe.style.cssText = "-moz-user-select: none";
+              const found = [{self.SUPPORTS}.some(Boolean), probe.style.length];
+              base.remove();
+              return found;
+            }})()'''), [False, 0])
+        self.assertEqual(page.eval(r'''(() => {
+          const sheet = document.head.appendChild(document.createElement("style"));
+          sheet.textContent = "b { cursor: -moz-grab; -moz-user-select: none; }";
+          const b = document.querySelector("b");
+          b.style.cursor = "-moz-grab";
+          return [...["#p", "#box"].map(name => getComputedStyle(document.querySelector(name)).cursor),
+                  getComputedStyle(b).userSelect, b.style.cursor, sheet.sheet.cssRules[0].style.length];
+        })()'''), ['grab', 'zoom-in', 'auto', '', 0])
+        extension.unload()
+
+
+class ApiTest(GeckoTest):
+
+    def background(self, script, permissions):
+        """What the function `script` returns in the add-on's background page."""
+        extension = self.load_extension(
+            manifest={'permissions': permissions},
+            background=f'''(async () => {{
+              browser.test.sendMessage("result", await ({script})());
+            }})()''')
+        extension.startup()
+        result = extension.await_message('result')
+        extension.unload()
+        return result
+
+    CLIPBOARD = r'''async () => {
+      const tried = async f => { try { return await f(); } catch (e) { return e.name; } };
+      const image = new Blob([Uint8Array.from(atob("%s"), c => c.charCodeAt(0))],
+                             {type: "image/png"});
+      return [
+        document.hasFocus(),
+        await tried(() => navigator.clipboard.writeText("from the background")),
+        await tried(() => navigator.clipboard.readText()),
+        await tried(() => navigator.clipboard.write([new ClipboardItem({"image/png": image})])),
+        await tried(async () => (await navigator.clipboard.read())[0].types),
+      ];
+    }''' % base64.b64encode(png(2)).decode()
+
+    def test_clipboard_without_focus(self):
+        page = self.open_tab('http://example.com/page.html')
+        self.assertEqual(
+            self.background(self.CLIPBOARD, ['clipboardRead', 'clipboardWrite']),
+            [False, None, 'from the background', None, ['image/png']])
+        self.assertEqual(
+            self.background(self.CLIPBOARD, ['clipboardWrite']),
+            [False, None, 'NotAllowedError', None, 'NotAllowedError'])
+        self.assertEqual(self.background(self.CLIPBOARD, []), [False] + ['NotAllowedError'] * 4)
+        self.browser.close_target(page)
+
+    def test_rules_before_the_page_s_first_script(self):
+        """NoScript's way to a page's rules (dubna#525): a synchronous request at
+        document_start, which the background answers with a redirect to data:."""
+        self.server.routes['/first.html'] = (
+            200, HTML,
+            b'<!DOCTYPE html><script>document.title = `${document.documentElement.dataset.rules}`;</script>')
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', '<all_urls>'],
+                      'content_scripts': [{'matches': MATCHES, 'js': ['content.js'],
+                                           'run_at': 'document_start'}]},
+            background=JS(r'''() => {
+              const asked = new Map();
+              const question = id => {
+                if (!asked.has(id)) {
+                  asked.set(id, Promise.withResolvers());
+                }
+                return asked.get(id);
+              };
+              browser.runtime.onMessage.addListener(({id, url}) => {
+                setTimeout(() => question(id).resolve({rules: url.split("?")[1]}), 20);
+              });
+              browser.webRequest.onBeforeRequest.addListener(async ({url}) => {
+                const rules = await question(new URL(url).searchParams.get("id")).promise;
+                return {redirectUrl: `data:application/json,${encodeURIComponent(JSON.stringify(rules))}`};
+              }, {urls: ["https://[ff00::]/*"], types: ["xmlhttprequest"]}, ["blocking"]);
+            }'''),
+            files={'content.js': r'''(() => {
+              const id = crypto.getRandomValues(new Uint32Array(1))[0];
+              browser.runtime.sendMessage({id: `${id}`, url: location.href});
+              const request = new XMLHttpRequest();
+              request.open("GET", `https://[ff00::]/rules.json?id=${id}`, false);
+              request.send();
+              document.documentElement.dataset.rules = JSON.parse(request.responseText).rules;
+            })()'''})
+        extension.startup()
+        titles = []
+        for i in range(20):
+            page = self.open_tab(f'http://example.com/first.html?{i}')
+            titles.append(page.eval('document.title'))
+            self.browser.close_target(page)
+        self.assertEqual(titles, [str(i) for i in range(20)])
+        extension.unload()
+
+    def test_window_chrome_for_gnome_shell(self):
+        """GNOME Shell integration gives its site chrome.runtime.sendMessage()
+        only if window.chrome is undefined (dubna#532)."""
+        add_on = {
+            'manifest': {'permissions': ['storage'],
+                         'browser_specific_settings': {'gecko': {'id': 'chrome-gnome-shell@gnome.org'}},
+                         'content_scripts': [{'matches': MATCHES, 'js': ['bridge.js', 'content.js']}]},
+            'background': """
+              browser.runtime.onMessage.addListener(async message => `got ${message}`);""",
+            'files': {
+                'bridge.js': """
+                  if (!window.chrome) {
+                    window.wrappedJSObject.chrome = cloneInto({
+                      send: message => chrome.runtime.sendMessage(message).then(
+                        answer => window.postMessage(answer, "*")),
+                    }, window, {cloneFunctions: true});
+                  }""",
+                'content.js': """
+                  browser.test.sendMessage("result", [
+                    typeof window.chrome, typeof window.browser, chrome === browser,
+                    typeof chrome.storage.local.get]);"""}}
+        extension = self.load_extension(**add_on)
+        extension.startup()
+        page = self.open_tab('http://example.com/page.html')
+        self.assertEqual(extension.await_message('result'),
+                         ['undefined', 'undefined', True, 'function'])
+        self.assertEqual(page.eval("""new Promise(resolve => {
+          addEventListener("message", event => resolve(event.data));
+          chrome.send("this");
+        })"""), 'got this')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_own_files_in_web_request(self):
+        """NoScript answers no request before its own scripts have loaded
+        (dubna#525): <all_urls> has no extension's files, and only a filter
+        with the add-on's own address does."""
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', 'webRequestBlocking', '<all_urls>']},
+            files={'own.js': 'globalThis.loaded = true;'},
+            background=JS(r'''async () => {
+              const seen = [];
+              browser.webRequest.onBeforeRequest.addListener(
+                () => new Promise(() => {}), {urls: ["<all_urls>"]}, ["blocking"]);
+              browser.webRequest.onBeforeRequest.addListener(
+                ({url}) => { seen.push(url === browser.runtime.getURL("own.js")); },
+                {urls: [browser.runtime.getURL("*")]}, ["blocking"]);
+              const script = document.createElement("script");
+              script.src = "own.js";
+              await new Promise(resolve => {
+                script.onload = resolve;
+                document.head.append(script);
+              });
+              const text = await (await fetch("own.js")).text();
+              browser.test.sendMessage("result", [loaded, text.length > 0, seen]);
+            }'''))
+        extension.startup()
+        self.assertEqual(extension.await_message('result'), [True, True, [True, True]])
+        extension.unload()
+
+    def test_link_handlers(self):
+        """A link of a web page opens the add-on's handler, which no page may
+        open itself. One handler that the browser can't have doesn't keep the
+        add-on from loading, and its page's address can be translated."""
+        extension = self.load_extension(
+            manifest={'default_locale': 'en',
+                      'protocol_handlers': [
+                          {'protocol': 'ext+made', 'name': 'made', 'uriTemplate': '__MSG_page__?url=%s'},
+                          {'protocol': 'gopher', 'name': 'gopher', 'uriTemplate': 'handler.html?url=%s'},
+                          {'protocol': 'ext+none', 'name': 'none', 'uriTemplate': 'handler.html'}]},
+            files={'_locales/en/messages.json': '{"page": {"message": "handler.html"}}',
+                   'handler.html': '<!DOCTYPE html><script src="handler.js"></script>',
+                   'handler.js': 'browser.test.sendMessage("handled", location.search);'})
+        extension.startup()
+        address = f'chrome-extension://{extension.id}/handler.html?url=x'
+        page = self.open_tab('http://example.com/page.html')
+        page.eval(f'location.href = {json.dumps(address)}')
+        wait_for(lambda: 'ERR_BLOCKED_BY_CLIENT' in page.eval('document.body?.innerText ?? ""'),
+                 what='the handler to be refused to the page')
+        self.browser.close_target(page)
+
+        page = self.open_tab('http://example.com/page.html')
+        page.eval('location.href = "ext+made:thing"')
+
+        self.allow_until_message(extension, 'handled')
+        self.assertEqual(extension.await_message('handled'), '?url=ext%2Bmade%3Athing')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_storage_sync_writes(self):
+        self.assertEqual(self.background(r'''async () => {
+          for (let i = 0; i < 300; i++) {
+            await browser.storage.sync.set({i});
+          }
+          return browser.storage.sync.get();
+        }''', ['storage']), {'i': 299})
+
+    def test_tab_icon(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS(r'''() => {
+              browser.tabs.onUpdated.addListener((id, {favIconUrl}) => {
+                if (favIconUrl) {
+                  browser.test.sendMessage("icon", [id, favIconUrl]);
+                }
+              });
+              browser.test.onMessage.addListener(async id => {
+                const image = new Image();
+                image.src = (await browser.tabs.get(id)).favIconUrl;
+                await image.decode();
+                browser.test.sendMessage("tab", [image.src, image.width]);
+              });
+            }'''))
+        extension.startup()
+        page = self.open_tab('http://example.com/page.html')
+        tab, icon = extension.await_message('icon')
+        self.assertTrue(icon.startswith('data:image/png;base64,'), icon[:80])
+        extension.send_message(tab)
+        src, width = extension.await_message('tab')
+        self.assertEqual(src, icon)
+        self.assertGreaterEqual(width, 16)
+
+        # Another picture behind the same address.
+        self.server.routes['/icon.png'] = (200, {'Content-Type': 'image/png'}, png(32, b'\0\0\xff\xff'))
+        page.eval("location.reload()")
+        # First the icon that the browser kept, then the new one.
+        while extension.await_message('icon') == [tab, icon]:
+            pass
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_new_tab_address(self):
+        """One address in every API, so that an add-on can compare them."""
+        result = self.background(r'''async () => {
+          const seen = {};
+          const load = new Promise(resolve => {
+            browser.webNavigation.onCompleted.addListener(({tabId, url, frameId}) => {
+              if (!frameId) {
+                resolve([tabId, url]);
+              }
+            });
+          });
+          const {id} = await browser.tabs.create({});
+          const [loaded, address] = await load;
+          const tab = await browser.tabs.get(id);
+          const [frame] = await browser.webNavigation.getAllFrames({tabId: id});
+          const refused = await browser.tabs.update(id, {url: "about:newtab"}).then(
+            () => null, error => error.message);
+          await browser.tabs.remove(id);
+          return [loaded === id, address, tab.url, frame.url, refused];
+        }''', ['tabs', 'webNavigation'])
+        self.assertEqual(result, [True, 'about:newtab', 'about:newtab', 'about:newtab',
+                                  'Illegal URL: about:newtab'])
+
+
+if __name__ == '__main__':
+    unittest.main()

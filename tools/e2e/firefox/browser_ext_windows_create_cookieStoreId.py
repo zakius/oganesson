@@ -3,8 +3,8 @@ browser/components/extensions/test/browser/browser_ext_windows_create_cookieStor
 
 The add-ons' code is Firefox's, as it is, but for the new tab page.
 Firefox's first container, firefox-container-1, is Personal here too. The
-page a new window opens without a URL, Firefox's about:home, is this browser's new tab page,
-which webNavigation reports as chrome://new-tab-page/.
+page a new window opens without a URL, Firefox's about:home, is this browser's
+new tab page, about:newtab.
 
 Firefox's permanent private browsing (the pref
 browser.privatebrowsing.autostart) is the policy that forces private windows
@@ -138,7 +138,7 @@ VALID_BACKGROUND = r'''async function background(testCases) {
         // TODO: Remove this when bug 1418655 and bug 1397667 are fixed.
         let expectedUrl = Array.isArray(createParams.url)
           ? createParams.url[i]
-          : createParams.url || "chrome://new-tab-page/";
+          : createParams.url || "about:newtab";
         await awaitTabReady(win.tabs[i].id, expectedUrl);
 
         let result = await executeScriptAndGetResult(win.tabs[i].id);

@@ -12,7 +12,7 @@ from firefox.head_page_overrides import page_overrides
 
 class SettingsTest(FirefoxTest):
     def install(self):
-        self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
+        self.assertEqual(page_overrides(self), ['about:newtab', 'about:newtab'])
         extension = self.load_extension(
             use_addon_manager='permanent',
             manifest={
@@ -42,7 +42,7 @@ class MissingAddonTest(SettingsTest):
         self.extensions.remove(extension)
         self.permanent.remove(extension.folder)
         self.restart_from_profile()
-        self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
+        self.assertEqual(page_overrides(self), ['about:newtab', 'about:newtab'])
 
 
 class DisabledAddonTest(SettingsTest):
@@ -51,7 +51,7 @@ class DisabledAddonTest(SettingsTest):
         self.restart_from_profile()
         extension.set_enabled(False)
         self.restart_from_profile()
-        self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
+        self.assertEqual(page_overrides(self), ['about:newtab', 'about:newtab'])
         self.restart_from_profile()
         extension.set_enabled(True)
         self.restart_from_profile()
@@ -59,4 +59,4 @@ class DisabledAddonTest(SettingsTest):
         self.restart_from_profile()
         extension.unload()
         self.restart_from_profile()
-        self.assertEqual(page_overrides(self), ['about:newtab', 'chrome://newtab/'])
+        self.assertEqual(page_overrides(self), ['about:newtab', 'about:newtab'])
