@@ -2,11 +2,13 @@
 toolkit/components/extensions/test/xpcshell/test_ext_contentscript_csp.js.
 
 The content scripts' functions are Firefox's, as they are. Left out:
-- Each case that uses the page's own fetch, eval, Function or WebSocket
-  through `content`, window.eval or window.wrappedJSObject (dubna#100), with
-  the reports of the page's CSP.
+- Each case that uses the page's own eval or Function through window.eval or
+  window.wrappedJSObject (dubna#100).
+- The reports of the page's CSP.
 - That upgrade-insecure-requests of the page leaves a Manifest V2 content
   script's fetch and WebSocket alone: Chromium upgrades them in every version.
+
+A blocked content.fetch rejects with Chromium's text.
 
 The add-on that sees the WebSocket's request doesn't cancel it: Chromium gives
 webRequestBlocking to no Manifest V3 add-on. The connection fails by itself.
@@ -147,6 +149,11 @@ class ContentScriptCspTest(FirefoxTest):
     def test_fetch_uses_extension_csp(self):
         self.run_csp_test(f"{DEFAULT_CSP} connect-src 'none';", TEST_FETCH, True, data={'url': IMAGE})
 
+    def test_content_fetch_uses_page_csp(self):
+        script = TEST_FETCH.replace('NetworkError when attempting to fetch resource.', 'Failed to fetch')
+        self.run_csp_test(f"{DEFAULT_CSP} connect-src 'none';", script, False,
+                          data={'content': True, 'url': IMAGE})
+
     def test_eval_allowed_by_v2_csp(self):
         self.run_csp_test("script-src 'self' 'unsafe-eval';", TEST_EVAL, True)
 
@@ -164,6 +171,15 @@ class ContentScriptCspTest(FirefoxTest):
     def test_remote_script_fails_in_v3(self):
         self.run_csp_test('script-src http://example.com:*;', TEST_SCRIPT_TAG, False, version=3,
                           data={'url': SCRIPT})
+
+    def test_content_web_socket_upgraded(self):
+        self.run_csp_test('upgrade-insecure-requests;', TEST_WEB_SOCKET_UPGRADED, 'wss:',
+                          data={'content': True, 'url': 'ws://example.com/ws_dummy'},
+                          background=WEB_SOCKET_LISTENER)
+
+    def test_content_http_request_upgraded(self):
+        self.run_csp_test('upgrade-insecure-requests;', TEST_HTTP_REQUEST_UPGRADED, 'https:',
+                          data={'content': True, 'url': 'http://example.com/plain.html'})
 
     def test_web_socket_upgraded_in_v3(self):
         self.run_csp_test('upgrade-insecure-requests;', TEST_WEB_SOCKET_UPGRADED, 'wss:', version=3,
