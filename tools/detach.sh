@@ -11,9 +11,13 @@
 set -euo pipefail
 
 ended() { tail -n 1 "$1" 2>/dev/null | grep -q '^EXIT '; }
-# The job's process group still has a member. A stale pid file can't match a
+# The job's process group still has a member. A zombie doesn't count: it has
+# ended, and its new parent may never collect it. A stale pid file can't match a
 # stranger's group for long: the job's own LOG ends in EXIT once it is gone.
-running() { kill -0 -- -"$(cat "$1.pid")" 2>/dev/null; }
+running() {
+    ps -eo pgid=,stat= | awk -v group="$(cat "$1.pid")" \
+        '$1 == group && $2 !~ /^Z/ { found = 1 } END { exit !found }'
+}
 
 case "${1:-}" in
 --wait)

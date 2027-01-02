@@ -12,6 +12,9 @@ from firefox.head_contentscript import DUMMY, start_with_error_reports
 
 
 class ContextIsolationTest(FirefoxTest):
+    # The bundled uBlock Origin restarts itself at first, which drops the pages
+    # kept for Back.
+    wait_ubo = True
     hosts = ('example.com', 'example.org')
     routes = {
         '/dummy': DUMMY,
