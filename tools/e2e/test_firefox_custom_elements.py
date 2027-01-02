@@ -175,6 +175,60 @@ class CustomElementsTest(FirefoxTest):
             'functions': [function] * 3, 'extend': 'undefined', 'name': None,
             'twice': 'NotSupportedError', 'upgrade': 'undefined'})
 
+    def test_internals(self):
+        """An element's internals, with its closed shadow root, are the
+        script's alone. The page's own elements are as ever."""
+        result, page = self.run_in_page('''
+            let internals;
+            class FormElement extends HTMLElement {
+              static formAssociated = true;
+              constructor() {
+                super();
+                this.attachShadow({mode: "closed"}).textContent = "hidden";
+              }
+              connectedCallback() {
+                internals ??= this.attachInternals();
+                internals.setFormValue("value");
+              }
+              formResetCallback() { browser.test.sendMessage("reset"); }
+            }
+            customElements.define("form-el", FormElement);
+            const form = document.createElement("form");
+            form.id = "form";
+            form.innerHTML = '<form-el name="field"></form-el>';
+            document.body.append(form, document.createElement("form-el"));
+            const value = new FormData(form).get("field");
+            form.reset();
+            return [value, internals.shadowRoot.textContent, internals.form === form];
+        ''', '''(() => {
+            const attempt = f => { try { return String(f()); } catch (e) { return e.name; } };
+            return [
+              attempt(() => document.body.lastElementChild.attachInternals()),
+              attempt(() => document.createElement("form-el").attachInternals()),
+              attempt(() => document.createElement("page-el").attachInternals()),
+              document.querySelector("#form form-el").shadowRoot,
+            ];
+        })()''')
+        self.assertEqual(result, ['value', 'hidden', True])
+        self.assertEqual(page, ['NotSupportedError', 'NotSupportedError',
+                                '[object ElementInternals]', None])
+
+    def test_constructor_that_throws(self):
+        """The page doesn't see the script's error."""
+        result, page = self.run_in_page('''
+            const script = document.createElement("script");
+            script.textContent = `window.errors = [];
+              addEventListener("error", e => errors.push([e.message, typeof e.error]));`;
+            document.body.append(script);
+            customElements.define("bad-el", class extends HTMLElement {
+              constructor() { super(); throw new Error("secret"); }
+            });
+            const made = document.createElement("bad-el");
+            return [made instanceof HTMLUnknownElement, made.localName];
+        ''', 'errors')
+        self.assertEqual(result, [True, 'bad-el'])
+        self.assertEqual(page, [])
+
     def test_waits_for_each_other(self):
         """A promise of whenDefined() stays in the world that asked."""
         result, page = self.run_in_page('''

@@ -11249,6 +11249,29 @@ class FirefoxResponseFilterTest(FirefoxTest):
         self.assertEqual(page.eval('window.result'), 'filtered first second')
         self.browser.close_target(page)
 
+    def test_body_that_ends_first(self):
+        """The page gets every response's end, also when the filter lets the
+        body through and it ends before the browser hears that the response
+        has."""
+        page = self.open_tab('http://example.com/')
+        extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
+            browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+              const filter = browser.webRequest.filterResponseData(requestId);
+              filter.onstart = () => filter.disconnect();
+            }, {urls: ["http://example.com/?*"]}, ["blocking"]);
+          }"""))
+        extension.startup()
+        page.eval("""window.ended = 0;
+            (async () => {
+              for (let i = 0; i < 40; i++) {
+                await Promise.all(Array.from({length: 10}, (_, j) =>
+                  fetch(`/?${i}-${j}`).then(r => r.text()).then(() => { ended++; })));
+              }
+            })(); 0""")
+        wait_for(lambda: page.eval('ended') == 400, what='every response to end')
+        self.browser.close_target(page)
+        extension.unload()
+
     def test_large_body(self):
         page = self.open_tab('http://example.com/')
         extension = self.load_extension(manifest=self.manifest, background=JS("""function () {

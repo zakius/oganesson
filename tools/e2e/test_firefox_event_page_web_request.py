@@ -3,6 +3,7 @@ request that its listener asked for starts it again and waits for its answer.
 Firefox's own test (firefox/test_ext_webRequest_eventPage_StreamFilter.py) checks
 only response filters."""
 
+import time
 import unittest
 
 from extension_test_utils import EVENT_PAGE_ARGS, JS, FirefoxTest
@@ -129,9 +130,9 @@ class EventPageWebRequestTest(FirefoxTest):
         self.assertFalse(self.runs(extension))
         extension.unload()
 
-    def test_page_that_stops_without_an_answer(self):
-        """A listener's promise doesn't keep the page from stopping, as in
-        Firefox, and the request then goes on."""
+    def test_pending_answer(self):
+        """A listener's promise keeps the page once, as in Firefox: then it
+        stops, and the request goes on."""
         extension = self.load(JS('''() => {
           browser.webRequest.onBeforeRequest.addListener(
             () => new Promise(() => {}), {urls: ["http://example.com/slow"]}, ["blocking"]);
@@ -140,8 +141,85 @@ class EventPageWebRequestTest(FirefoxTest):
         page = self.open()
         page.eval('window.slow = "waits"; fetch("/slow").then(r => r.text()).then(t => slow = t); 0',
                   gesture=False)
+        asked = time.monotonic()
         extension.terminate_background()
+        # Idle for 10 s twice, then the 5 s that the page has to suspend.
+        self.assertGreater(time.monotonic() - asked, 20)
         wait_for(lambda: page.eval('slow', gesture=False) == 'slow', what='the request')
+        extension.unload()
+
+    def test_request_while_suspending(self):
+        """A request that arrives after runtime.onSuspend keeps the page, which
+        then answers it."""
+        extension = self.load(JS('''() => {
+          browser.webRequest.onBeforeRequest.addListener(
+            async ({url}) => {
+              await new Promise(resolve => setTimeout(resolve, 200));
+              return {cancel: true};
+            }, {urls: ["http://example.com/blocked"]}, ["blocking"]);
+          browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
+            const filter = browser.webRequest.filterResponseData(requestId);
+            filter.onstop = () => {
+              filter.write(new TextEncoder().encode(" filtered"));
+              filter.close();
+            };
+            filter.ondata = ({data}) => filter.write(data);
+          }, {urls: ["http://example.com/plain"]}, ["blocking"]);
+          browser.runtime.onSuspend.addListener(() => browser.test.sendMessage("suspends"));
+          browser.runtime.onSuspendCanceled.addListener(() => browser.test.sendMessage("stays"));
+          browser.test.sendMessage("started");
+        }'''))
+        page = self.open()
+        for path, answer in (('blocked', 'failed'), ('plain', 'plain filtered')):
+            extension.await_message('suspends')
+            self.assertEqual(self.fetch(page, path), answer)
+            extension.await_message('stays')
+        # It never started again.
+        self.assertTrue(self.runs(extension))
+        extension.await_message('suspends')
+        extension.terminate_background()
+        extension.unload()
+
+    def test_tab_with_the_same_listener(self):
+        """A tab of the add-on that adds the same listener while the page is
+        stopped doesn't take its place."""
+        listener = '''browser.webRequest.onBeforeRequest.addListener(
+            () => ({cancel: true}), {urls: ["http://example.com/blocked"]}, ["blocking"]);'''
+        extension = self.load(JS('() => {' + listener + 'browser.test.sendMessage("started"); }'),
+                              files={'tab.html': '<script src="tab.js"></script>', 'tab.js': listener})
+        page = self.open()
+        extension.terminate_background()
+        tab = self.open_tab(f'chrome-extension://{extension.id}/tab.html')
+        self.assertEqual(self.fetch(page, 'blocked'), 'failed')
+        extension.await_message('started')
+        self.browser.close_target(tab)
+        extension.terminate_background()
+        self.assertEqual(self.fetch(page, 'blocked'), 'failed')
+        extension.await_message('started')
+        extension.unload()
+
+    def test_removed_after_a_restart(self):
+        """A page that started again can still take its listener back."""
+        extension = self.load(JS('''() => {
+          const listener = () => ({cancel: true});
+          browser.webRequest.onBeforeRequest.addListener(
+            listener, {urls: ["http://example.com/blocked"]}, ["blocking"]);
+          browser.test.onMessage.addListener(() => {
+            browser.webRequest.onBeforeRequest.removeListener(listener);
+            browser.test.sendMessage("removed");
+          });
+          browser.test.sendMessage("started");
+        }'''))
+        page = self.open()
+        extension.terminate_background()
+        self.assertEqual(self.fetch(page, 'blocked'), 'failed')
+        extension.await_message('started')
+        extension.send_message('remove')
+        extension.await_message('removed')
+        self.assertEqual(self.fetch(page, 'blocked'), 'blocked')
+        extension.terminate_background()
+        self.assertEqual(self.fetch(page, 'blocked'), 'blocked')
+        self.assertFalse(self.runs(extension))
         extension.unload()
 
     def test_after_a_restart(self):
