@@ -11791,10 +11791,18 @@ class FirefoxHiddenTabsTest(FirefoxTest):
             const both = [ids.one, ids.two];
             return (await browser.tabs.hide([...both, ids.one])).join() === both.join();'''))
         self.assertEqual(self.run_js(split), [[True, True], [True, True]])
-        self.wait_split_hidden()
+        self.wait_split(shown=False)
 
-    def wait_split_hidden(self):
-        self.wait_shown(2)
+        # One half takes the other along.
+        self.run_js('await browser.tabs.show([ids.one, ids.two]);')
+        self.wait_split(shown=True)
+        self.assertTrue(self.run_js(
+            'return (await browser.tabs.hide(ids.two)).join() === `${ids.two}`;'))
+        self.assertEqual(self.run_js(split), [[True, True], [True, True]])
+        self.wait_split(shown=False)
+
+    def wait_split(self, shown):
+        self.wait_shown(4 if shown else 2)
 
 
 class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
@@ -11803,10 +11811,10 @@ class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
     prefs = {'helium': {'browser': {'layout': 2}}}
     tab_view = 'TabView'
 
-    def wait_split_hidden(self):
+    def wait_split(self, shown):
         # The split view has a view of its own, whose tabs stay visible in it.
-        wait_for(lambda: [v.visible for v in self.browser.views('SplitTabView')] == [False],
-                 what='the split view to hide')
+        wait_for(lambda: [v.visible for v in self.browser.views('SplitTabView')] == [shown],
+                 what='the split view to show' if shown else 'the split view to hide')
 
 
 class FirefoxSidebarOpenTest(FirefoxTest):
