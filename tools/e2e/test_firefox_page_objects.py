@@ -1818,11 +1818,11 @@ browser.userScripts.onBeforeScript.addListener(script => {
       eq([true, false, false],
          ["wrappedJSObject" in value, Object.keys(value).includes("wrappedJSObject"),
           Object.getOwnPropertyDescriptor(value, "wrappedJSObject").enumerable], "wrappedJSObject");
+      eq(0, bare.called(), "no trap ran");
       eq([2, 5, "mine", 7], [bare.f(1), bare.getter, String(bare), bare.proxy.x], "behind wrappedJSObject");
       eq([1, 9], [bare.list[1](), bare.nested.f()], "and further in");
       browser.test.assertTrue(bare === value.wrappedJSObject && bare.nested === bare.nested, "the same each time");
       browser.test.assertTrue(bare.list === value.list.wrappedJSObject, "either way");
-      eq([0, 0], [Object.keys(value.opaque ?? {}).length, bare.called()], "no trap ran");
       bare.plain = 2;
       eq(2, bare.plain, "written");
       // The browser's functions take the plain values.
@@ -1835,9 +1835,11 @@ browser.userScripts.onBeforeScript.addListener(script => {
       eq([undefined, 1], [(f => f?.f)(script.global.make()), script.global.make().x], "a result");
       return script.export([value, bare]);
     },
-    takeProxy(array, object) {
+    takeProxy(array, object, called) {
+      eq(0, called(), "no trap on the way in");
       eq([true, undefined, undefined, 0], [Array.isArray(array), array.length, array[0], Object.keys(array).length], "an array");
       eq([undefined, 0], [object.x, Object.keys(object).length], "an object");
+      eq(0, called(), "without a trap");
       eq(["in", 8], [array.wrappedJSObject[0], object.wrappedJSObject.x], "behind it");
       return object;
     },
@@ -1849,10 +1851,11 @@ browser.userScripts.onBeforeScript.addListener(script => {
 });""",
                    'user.js': r"""(async () => {
   let called = 0;
-  const loud = {get(target, name) { called++; return target[name]; }};
+  // Counts every trap that runs, and has none, so that each does what it does without a handler.
+  const loud = new Proxy({}, {get() { called++; }});
   const value = {
     plain: 1, list: [1, () => 1, 3], nested: {x: 2, f: () => 9}, date: new Date(0), map: new Map([["a", 1]]),
-    node: document.documentElement, f: n => n + 1, get getter() { return 5; }, proxy: new Proxy({x: 7}, {}),
+    node: document.documentElement, f: n => n + 1, get getter() { return 5; }, proxy: new Proxy({x: 7}, loud),
     toString: () => "mine", called: () => called,
   };
   value.list.map = () => "mine";
@@ -1862,7 +1865,8 @@ browser.userScripts.onBeforeScript.addListener(script => {
   if (same !== value || bare !== value) problems.push("another object came back");
   if (value.plain !== 2) problems.push("no write came through");
   const proxy = new Proxy({x: 8}, loud);
-  if (takeProxy(new Proxy(["in"], {}), proxy) !== proxy) problems.push("another Proxy came back");
+  const before = called;
+  if (takeProxy(new Proxy(["in"], loud), proxy, () => called - before) !== proxy) problems.push("another Proxy came back");
   done(problems.join());
 })().catch(error => done(String(error)));"""})
         extension.startup()

@@ -37,6 +37,7 @@ PAGE = b"""<!DOCTYPE html><html><head><link rel="icon" href="/icon.png"><style>
   body { margin: 0; width: 3000px; height: 3000px; }
   .box { width: 100px; height: 100px; overflow: auto; scrollbar-width: none; }
   .box div { width: 300px; height: 500px; }
+  u { -moz-user-select: none; }
 </style></head><body>
 <div id="box" class="box"><div></div></div>
 <div id="visible" class="box" style="overflow: visible"><div></div></div>
@@ -321,6 +322,7 @@ found.sheets = {
   string: add(element => element.append(css)),
   two: add(element => element.append("i { -moz-user-select: none }", css)),
 };
+document.querySelectorAll("style")[1].id = "scripted";
 const inserted = document.head.appendChild(document.createElement("style"));
 inserted.sheet.insertRule("i { -moz-user-select: none }");
 found.sheets.rule = [inserted.sheet.cssRules[0].style.length];
@@ -329,6 +331,10 @@ made.replaceSync(css);
 found.sheets.replaced = [made.cssRules[0].style.length];
 // The page's own <style>, to which the script adds.
 document.querySelector("style").append("#p { -moz-user-select: none }");
+// A clone is as its original, whose text may be the page's.
+const clone = style => document.head.appendChild(style.cloneNode(true)).sheet;
+found.sheets.cloned = [clone(document.querySelector("#scripted")).cssRules[0].style.length,
+                       [...clone(document.querySelector("style")).cssRules].at(-1).style.length];
 found.sheets.mixed = [[...document.querySelector("style").sheet.cssRules].at(-1).style.length];
 inserted.id = "inserted";
 made.replace(css).then(() => {
@@ -344,7 +350,7 @@ made.replace(css).then(() => {
             'set': ['3', '3', '3', ''], 'values': ['grab', 'fit-content'], 'computed': 'content-box',
             # Not translated, as in the page's <style>: 'two', texts added in one go.
             'sheets': {'text': [2], 'html': [2], 'node': [2], 'string': [2], 'two': [0, 0], 'rule': [1],
-                       'replaced': [2], 'late': [2], 'mixed': [0]}})
+                       'replaced': [2], 'late': [2], 'mixed': [0], 'cloned': [2, 0]}})
         self.assertEqual(page.eval(self.SUPPORTS), [False] * 15)
         self.assertEqual(page.eval(r'''(() => {
           const {style} = document.querySelector("#p");
