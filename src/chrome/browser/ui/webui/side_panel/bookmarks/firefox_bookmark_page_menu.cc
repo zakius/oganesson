@@ -51,6 +51,8 @@ Items VisibleItems(const ui::MenuModel& model,
     }
     if (const ui::MenuModel* submenu = model.GetSubmenuModelAt(i)) {
       item->children = VisibleItems(*submenu, menu);
+      // Nothing opens, and the title isn't an item to click.
+      item->enabled &= !item->children.empty();
     }
     items.push_back(std::move(item));
   }

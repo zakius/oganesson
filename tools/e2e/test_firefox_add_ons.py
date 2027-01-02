@@ -11235,6 +11235,10 @@ class FirefoxPrintTest(FirefoxTest):
         page = self.open_tab('http://example.com/wide')
         shrunk = self.distance('shrunk', {'shrinkToFit': True})
         self.assertLess(shrunk, 540)
+        page.eval("document.querySelector('div').style.width = '3000px'")
+        shrunk = self.distance('shrunk-much', {'shrinkToFit': True})
+        self.assertLess(shrunk, 540)
+        page.eval("document.querySelector('div').style.width = ''")
         # 1000 pixels are 750 points, and the page is 612 wide.
         cut = self.distance('cut', {'shrinkToFit': False})
         self.assertTrue(cut is None or cut > 700, cut)
@@ -11782,8 +11786,10 @@ class FirefoxHiddenTabsTest(FirefoxTest):
 
         self.run_js('await browser.tabs.show(ids.one);'
                     'await browser.tabs.createSplit([ids.one, ids.two]);'
-                    'await browser.tabs.update(ids.three, {active: true});'
-                    'await browser.tabs.hide(ids.one);')
+                    'await browser.tabs.update(ids.three, {active: true});')
+        self.assertTrue(self.run_js('''
+            const both = [ids.one, ids.two];
+            return (await browser.tabs.hide([...both, ids.one])).join() === both.join();'''))
         self.assertEqual(self.run_js(split), [[True, True], [True, True]])
         self.wait_split_hidden()
 
@@ -12472,7 +12478,7 @@ class FirefoxDohSettingsTest(FirefoxTest):
             run('set', {**config, 'excludedDomains': ['host.localdomain']})
             self.assertEqual(run('resolve', name), by_server)
             run('set', {**config, 'excludedDomains': [name]})
-            self.assertEqual(run('resolve', name), by_system)
+            self.assertEqual(run('resolve', name.upper()), by_system)
 
             # Another path: the user's own server.
             templates = self.secure_dns()[1].replace('/dns-query', '/user')
@@ -12754,8 +12760,8 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
     icons and submenus (oganesson#308). The events come as on the bookmark bar.
     The bookmarks side panel's menu has the same items."""
 
-    # A disabled item in the submenu, a submenu in the submenu, and an item
-    # after them.
+    # A disabled item in the submenu, a submenu in the submenu, and one whose
+    # only item is hidden.
 
     BACKGROUND = JS("""async function background() {
       const {bookmarks, menus} = browser;
@@ -12774,10 +12780,12 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
       menus.create({parentId: "parent", id: "line", type: "separator", contexts});
       menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts});
       menus.create({parentId: "parent", id: "more", title: "More", contexts});
+      menus.create({parentId: "parent", id: "empty", title: "Empty", contexts});
+      menus.create({parentId: "empty", id: "hidden", title: "Hidden", visible: false, contexts});
       menus.create({parentId: "more", id: "deep", title: "Deep", contexts},
                    () => browser.test.sendMessage("ready", folder.id));
     }""")
-    LABELS = ['Keep', 'Off', 'More']
+    LABELS = ['Keep', 'Off', 'More', 'Empty']
     SUBMENU = find('el => el.dataset.firefoxSubmenu && el.open')
     # The innermost one that is open: a submenu comes after the one it is in.
     LAST_SUBMENU = """(() => {
@@ -12818,7 +12826,7 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
             page.eval(f'[...{self.SUBMENU}.querySelectorAll("button")]'
                       '.map(b => [b.disabled, b.getAttribute("aria-checked"),'
                       ' b.getAttribute("aria-haspopup")])'),
-            [[False, 'true', None], [True, None, None], [False, None, 'menu']])
+            [[False, 'true', None], [True, None, None], [False, None, 'menu'], [True, None, None]])
         click_in(page, self.item(self.SUBMENU, 'More'))
         self.wait_submenu(page, ['Deep'])
         self.press(page, 'ArrowLeft')
@@ -15511,8 +15519,8 @@ class FirefoxHomePageTest(FirefoxTest):
                    for target in self.browser.targets())
 
     def test_new_windows(self):
-        """Private windows, a window with a tab or a page of its own and a
-        Chrome extension's keep their page."""
+        """A window with a tab or a page of its own, and a private window, keep
+        their page."""
         extension = self.load_extension(
             manifest={'chrome_settings_overrides': {'homepage': 'home.html'},
                       'permissions': ['tabs']},
@@ -15524,6 +15532,10 @@ class FirefoxHomePageTest(FirefoxTest):
                   await browser.windows.remove(id);
                   browser.test.sendMessage("closed");
                   return;
+                }
+                if (message === "move") {
+                  const [tab] = await browser.tabs.query({url: options});
+                  options = {tabId: tab.id};
                 }
                 const opened = await browser.windows.create(options);
                 id = opened.id;
@@ -15559,6 +15571,13 @@ class FirefoxHomePageTest(FirefoxTest):
         own = self.server.url('/')
         self.assertEqual(opened({'url': own}), own)
         self.assertNotEqual(opened({'incognito': True}), home)
+        tab = self.open_tab(own)
+        before = {target['id'] for target in self.browser.targets()}
+        extension.send_message('move', own)
+        extension.await_message('window')
+        self.assertEqual({target['id'] for target in self.browser.targets()}, before,
+                         'no home page beside the moved tab')
+        self.browser.close_target(tab)
         page = head.open_private_window(self)
         self.assertNotEqual(head_page_overrides.location(page), home)
         head_page_overrides.check_no_dialog(self, head_page_overrides.KEEP_HOME, 'no dialog')
