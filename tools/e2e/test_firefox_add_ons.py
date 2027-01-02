@@ -12338,7 +12338,8 @@ class FirefoxDnsTest(FirefoxTest):
 class FirefoxDohSettingsTest(FirefoxTest):
     """Firefox's dns.dohSettings (dubna#249), where Firefox's own test doesn't
     look: a cached address keeps isTRR, a config without a server gets one,
-    set() wins over what the user changed after the last one, clear() gives the
+    set() wins over what the user changed after the last one, excludedDomains
+    takes effect at once, clear() gives the
     user the latest of their own values back, and only a set() of an add-on that
     controls the setting changes anything."""
 
@@ -12388,6 +12389,44 @@ class FirefoxDohSettingsTest(FirefoxTest):
             extension.unload()
         finally:
             server.stop()
+
+    def test_excluded_domains(self):
+        """A name of an excluded domain, as the domain itself: cached answers
+        don't outlive a change of the list, and the list ends when the user
+        changes secure DNS."""
+        name = 'sub.localhost.localdomain'  # The system knows it without a network.
+        server = DohServer('doh.test')
+        before = self.secure_dns()
+        try:
+            server.register_doh_answers(name, 'A', {
+                'answers': [{'ttl': 300, 'data': '192.0.2.9'}]})
+            config = {'mode': 'doh-only', 'bootstrapAddress': '127.0.0.1',
+                      'url': f'https://doh.test:{server.port()}/dns-query'}
+            extension, run = self.load('doh-excluded@oganesson.test')
+            by_server = {'addresses': ['192.0.2.9'], 'isTRR': True}
+
+            run('set', config)
+            self.assertEqual(run('resolve', name), by_server)
+            run('set', {**config, 'excludedDomains': ['LocalDomain']})
+            by_system = run('resolve', name)
+            self.assertIs(by_system['isTRR'], False)
+            self.assertIn('127.0.0.1', by_system['addresses'])
+            run('set', {**config, 'excludedDomains': [name]})
+            self.assertEqual(run('resolve', name), by_system)
+            run('set', {**config, 'excludedDomains': ['host.localdomain']})
+            self.assertEqual(run('resolve', name), by_server)
+            run('set', {**config, 'excludedDomains': [name]})
+            self.assertEqual(run('resolve', name), by_system)
+
+            # Another path: the user's own server.
+            templates = self.secure_dns()[1].replace('/dns-query', '/user')
+            head_containers.set_pref(self, 'dns_over_https.templates', templates)
+            wait_for(lambda: run('resolve', name) == by_server, what='the server to resolve it')
+            extension.unload()
+        finally:
+            server.stop()
+            head_containers.set_pref(self, 'dns_over_https.templates', before[1])
+            head_containers.set_pref(self, 'dns_over_https.mode', before[0])
 
     def test_control(self):
         before = self.secure_dns()
