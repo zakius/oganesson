@@ -253,6 +253,21 @@ PASTE_PAGE = b'''<!doctype html><input id="code"><script>
   // The page's own event, also when an add-on calls this.
   window.pagePaste = () => code.dispatchEvent(
     new ClipboardEvent("paste", {dataType: "text/plain", data: "page"}));
+  // Ways to have an add-on make the page's event with no script of the page running: bound
+  // functions have no frame.
+  window.reads = [];
+  const init = new Proxy({dataType: "text/plain", data: "page"},
+                         {get(target, key) { reads.push(key); return target[key]; }});
+  const make = Reflect.construct.bind(null, ClipboardEvent, ["paste", init], ClipboardEvent);
+  const {call, apply} = Function.prototype;
+  window.lures = {
+    make, nested: make.bind(null), Bound: ClipboardEvent.bind(null, "paste", init),
+    accessor: Object.defineProperty({}, "x", {get: make, set: make}),
+    traps: new Proxy({}, {get: make, has: make}), proxied: new Proxy(make, {apply: make}),
+    callable: Object.assign(make.bind(null), {viaCall: call, viaApply: apply}),
+    date: Object.assign(new Date(0), {toISOString: make}),
+    options: Object.defineProperty({}, "detail", {get: make}),
+  };
 </script>'''
 
 
@@ -312,6 +327,41 @@ class PasteEventTest(FirefoxTest):
         """Its data stays out while an add-on's script calls it."""
         _, pasted = self.run_content_script('() => window.wrappedJSObject.pagePaste()')
         self.assertEqual(pasted, [['paste', None, [], False, None]])
+
+    def check_lures(self, uses):
+        """The page's own event is Chromium's, and doesn't read `data` or `dataType`, in each of
+        `uses`, where an add-on's script uses the page's `lures`."""
+        result, _ = self.run_content_script('''() => {
+          const page = window.wrappedJSObject;
+          const lures = page.lures;
+          const uses = {%s};
+          const result = {};
+          for (const [name, use] of Object.entries(uses)) {
+            const event = use();
+            result[name] = [page.reads.splice(0).join(" "), event?.clipboardData ? "data" : null];
+          }
+          return result;
+        }''' % ', '.join(f'{name}: () => {use}' for name, use in uses.items()))
+        self.assertEqual(result, {name: ['bubbles cancelable composed clipboardData', None]
+                                  for name in uses})
+
+    def test_page_s_bound_functions(self):
+        """Needs the membrane of dubna#534, which makes the page the caller of what a view runs."""
+        self.check_lures({
+            'bound': 'lures.make()', 'nested': 'lures.nested()', 'constructor': 'new lures.Bound()',
+            'getter': 'lures.accessor.x', 'setter': 'lures.accessor.x = 1',
+            'getTrap': 'lures.traps.x', 'hasTrap': '"x" in lures.traps',
+            'applyTrap': 'lures.proxied()'})
+
+    def test_page_s_bound_functions_in_native_ones(self):
+        """The script calls one of the browser's functions, which runs the page's bound one. Needs
+        more than dubna#534, whose membrane takes every call of a native function for the
+        script's own (IsBrowsersFunction() in firefox_membrane.cc)."""
+        self.check_lures({
+            'call': 'lures.make.call(null)', 'apply': 'lures.make.apply(null)',
+            'callMethod': 'lures.callable.viaCall()', 'applyMethod': 'lures.callable.viaApply()',
+            'toJSON': 'lures.date.toJSON()',
+            'options': 'new page.CustomEvent("x", lures.options).detail'})
 
     def test_clipboard_data(self):
         result, _ = self.run_content_script('''() => {
