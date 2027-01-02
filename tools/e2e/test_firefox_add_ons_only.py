@@ -169,7 +169,7 @@ PAGE_OBJECTS = ['cloneInto', 'exportFunction', 'createObjectIn', 'XPCNativeWrapp
 # and drawWindow(), and the background its tab.
 CONTENT = f"""
 document.documentElement.setAttribute('page-objects-' + chrome.runtime.id,
-  {PAGE_OBJECTS}.filter(name => name in window || name in document));
+  {PAGE_OBJECTS}.filter(name => name in globalThis || name in document));
 document.documentElement.setAttribute('draw-' + chrome.runtime.id,
                                       typeof CanvasRenderingContext2D.prototype.drawWindow);
 document.documentElement.setAttribute('dump-' + chrome.runtime.id, typeof dump);

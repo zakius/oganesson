@@ -1,6 +1,7 @@
 """The global that a Firefox add-on's content scripts have (dubna#534,
-`firefox_script_global.h`) is theirs alone: a .crx extension's content scripts
-keep Chromium's, and a website sees no trace of either.
+`firefox_script_global.h`) and their `navigator` (dubna#582) are theirs alone: a
+.crx extension's content scripts keep Chromium's, and a website sees no trace of
+either.
 
 The two .crx files, one of each manifest version, have a gecko key and come from
 the Chrome Web Store's update server, so they count as Chrome's.
@@ -64,6 +65,10 @@ document.documentElement.setAttribute('found-' + chrome.runtime.id, JSON.stringi
   'named frame': window.namedFrame === window[0] && typeof namedFrame,
   'frame document': document.querySelector('iframe').contentDocument?.title,
   "another origin's frame document": String(document.getElementById('other').contentDocument),
+  'navigator': [/ Chrome\/\S+ Safari\/\S+$/.test(navigator.userAgent),
+                navigator.appVersion === navigator.userAgent.slice('Mozilla/'.length),
+                navigator.vendor, navigator.productSub, 'oscpu' in navigator,
+                'buildID' in navigator, 'userAgentData' in navigator],
 }));
 '''
 CRX = {
@@ -73,7 +78,8 @@ CRX = {
     'clones are its own': True, 'DOM objects are its own': True, 'a variable is on window': 1,
     'interfaces are own properties': True, 'chrome': 'string', 'named element': True,
     'named form': True, 'named frame': 'object', 'frame document': 'frame',
-    "another origin's frame document": 'null'}
+    "another origin's frame document": 'null',
+    'navigator': [True, True, 'Google Inc.', '20030107', False, False, True]}
 # Manifest V3 has no eval, for strings or trusted scripts.
 CRX_V3 = {**CRX, **{name: 'EvalError' for name in CRX if name.startswith('eval')}}
 
@@ -130,7 +136,9 @@ WEBSITE = r'''new Promise(resolve => setTimeout(() => resolve((() => {
                      'wrappedJSObject', 'browser', 'content', 'onContentScript', 'onGlobal']
         .filter(name => name in window),
     window: describe(window),
-    prototypes: [Object, Function, Window, EventTarget, Node, Document, HTMLElement, Blob, TrustedScript]
+    navigator: [navigator.userAgent, navigator.appVersion, navigator.vendor, navigator.productSub,
+                navigator.userAgentData.brands.map(({brand}) => brand).join()],
+    prototypes: [Object, Function, Navigator, Window, EventTarget, Node, Document, HTMLElement, Blob, TrustedScript]
         .map(each => describe(each).concat(describe(each.prototype))),
     chain: (() => {
       const names = [];
@@ -244,6 +252,7 @@ class ScriptGlobalsElsewhereTest(BrowserTest):
             self.assertEqual(plain['extensionNames'], [])
             self.assertTrue(all(plain['object'] + plain['clone'] + plain['named']), plain)
             self.assertEqual(plain['frames'], ['frame', 'null'])
+            self.assertIn(' Chrome/', plain['navigator'][0])
             for name, extensions in (('crx', self.crx.values()), ('firefox', self.firefox)):
                 with self.subTest(page=name + kind):
                     page, _ = self.open(f'/{name}{kind}.html', extensions)
