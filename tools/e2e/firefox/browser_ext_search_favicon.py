@@ -7,9 +7,9 @@ bytes "Fake icon data". The add-on calls search.get() when the test asks, until
 the browser has drawn the other add-on's icon.
 
 Where Firefox gives an engine without a keyword no alias, its site is its
-keyword here, with a number when two engines have the same site. An icon on the
-web is its web address until a search has brought it, where Firefox downloads
-it.
+keyword here, with a number when two engines have the same site. The icon on the
+web is a real one from a local server, so that it comes as a data: URL, where
+Firefox's test sees the web address of one that can't load.
 
 Left out: test_app_provided_return_data_uris, for an engine of Gecko's own."""
 
@@ -21,6 +21,8 @@ HTTP_ICON_URL = 'http://example.org/ico.png'
 
 
 class SearchFaviconTest(FirefoxTest):
+    hosts = ('example.org',)
+    routes = {'/ico.png': (200, {'Content-Type': 'image/png'}, png(16))}
 
     def load_engine(self, name, search_url, favicon_url, **options):
         return self.load_extension(
@@ -59,9 +61,11 @@ class SearchFaviconTest(FirefoxTest):
         def with_icon():
             extension.send_message('get')
             engines = extension.await_message('engines')
-            return engines if 'favIconUrl' in engines['otherEngine'] else None
+            return engines if (
+                'favIconUrl' in engines['otherEngine']
+                and engines['httpEngine'].get('favIconUrl', '').startswith('data:')) else None
 
-        engines = wait_for(with_icon, timeout=30, interval=0.5, what="the other add-on's icon")
+        engines = wait_for(with_icon, timeout=30, interval=0.5, what="the other add-ons' icons")
 
         # An extension's own icon can surely be accessed by the extension, so
         # its favIconUrl can be the add-on's URL itself.
@@ -74,10 +78,10 @@ class SearchFaviconTest(FirefoxTest):
         self.assertTrue(icon.startswith('data:image/png;base64,'), icon)
         self.assertEqual(engines['otherEngine'], {
             'name': 'Engine Only', 'isDefault': False, 'alias': 'example.com'})
+        icon = engines['httpEngine'].pop('favIconUrl')
+        self.assertTrue(icon.startswith('data:image/png;base64,'), icon)
         self.assertEqual(engines['httpEngine'], {
-            'name': 'HTTP Icon', 'isDefault': False, 'alias': 'example.org',
-            'favIconUrl': HTTP_ICON_URL,
-        })
+            'name': 'HTTP Icon', 'isDefault': False, 'alias': 'example.org'})
         # When the favicon does not exist, the favIconUrl must be unset.
         self.assertEqual(engines['badEngine'], {
             'name': 'Bad Icon', 'isDefault': False, 'alias': 'example.net'})

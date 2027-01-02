@@ -2301,7 +2301,10 @@ class FirefoxSearchEngineTest(FirefoxTest):
     becomes the default only if the user agrees (dubna#506). Firefox's own tests are in
     firefox/test_ext_settings_overrides_search.py and firefox/browser_ext_search*.py."""
 
-    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>Results</title>')}
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<title>Results</title>'),
+              '/engine.png': (200, {'Content-Type': 'image/png'}, png(64)),
+              '/other.png': (200, {'Content-Type': 'image/png'}, png(32)),
+              '/cookie.html': (200, {'Content-Type': 'text/html', 'Set-Cookie': 'a=b'}, b'')}
 
     def provider(self, **changes):
         return {'name': 'Climb Search',
@@ -2382,6 +2385,87 @@ class FirefoxSearchEngineTest(FirefoxTest):
         extension.unload()
         self.assertNotIn('Climb Search', head_search.engines(self))
         self.assertEqual(head_search.default_engine(self), first)
+
+    def test_post(self):
+        """An engine that takes the search's words by POST gets them as from
+        Firefox, as a form (dubna#555): from search.search() and query(), in a new
+        tab and in an open one."""
+        extension = self.load_extension(
+            manifest={'permissions': ['search', 'tabs'], 'chrome_settings_overrides': {
+                'search_provider': self.provider(
+                    search_url_get_params='by=post',
+                    search_url_post_params='q={searchTerms}&from=climb&list=a,b%2Cc=d&none')}},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async (api, properties) => {
+                browser.test.sendMessage("done", await browser.search[api](properties)
+                  .then(() => null, e => e.message));
+              });
+            }"""))
+        extension.startup()
+        tab = self.open_tab('about:blank')
+        before = {target['id'] for target in self.browser.targets()}
+
+        def search(api, **properties):
+            before = len(self.server.posts)
+            extension.send_message(api, properties)
+            self.assertIsNone(extension.await_message('done'))
+            wait_for(lambda: len(self.server.posts) > before, what='the search')
+            self.assertEqual(self.server.headers['/']['Content-Type'],
+                             'application/x-www-form-urlencoded')
+            self.assertEqual(
+                urllib.parse.parse_qsl(self.server.posts[-1].decode(), keep_blank_values=True),
+                [('q', 'ż & 100% =+'), ('from', 'climb'), ('list', 'a,b,c=d'), ('none', '')])
+
+        words = 'ż & 100% =+'
+        search('search', query=words, engine='Climb Search')
+        search('search', query=words, engine='Climb Search', disposition='NEW_WINDOW')
+        search('search', query=words, engine='Climb Search', disposition='CURRENT_TAB')
+        head_search.make_default(self, 'Climb Search')
+        search('search', query=words)
+        search('query', text=words)
+        search('query', text=words, disposition='NEW_TAB')
+        for target in self.browser.targets():
+            if target['type'] == 'page' and target['id'] not in before:
+                self.browser.browser_call('Target.closeTarget', targetId=target['id'])
+        self.browser.close_target(tab)
+        extension.unload()
+
+    def test_web_icon(self):
+        """An icon at a web address is there before the first search, loaded
+        without the site's cookies. An update can change it."""
+        tab = self.open_tab(self.server.url('/cookie.html'))
+        self.assertEqual(tab.eval('document.cookie'), 'a=b')
+        self.browser.close_target(tab)
+        options = dict(
+            manifest={'permissions': ['search'], 'chrome_settings_overrides': {
+                'search_provider': self.provider(favicon_url=self.server.url('/engine.png'))},
+                'browser_specific_settings': {'gecko': {'id': 'web-icon@example.com'}}},
+            background=JS("""function background() {
+              browser.test.onMessage.addListener(async () => {
+                const engines = await browser.search.get();
+                browser.test.sendMessage(
+                  "icon", engines.find(({name}) => name === "Climb Search").favIconUrl);
+              });
+            }"""))
+        extension = self.load_extension(**options)
+        extension.startup()
+
+        def icon():
+            extension.send_message('icon')
+            return extension.await_message('icon')
+
+        wait_for(lambda: icon().startswith('data:image/png;base64,'), what="the engine's icon")
+        self.assertNotIn('Cookie', self.server.headers['/engine.png'])
+
+        other = self.server.url('/other.png')
+        options['manifest']['chrome_settings_overrides'] = {
+            'search_provider': self.provider(favicon_url=other)}
+        extension = self.load_extension(**options)
+        extension.startup()
+        self.assertEqual(head_search.engines(self)['Climb Search']['iconURL'], other)
+        wait_for(lambda: icon().startswith('data:image/png;base64,'), what='the new icon')
+        self.assertIn('/other.png', self.server.requests)
+        extension.unload()
 
     def test_agreed_default(self):
         """The default that the user agreed to stays over a restart, without
