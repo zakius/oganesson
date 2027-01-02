@@ -279,6 +279,8 @@ class SiteZoomTest(TabZoomTest):
         self.press(second, 'ctrl+equal')
         self.check_zoom((first, 1.1), (second, 1.1), (self.open(url), 1.1))
         self.load_url(first, 'http://website.example.org/page')
+        # Chromium gives a hidden tab its new site's zoom when it shows.
+        self.select(first)
         self.check_zoom((first, 1), (second, 1.1))
         self.press(second, 'ctrl+0')
         self.check_zoom((second, 1))
@@ -329,6 +331,7 @@ class SiteZoomTest(TabZoomTest):
         self.check_zoom((first, 2), (second, 1.5))
         self.assertEqual(chrome('tabs.getZoomSettings', tab), by_tab)
         self.load_url(first, 'http://chrome.example.org/page')
+        self.select(first)  # as in test_website
         self.check_zoom((first, 1), (second, 1.5))
         self.assertEqual(chrome('tabs.getZoomSettings', tab), by_site)
 
