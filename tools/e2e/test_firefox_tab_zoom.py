@@ -144,17 +144,28 @@ class FirefoxTabZoomTest(TabZoomTest):
         self.check_zoom((saved, 2))
         self.set_site_specific(extension, False)
         zoomed, plain = self.open(here), self.open(here)
+        # The scope that the tab has already, which changes nothing.
+        self.call(extension, 'tabs.setZoomSettings', self.tab_id(extension, zoomed),
+                  {'mode': 'automatic', 'scope': 'per-tab'})
         self.set_zoom(extension, zoomed, 1.5)
         for url in (there, here, there):
             for page in (zoomed, plain):
                 self.load_url(page, url)
             self.check_zoom((zoomed, 1.5), (plain, 1))
+            zoomed.eval('window.kept = true', gesture=False)
+        # The page before comes back from the back/forward cache, which it
+        # entered at 1.5.
+        self.set_zoom(extension, zoomed, 1.75)
+        self.check_zoom((zoomed, 1.75))
         zoomed.back()
         wait_for(lambda: zoomed.eval('location.href') == here, what='the page before')
-        self.check_zoom((zoomed, 1.5))
+        self.assertIs(zoomed.eval('window.kept'), True)
+        self.check_zoom((zoomed, 1.75))
         # The saved zoom is still there for the setting's end.
         self.set_site_specific(extension, None)
-        self.check_zoom((self.open(there), 2))
+        zoomed.back()
+        wait_for(lambda: zoomed.eval('location.href') == there, what='the page before that')
+        self.check_zoom((zoomed, 2), (self.open(there), 2))
         extension.unload()
 
     def test_zoom_while_another_site_loads(self):
@@ -290,6 +301,14 @@ class SiteZoomTest(TabZoomTest):
         wait_for(lambda: background.eval('typeof self.run') == 'function', what='the extension')
         return lambda *args: background.eval(f'self.run({", ".join(map(json.dumps, args))})')
 
+    @staticmethod
+    def zoom_events(chrome):
+        """The Chrome extension's onZoomChange events since the last call:
+        (tab, old zoom, new zoom, scope)."""
+        return [(change['tabId'], round(change['oldZoomFactor'], 2),
+                 round(change['newZoomFactor'], 2), change['zoomSettings']['scope'])
+                for change in chrome('changes')]
+
     def test_chrome_extension(self):
         url = 'http://chrome.example.com/page'
         chrome = self.chrome_extension()
@@ -302,10 +321,8 @@ class SiteZoomTest(TabZoomTest):
         chrome('tabs.setZoom', tab, 1.5)
         self.check_zoom((first, 1.5), (second, 1.5))
         self.assertEqual(chrome('tabs.getZoomSettings', tab), by_site)
-        change = next(c for c in chrome('changes')
-                      if c['tabId'] == tab and c['oldZoomFactor'] != c['newZoomFactor'])
-        self.assertEqual([round(change['oldZoomFactor'], 2), round(change['newZoomFactor'], 2),
-                          change['zoomSettings']['scope']], [1, 1.5, 'per-origin'])
+        self.assertEqual([event for event in self.zoom_events(chrome) if event[1] != event[2]],
+                         [(tab, 1, 1.5, 'per-origin')])
         # Its own per-tab scope ends when the tab goes to another site.
         chrome('tabs.setZoomSettings', tab, {'scope': 'per-tab'})
         chrome('tabs.setZoom', tab, 2)
@@ -320,8 +337,14 @@ class SiteZoomTest(TabZoomTest):
         extension = self.add_on()
         self.set_site_specific(extension, False)
         third = self.open('http://chrome.example.org/page')
+        chrome('changes')
         chrome('tabs.setZoom', tab, 1.25)
         self.check_zoom((first, 1.25), (third, 1))
+        # Chromium also tells of the site's other tabs, whose zoom stays.
+        events = self.zoom_events(chrome)
+        self.assertEqual([event for event in events if event[1] != event[2]],
+                         [(tab, 1, 1.25, 'per-origin')])
+        self.assertEqual({event[1:3] for event in events if event[0] != tab} - {(1, 1)}, set())
         self.assertEqual(chrome('tabs.getZoomSettings', tab), by_site)
         chrome('tabs.setZoomSettings', tab, {'scope': 'per-tab'})
         chrome('tabs.setZoom', tab, 2)
@@ -330,6 +353,50 @@ class SiteZoomTest(TabZoomTest):
         self.check_zoom((first, 1.25), (third, 1))
         extension.unload()
         self.check_zoom((self.open('http://chrome.example.org/page'), 1))
+        # A tab that follows its site again is news only if its zoom changes.
+        chrome('changes')
+        self.select(third)
+        self.check_zoom((first, 1.25), (third, 1))
+        self.assertEqual(self.zoom_events(chrome), [])
+        self.select(first)
+        self.check_zoom((first, 1), (third, 1))
+        self.assertIn((tab, 1, 1, 'per-origin'), self.zoom_events(chrome))
+
+
+class PrerenderZoomTest(TabZoomTest):
+    """A page that loads ahead, for which uBlock Origin has to let pages
+    preload (test_prerender.py)."""
+    prefs = {'net': {'network_prediction_options': 0}}
+    wait_ubo = True
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ubo = cls.browser.ubo_background()
+        ubo.eval("µBlock.changeUserSettings('prefetchingDisabled', false)")
+        ubo.close()
+
+    def test_prerendered_page(self):
+        """It has the default zoom of a tab without one, not the site's."""
+        extension = self.add_on()
+        saved = self.open(self.server.url('/page'))
+        self.set_zoom(extension, saved, 2)
+        self.check_zoom((saved, 2))
+        self.set_site_specific(extension, False)
+        rules = json.dumps({'prerender': [{'source': 'list', 'urls': ['/next'],
+                                           'eagerness': 'immediate'}]})
+        html = {'Content-Type': 'text/html'}
+        self.server.routes['/start'] = (
+            200, html, f'<script type="speculationrules">{rules}</script>'.encode())
+        # The page says its zoom itself: DevTools ends a prerender.
+        self.server.routes['/next'] = (200, html, b"""<!doctype html><script>
+            setTimeout(() => fetch(`/zoom/${document.prerendering}/${devicePixelRatio}`), 1000);
+            </script>""")
+        self.browser.browser_call('Target.createTarget', url=self.server.url('/start'))
+        zooms = wait_for(lambda: [path for path in self.server.requests
+                                  if path.startswith('/zoom/')], what="the page's zoom")
+        self.assertEqual(zooms, ['/zoom/true/1'])
+        extension.unload()
 
 
 if __name__ == '__main__':
