@@ -46,6 +46,7 @@ does a message nobody awaited when the add-on unloads.
 
 import json
 import re
+import time
 import uuid
 
 from harness import DEVELOPER_MODE, BrowserTest, Page, Server, extension_id, wait_for
@@ -981,18 +982,23 @@ class FirefoxTest(BrowserTest):
     def allow_until_message(self, extension, done):
         """Allows the prompt that the browser shows, until the add-on has sent
         the message `done`."""
-        # The prompt ignores clicks for a moment after it shows (Chromium's
-        # InputEventActivationProtector), so Allow is clicked until then.
+        # The prompt ignores clicks for a moment after it shows, and clicks that
+        # follow each other within half a second (Chromium's
+        # InputEventActivationProtector).
+        next_click = 0
+
         def answered():
-            self.read_reports()
-            if any(m and m[0] == done for m in extension.messages):
+            nonlocal next_click
+            if any(message and message[0] == done for message in extension.messages):
                 return True
-            buttons = [view for view in self.browser.views('MdTextButton', Text='Allow')
-                       if view.visible]
-            if buttons:
-                self.browser.click_view(buttons[0])
+            if time.monotonic() > next_click:
+                for button in self.browser.views('MdTextButton', Text='Allow'):
+                    if button.visible:
+                        self.browser.click_view(button)
+                        next_click = time.monotonic() + 0.7
+                        break
             return False
-        wait_for(answered, interval=0.5, what=f'the message {done!r}')
+        self.wait_reports(answered, f'the message {done!r}')
 
     def console_reports(self, page):
         """The reports in `page`'s console since the last call."""

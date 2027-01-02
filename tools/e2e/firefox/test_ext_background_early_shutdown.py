@@ -155,13 +155,7 @@ class BackgroundEarlyShutdownTest(FirefoxTest):
             page = self.open_tab(f'chrome-extension://{extension.id}/{TEST_API_FILE}')
             page.eval('chrome.permissions.remove({permissions: ["tabs"]})')
             page.eval('void chrome.permissions.request({permissions: ["tabs"]})')
-
-            def fired():
-                for button in self.browser.views('MdTextButton', Text='Allow'):
-                    if button.visible:
-                        self.browser.click_view(button)
-                return any(message[0] == 'event_fired' for message in extension.messages)
-            self.wait_reports(fired, 'the event to reach the event page')
+            self.allow_until_message(extension, 'event_fired')
             extension.await_message('event_fired')
             self.browser.close_target(page)
 

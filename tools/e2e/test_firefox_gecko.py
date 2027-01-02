@@ -285,6 +285,104 @@ button:-moz-focusring, ::-moz-selection { color: rgb(1, 2, 3); }
         extension.unload()
 
 
+    # What an SVG draws, and the colour of its middle in Firefox 162.
+    PAINTS = {
+        '<rect fill="context-fill"/>': '0,0,0,255',
+        '<rect fill="context-fill #ff0000"/>': '255,0,0,255',
+        '<rect fill="context-fill light-dark(red, blue)" fill-opacity="context-fill-opacity"/>': '255,0,0,255',
+        '<rect fill="context-fill none"/>': '0,0,0,0',
+        '<g fill="context-fill" color="#0a0b0c"><rect/><rect fill="context-stroke currentColor"/></g>': '10,11,12,255',
+        '<style>rect { fill: context-fill rgb(1, 2, 3) }</style><rect/>': '1,2,3,255',
+        '<rect fill="none" stroke="context-stroke" stroke-width="30"/>': '0,0,0,0',
+        '<rect fill="none" stroke="context-fill red" stroke-width="30"/>': '255,0,0,255',
+        '<defs><rect id="r" fill="context-fill"/></defs><use href="#r" fill="#00ff00"/>': '0,0,0,255',
+        '''<marker id="m" markerWidth="40" markerHeight="40" refX="8" refY="8" markerUnits="userSpaceOnUse">
+           <rect fill="context-stroke red"/></marker>
+           <path d="M8 8 L9 9" stroke="#00f" stroke-width=".1" fill="none" marker-start="url(#m)"/>''': '0,0,255,255',
+        '''<marker id="m" markerWidth="40" markerHeight="40" refX="8" refY="8" markerUnits="userSpaceOnUse"
+                   fill="context-stroke"><rect/></marker>
+           <path d="M8 8 L9 9" stroke="#00f" stroke-width=".1" fill="none" marker-start="url(#m)"/>''': '0,0,255,255',
+    }
+    PAINT = r'''async url => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const context = new OffscreenCanvas(16, 16).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(8, 8, 1, 1).data].join();
+    }'''
+
+    def test_context_paint(self):
+        """An icon's context-fill, in an add-on's file and in what its page
+        makes. A web page's own images keep Chromium's rule."""
+        images = ['''<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">%s</svg>'''
+                  % drawing.replace('<rect', '<rect width="16" height="16"') for drawing in self.PAINTS]
+        names = [f'{number}.svg' for number in range(len(images))]
+        extension = self.load_extension(
+            manifest={'permissions': MATCHES, 'content_scripts': [{'matches': MATCHES, 'js': ['content.js']}]},
+            files={**dict(zip(names, images)), 'page.html': '<!DOCTYPE html><meta charset="utf-8">',
+                   'content.js': f'''(async () => {{
+                     const found = [];
+                     for (const name of {json.dumps(names)}) {{
+                       found.push(await ({self.PAINT})(browser.runtime.getURL(name)));
+                     }}
+                     browser.test.sendMessage("found", found);
+                   }})()'''})
+        extension.startup()
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        data = 'text => "data:image/svg+xml," + encodeURIComponent(text)'
+
+        def paint(page, urls):
+            return page.eval(f'(async () => {{ const found = []; for (const url of {urls}) '
+                             f'found.push(await ({self.PAINT})(url)); return found; }})()')
+        expected = list(self.PAINTS.values())
+        self.assertEqual(paint(page, json.dumps(names)), expected)
+        self.assertEqual(paint(page, f'{json.dumps(images)}.map({data})'), expected)
+        self.assertEqual(page.eval('''(() => {
+          document.body.innerHTML = '<svg><rect fill="context-fill red"/><rect fill="context-fill"/></svg>';
+          return [...document.querySelectorAll("rect")].map(rect => getComputedStyle(rect).fill);
+        })()'''), ['rgb(255, 0, 0)', 'rgb(0, 0, 0)'])
+        web = self.open_tab('http://example.com/page.html')
+        self.assertEqual(extension.await_message('found'), expected)
+        self.assertEqual(paint(web, f'{json.dumps(images[:2])}.map({data})'), ['0,0,0,0', '0,0,0,255'])
+        self.assertFalse(web.eval('CSS.supports("fill", "context-fill red")'))
+        extension.unload()
+
+    def test_document_rule(self):
+        """@-moz-document url-prefix(), which sheets use to address Firefox. In
+        an author's sheet Firefox takes no other condition."""
+        css = '''
+            #p { display: block; @-moz-document url-prefix() { width: 11px } }
+            @-MOZ-DOCUMENT/* Firefox */
+                URL-prefix("" ) /* only */ { #p { height: 12px } @media print { #p { width: 13px } } }
+            @-moz-document url-prefix("http") { #p { width: 14px } }
+            @-moz-document url-prefix(), domain(example.com) { #p { width: 15px } }
+            @-moz-document url-prefix( ) { #p { width: 16px } }
+            @-moz-documenturl-prefix() { #p { width: 17px } }
+            #p { margin-left: 18px }'''
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': MATCHES, 'css': ['content.css'], 'js': ['content.js'],
+                                           'run_at': 'document_start'}]},
+            files={'content.css': css,
+                   'content.js': '''document.documentElement.appendChild(document.createElement("style")).textContent =
+                       "@-moz-document url-prefix() { #p { cursor: -moz-grab } }";''',
+                   'page.html': '<!DOCTYPE html><link rel="stylesheet" href="content.css"><p id="p">'})
+        extension.startup()
+        style = '''(() => {
+          const {width, height, marginLeft, cursor} = getComputedStyle(document.getElementById("p"));
+          return [width, height, marginLeft, cursor];
+        })()'''
+        page = self.open_tab(f'chrome-extension://{extension.id}/page.html')
+        self.assertEqual(page.eval(style), ['11px', '12px', '18px', 'auto'])
+        page = self.open_tab('http://example.com/page.html')
+        self.assertEqual(page.eval(style), ['11px', '12px', '18px', 'grab'])
+        # The page's own sheet stays as it is.
+        page.eval('''document.head.appendChild(document.createElement("style")).textContent =
+            "@-moz-document url-prefix() { #p { margin-left: 19px !important } }"''')
+        self.assertEqual(page.eval(style)[2], '18px')
+        extension.unload()
+
+
 class ApiTest(GeckoTest):
 
     def background(self, script, permissions, files=None, **manifest):

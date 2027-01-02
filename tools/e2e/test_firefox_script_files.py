@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from extension_test_utils import FirefoxTest
+from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import developer_private
 from firefox.head_devtools import open_toolbox_for_tab
 from firefox.head_userScripts import grant_user_scripts
@@ -134,3 +134,30 @@ class ChromeScriptFilesTest(BrowserTest):
         finally:
             toolbox.close()
             self.browser.close_target(tab)
+
+
+class RegisteredBeforeTest(FirefoxTest):
+
+    def test_many_scripts_after_a_restart(self):
+        """An add-on's first call after a restart waits for the scripts that it
+        registered before. So many take the browser longer to read than the
+        add-on to start."""
+        extension = self.load_extension(
+            manifest={'manifest_version': 2, 'permissions': ['scripting']},
+            use_addon_manager='permanent',
+            background=JS('''async function background() {
+              const {scripting} = browser;
+              const scripts = await scripting.getRegisteredContentScripts();
+              if (!scripts.length) {
+                await scripting.registerContentScripts(Array.from({length: 4000}, (_, number) => ({
+                  id: `script-${number}`, js: ["script.js"], matches: ["http://example.com/*"],
+                })));
+              }
+              browser.test.sendMessage("registered", scripts.length);
+            }'''),
+            files={'script.js': ''})
+        extension.startup()
+        self.assertEqual(extension.await_message('registered'), 0)
+        self.restart_from_profile()
+        self.assertEqual(extension.await_message('registered'), 4000)
+        extension.unload()

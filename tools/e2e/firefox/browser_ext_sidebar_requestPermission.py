@@ -49,13 +49,6 @@ class SidebarRequestPermissionTest(FirefoxTest):
         sidebar.wait_loaded('the sidebar', gesture=False)
         sidebar.eval('void requestPermission()')
 
-        # The prompt ignores clicks for a moment after it shows, so Allow is
-        # clicked until the request settles.
-        def allowed():
-            for button in self.browser.views('MdTextButton', Text='Allow'):
-                if button.visible:
-                    self.browser.click_view(button)
-            return any(message[0] == 'done' for message in extension.messages)
-        self.wait_reports(allowed, 'the permission')
+        self.allow_until_message(extension, 'done')
         extension.await_message('done')
         extension.unload()
