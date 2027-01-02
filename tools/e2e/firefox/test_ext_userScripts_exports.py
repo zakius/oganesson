@@ -1,14 +1,10 @@
 """Port of Firefox's
 toolkit/components/extensions/test/xpcshell/test_ext_userScripts_exports.js.
 
-Left out: Gecko's Xray wrappers and their wrappedJSObject, which Chromium has
-no counterpart of: test_apiScript_method_got_param_with_methods,
-test_apiScript_method_ensure_xraywrapped_proxy_in_params, and in
-test_apiScript_method_avoid_unnecessary_params_cloning the method that returns
-its parameter's wrappedJSObject. test_apiScript_method_throws_errors checks for
-proxy traps only in a promise's rejection: Blink reads the message of any object
-that a native function throws, such as the api_script's here, to add the
-function's name. The rest of the add-ons' code is Firefox's, as it is."""
+test_apiScript_method_throws_errors checks for proxy traps only in a promise's
+rejection: Blink reads the message of any object that a native function throws,
+such as the api_script's here, to add the function's name. The rest of the
+add-ons' code is Firefox's, as it is."""
 
 import json
 
@@ -323,6 +319,66 @@ class UserScriptsExportsTest(FirefoxTest):
 
         self.user_script_api_method(api_script, user_script)
 
+    def test_03b_apiScript_method_got_param_with_methods(self):
+        api_script = r'''function apiScript(sharedTestAPIMethods) {
+  browser.userScripts.onBeforeScript.addListener(script => {
+    const scriptGlobal = script.global;
+    const ScriptFunction = scriptGlobal.Function;
+
+    script.defineGlobals({
+      ...sharedTestAPIMethods,
+      testAPIMethod(objWithMethods) {
+        browser.test.assertEq(
+          "objPropertyValue",
+          objWithMethods && objWithMethods.objProperty,
+          "Got the expected property on the object passed as a parameter"
+        );
+        browser.test.assertEq(
+          undefined,
+          objWithMethods?.objMethod,
+          "XrayWrapper should deny access to a callable property"
+        );
+
+        browser.test.assertTrue(
+          objWithMethods &&
+            objWithMethods.wrappedJSObject &&
+            objWithMethods.wrappedJSObject.objMethod instanceof
+              ScriptFunction.wrappedJSObject,
+          "The callable property is accessible on the wrappedJSObject"
+        );
+
+        browser.test.assertEq(
+          "objMethodResult: p1",
+          objWithMethods &&
+            objWithMethods.wrappedJSObject &&
+            objWithMethods.wrappedJSObject.objMethod("p1"),
+          "Got the expected result when calling the method on the wrappedJSObject"
+        );
+        return true;
+      },
+    });
+  });
+}'''
+
+        user_script = r'''async function userScript() {
+  const { assertTrue, notifyFinish, testAPIMethod } = this;
+
+  let result = testAPIMethod({
+    objProperty: "objPropertyValue",
+    objMethod(param) {
+      return `objMethodResult: ${param}`;
+    },
+  });
+
+  assertTrue(
+    result === true,
+    `userScript got an unexpected returned value: ${result}`
+  );
+  notifyFinish();
+}'''
+
+        self.user_script_api_method(api_script, user_script)
+
     def test_04_apiScript_method_throws_errors(self):
         api_script = r'''function apiScript({ notifyFinish }) {
   let proxyTrapsCount = 0;
@@ -526,6 +582,63 @@ class UserScriptsExportsTest(FirefoxTest):
                          f'Got the expected {what} object of each test case')
 
         self.user_script_api_method(api_script, user_script, test=test)
+
+    def test_04b_apiScript_method_ensure_xraywrapped_proxy_in_params(self):
+        api_script = r'''function apiScript(sharedTestAPIMethods) {
+  browser.userScripts.onBeforeScript.addListener(script => {
+    script.defineGlobals({
+      ...sharedTestAPIMethods,
+      testAPIMethod(...args) {
+        // Proxies are opaque when wrapped in Xrays, and the proto of an opaque object
+        // is supposed to be Object.prototype.
+        browser.test.assertEq(
+          script.global.Object.prototype,
+          Object.getPrototypeOf(args[0]),
+          "Calling getPrototypeOf on the XrayWrapped proxy object doesn't run the proxy trap"
+        );
+
+        browser.test.assertTrue(
+          Array.isArray(args[0]),
+          "Got an array object for the XrayWrapped proxy object param"
+        );
+        browser.test.assertEq(
+          undefined,
+          args[0].length,
+          "XrayWrappers deny access to the length property"
+        );
+        browser.test.assertEq(
+          undefined,
+          args[0][0],
+          "Got the expected item in the array object"
+        );
+        return true;
+      },
+    });
+  });
+}'''
+
+        user_script = r'''async function userScript() {
+  const { assertTrue, notifyFinish, testAPIMethod } = this;
+
+  let proxy = new Proxy(["expectedArrayValue"], {
+    getPrototypeOf() {
+      throw new Error("Proxy's getPrototypeOf trap");
+    },
+    get() {
+      throw new Error("Proxy's get trap");
+    },
+  });
+
+  let result = testAPIMethod(proxy);
+
+  assertTrue(
+    result,
+    `userScript got an unexpected returned value: ${result}`
+  );
+  notifyFinish();
+}'''
+
+        self.user_script_api_method(api_script, user_script)
 
     def test_05_apiScript_method_return_proxy_object(self):
         api_script = r'''function apiScript(sharedTestAPIMethods) {
@@ -809,6 +922,9 @@ class UserScriptsExportsTest(FirefoxTest):
       testAPIMethodReturnsParam(param) {
         return param;
       },
+      testAPIMethodReturnsUnwrappedParam(param) {
+        return param.wrappedJSObject;
+      },
     });
   });
 }'''
@@ -818,6 +934,7 @@ class UserScriptsExportsTest(FirefoxTest):
     assertTrue,
     notifyFinish,
     testAPIMethodReturnsParam,
+    testAPIMethodReturnsUnwrappedParam,
   } = this;
 
   let obj = {};
@@ -827,6 +944,13 @@ class UserScriptsExportsTest(FirefoxTest):
   assertTrue(
     result === obj,
     `Expect returned value to be strictly equal to the API method parameter`
+  );
+
+  result = testAPIMethodReturnsUnwrappedParam(obj);
+
+  assertTrue(
+    result === obj,
+    `Expect returned value to be strictly equal to the unwrapped API method parameter`
   );
 
   notifyFinish();

@@ -37,6 +37,7 @@ PAGE = b"""<!DOCTYPE html><html><head><link rel="icon" href="/icon.png"><style>
   body { margin: 0; width: 3000px; height: 3000px; }
   .box { width: 100px; height: 100px; overflow: auto; scrollbar-width: none; }
   .box div { width: 300px; height: 500px; }
+  u { -moz-user-select: none; }
 </style></head><body>
 <div id="box" class="box"><div></div></div>
 <div id="visible" class="box" style="overflow: visible"><div></div></div>
@@ -284,6 +285,88 @@ button:-moz-focusring, ::-moz-selection { color: rgb(1, 2, 3); }
         })()'''), ['grab', 'zoom-in', 'auto', '', 0])
         extension.unload()
 
+    def test_content_script(self):
+        '''What a content script puts in the page has the names too, and what
+        the page does itself hasn't, in the same elements too.'''
+        extension = self.load_extension(
+            manifest={'content_scripts': [{'matches': MATCHES, 'js': ['content.js']}]},
+            files={'content.js': r'''
+const {style} = document.querySelector("#p");
+const found = {};
+found.supports = ''' + self.SUPPORTS + r''';
+found.refused = ''' + self.REFUSED + r''';
+style.MozUserSelect = "none";
+found.camel = [style.userSelect, style.MozUserSelect, "MozUserSelect" in style, style["-moz-user-select"]];
+style.MozUserSelect = "";
+found.cleared = style.userSelect;
+style.MozNothing = "1";
+found.unknown = [style.MozNothing, "MozOsxFontSmoothing" in style];
+style.setProperty("-moz-tab-size", "3");
+found.set = [style.getPropertyValue("-moz-tab-size"), style.tabSize, style.removeProperty("-moz-tab-size"), style.tabSize];
+style.cursor = "-moz-grab";
+style.setProperty("width", "-moz-fit-content");
+found.values = [style.cursor, style.width];
+found.computed = getComputedStyle(document.querySelector("#p")).MozBoxSizing;
+document.querySelector("#box").style.cssText = "-moz-user-select: none; cursor: -moz-zoom-in";
+const add = fill => {
+  const element = document.createElement("style");
+  fill(element);
+  document.head.append(element);
+  return [...element.sheet.cssRules].map(rule => rule.style.length);
+};
+const css = "b { -moz-user-select: none; cursor: -moz-grab }";
+found.sheets = {
+  text: add(element => { element.textContent = css; }),
+  html: add(element => { element.innerHTML = css; }),
+  node: add(element => element.append(document.createTextNode(css))),
+  string: add(element => element.append(css)),
+  two: add(element => element.append("i { -moz-user-select: none }", css)),
+};
+document.querySelectorAll("style")[1].id = "scripted";
+const inserted = document.head.appendChild(document.createElement("style"));
+inserted.sheet.insertRule("i { -moz-user-select: none }");
+found.sheets.rule = [inserted.sheet.cssRules[0].style.length];
+const made = new CSSStyleSheet();
+made.replaceSync(css);
+found.sheets.replaced = [made.cssRules[0].style.length];
+// The page's own <style>, to which the script adds.
+document.querySelector("style").append("#p { -moz-user-select: none }");
+// A clone is as its original, whose text may be the page's.
+const clone = style => document.head.appendChild(style.cloneNode(true)).sheet;
+found.sheets.cloned = [clone(document.querySelector("#scripted")).cssRules[0].style.length,
+                       [...clone(document.querySelector("style")).cssRules].at(-1).style.length];
+found.sheets.mixed = [[...document.querySelector("style").sheet.cssRules].at(-1).style.length];
+inserted.id = "inserted";
+made.replace(css).then(() => {
+  found.sheets.late = [made.cssRules[0].style.length];
+  browser.test.sendMessage("found", found);
+});'''})
+        extension.startup()
+        page = self.open_tab('http://example.com/page.html')
+        found = extension.await_message('found')
+        self.assertEqual(found, {
+            'supports': [True] * 15, 'refused': [False] * 5,
+            'camel': ['none', 'none', True, 'none'], 'cleared': '', 'unknown': ['1', False],
+            'set': ['3', '3', '3', ''], 'values': ['grab', 'fit-content'], 'computed': 'content-box',
+            # Not translated, as in the page's <style>: 'two', texts added in one go.
+            'sheets': {'text': [2], 'html': [2], 'node': [2], 'string': [2], 'two': [0, 0], 'rule': [1],
+                       'replaced': [2], 'late': [2], 'mixed': [0], 'cloned': [2, 0]}})
+        self.assertEqual(page.eval(self.SUPPORTS), [False] * 15)
+        self.assertEqual(page.eval(r'''(() => {
+          const {style} = document.querySelector("#p");
+          const box = getComputedStyle(document.querySelector("#box"));
+          const before = [box.userSelect, box.cursor, "MozUserSelect" in style, style.MozUserSelect === undefined];
+          style.cssText = "-moz-user-select: none";
+          const inserted = document.querySelector("#inserted");
+          try { inserted.sheet.insertRule("u { -moz-user-select: none }"); } catch {}
+          const rule = inserted.sheet.cssRules[0].style.length;
+          // The page adds to what the script wrote.
+          const written = [...document.querySelectorAll("style")].find(e => e.textContent.startsWith("b { -moz"));
+          written.append("u { -moz-user-select: none }");
+          return [...before, style.length, rule, [...written.sheet.cssRules].map(rule => rule.style.length)];
+        })()'''), ['none', 'zoom-in', False, True, 0, 0, [0, 0]])
+        self.browser.close_target(page)
+        extension.unload()
 
     # What an SVG draws, and the colour of its middle in Firefox 162.
     PAINTS = {
