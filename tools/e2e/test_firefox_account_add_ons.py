@@ -1,0 +1,241 @@
+"""What the add-ons that need an account do (dubna's webextensions/needs-account.json), which the
+corpus runner can't check without one: a VPN's HTTPS proxy with a login, and a password manager's
+passkeys in place of the browser's. Each test does what the add-ons' code does, against local
+servers."""
+
+import base64
+import http.server
+import shutil
+import socket
+import ssl
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from extension_test_utils import JS, FirefoxTest
+from harness import Server, wait_for
+from test_browser_traffic import certificate
+
+HTML = {'Content-Type': 'text/html'}
+LOGIN = 'Basic ' + base64.b64encode(b'puser:ppass').decode()
+
+
+class HttpsProxy:
+    """A proxy that speaks TLS with the browser, as those of VPN add-ons do. It answers 407 to a
+    request without LOGIN, sends each CONNECT to `tunnel`, a local port, and answers the others
+    itself. `requests` has the method, target and Proxy-Authorization of each."""
+
+    def __init__(self, tls, tunnel):
+        self.requests = []
+        requests = self.requests
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def allowed(self):
+                login = self.headers.get('Proxy-Authorization')
+                requests.append((self.command, self.path, login))
+                if login == LOGIN:
+                    return True
+                self.send_response(407)
+                self.send_header('Proxy-Authenticate', 'Basic realm="vpn"')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return False
+
+            def do_GET(self):
+                if self.allowed():
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/plain')
+                    self.send_header('Content-Length', '7')
+                    self.end_headers()
+                    self.wfile.write(b'proxied')
+
+            def do_CONNECT(self):
+                if not self.allowed():
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.close_connection = True
+                with socket.create_connection(('127.0.0.1', tunnel)) as server:
+                    back = threading.Thread(target=self.copy, args=(server, self.connection))
+                    back.start()
+                    self.copy(self.connection, server)
+                    back.join()
+
+            @staticmethod
+            def copy(source, target):
+                try:
+                    while data := source.recv(65536):
+                        target.sendall(data)
+                    target.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.port = self.httpd.server_address[1]
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*tls)
+        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+class HttpsProxyTest(FirefoxTest):
+    """NordVPN, Surfshark, Windscribe, Private Internet Access and PureVPN answer proxy.onRequest
+    with an HTTPS proxy, and webRequest.onAuthRequired with its login."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp(prefix='oganesson-https-proxy-'))
+        tls = certificate(cls.folder, 'proxy.test')
+        cls.site = Server({'/page': (200, {'Content-Type': 'text/plain'}, b'tunnelled')}, tls=tls)
+        cls.proxy = HttpsProxy(tls, cls.site.port)
+        cls.browser_args = (*cls.browser_args, '--ignore-certificate-errors')
+        cls.host_rules = ('MAP proxy.test 127.0.0.1',)
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls.proxy.stop()
+        cls.site.stop()
+        shutil.rmtree(cls.folder)
+
+    def test_login(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['proxy', 'webRequest', 'webRequestBlocking', '<all_urls>']},
+            background=JS('''port => {
+              browser.proxy.onRequest.addListener(({url}) =>
+                new URL(url).hostname.endsWith(".site.test")
+                  ? {type: "https", host: "proxy.test", port, connectionIsolationKey: "vpn"}
+                  : {type: "direct"}, {urls: ["<all_urls>"]});
+              browser.webRequest.onAuthRequired.addListener(details => {
+                browser.test.sendMessage("login", [details.isProxy, details.challenger.host]);
+                return {authCredentials: {username: "puser", password: "ppass"}};
+              }, {urls: ["<all_urls>"]}, ["blocking"]);
+              browser.test.onMessage.addListener(async url => {
+                const response = await fetch(url).catch(error => error);
+                browser.test.sendMessage("text", response.text ? await response.text()
+                                                               : String(response));
+              });
+              browser.test.sendMessage("ready");
+            }''', str(self.proxy.port)))
+        extension.startup()
+        extension.await_message('ready')
+        extension.send_message('https://tunnel.site.test/page')
+        self.assertEqual(extension.await_message('text'), 'tunnelled')
+        self.assertEqual(extension.await_message('login'), [True, 'proxy.test'])
+        extension.send_message('http://plain.site.test/page')
+        self.assertEqual(extension.await_message('text'), 'proxied')
+        extension.unload()
+        self.assertEqual(
+            [request for request in self.proxy.requests if 'site.test' in request[1]],
+            [('CONNECT', 'tunnel.site.test:443', None), ('CONNECT', 'tunnel.site.test:443', LOGIN),
+             ('GET', 'http://plain.site.test/page', LOGIN)])
+
+
+PASSKEY_PAGE = b'''<!doctype html><script>
+  window.signIn = () => navigator.credentials.get({publicKey: {
+    challenge: new Uint8Array([1, 2, 3]), rpId: "localhost"}})
+    .then(c => [c.id, c instanceof PublicKeyCredential,
+                [...new Uint8Array(c.response.signature)], c.response instanceof
+                AuthenticatorAssertionResponse]);
+  window.abort = () => {
+    const controller = new AbortController();
+    const result = navigator.credentials.get({publicKey: {challenge: new Uint8Array([9])},
+                                              signal: controller.signal})
+      .then(() => "resolved", error => error.name);
+    controller.abort();
+    return result;
+  };
+</script>'''
+# The page's side of a password manager, as in Bitwarden: it puts its own function in place of
+# the browser's, and asks the content script over a MessageChannel.
+PASSKEY_PAGE_SCRIPT = '''
+  navigator.credentials.get = async function addOnGet(options) {
+    const {port1, port2} = new MessageChannel();
+    const answer = new Promise(resolve => { port1.onmessage = e => resolve(e.data); });
+    window.postMessage({sender: "add-on", challenge: options.publicKey.challenge},
+                       location.origin, [port2]);
+    options.signal?.addEventListener("abort", () => port1.postMessage("abort"));
+    if (options.signal?.aborted) {
+      port1.postMessage("abort");
+    }
+    const {id, signature, error} = await answer;
+    if (error) {
+      throw new DOMException("aborted", error);
+    }
+    const response = {signature: new Uint8Array(signature).buffer};
+    Object.setPrototypeOf(response, AuthenticatorAssertionResponse.prototype);
+    for (const [name, value] of Object.entries(response)) {
+      Object.defineProperty(response, name, {value});
+    }
+    const credential = Object.create(PublicKeyCredential.prototype, {
+      id: {value: id}, response: {value: response}});
+    return credential;
+  };
+'''
+PASSKEY_CONTENT = '''
+  const script = document.createElement("script");
+  script.src = browser.runtime.getURL("page.js");
+  script.async = false;
+  document.documentElement.prepend(script);
+  addEventListener("message", ({source, origin, data, ports: [port]}) => {
+    if (source !== window || origin !== location.origin || data.sender !== "add-on") {
+      return;
+    }
+    let aborted = false;
+    port.onmessage = ({data}) => {
+      if (data === "abort") {
+        aborted = true;
+        port.postMessage({error: "AbortError"});
+      }
+    };
+    browser.runtime.sendMessage({challenge: [...new Uint8Array(data.challenge.buffer
+                                                               ?? data.challenge)]})
+      .then(answer => aborted || port.postMessage(answer));
+  });
+'''
+
+
+class PasskeyTest(FirefoxTest):
+    """Bitwarden, LastPass, Okta, Sticky Password and Zoho Vault put their own functions in
+    place of navigator.credentials' create() and get()."""
+
+    # A secure context, which passkeys need.
+    hosts = ('localhost',)
+    routes = {'/': (200, HTML, PASSKEY_PAGE)}
+
+    def test_add_on_answers_for_the_browser(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['http://localhost/*'],
+                      'web_accessible_resources': ['page.js'],
+                      'content_scripts': [{'matches': ['http://localhost/*'], 'js': ['content.js'],
+                                           'run_at': 'document_start'}]},
+            background=JS('''() => {
+              browser.runtime.onMessage.addListener(async ({challenge}) => {
+                // Longer than the abort takes.
+                await new Promise(resolve => setTimeout(resolve, 300));
+                return {id: "passkey", signature: challenge.reverse()};
+              });
+            }'''),
+            files={'content.js': PASSKEY_CONTENT, 'page.js': PASSKEY_PAGE_SCRIPT})
+        extension.startup()
+        page = self.open_tab('http://localhost/')
+        wait_for(lambda: page.eval('navigator.credentials.get.name') == 'addOnGet',
+                 what="the add-on's function")
+        self.assertEqual(page.eval('window.signIn()'), ['passkey', True, [3, 2, 1], True])
+        self.assertEqual(page.eval('window.abort()'), 'AbortError')
+        self.browser.close_target(page)
+        extension.unload()
+
+
+if __name__ == '__main__':
+    unittest.main()
