@@ -516,17 +516,22 @@ def open_new_browser_window(test):
     return browser.browser_call('Browser.getWindowForTarget', targetId=target)['windowId']
 
 
-def open_private_window(test):
-    """BrowserTestUtils.openNewBrowserWindow({private: true}): a new private
-    window, as the user opens one (Ctrl+Shift+N); its tab, once it has
-    loaded."""
+def open_window(test, key='ctrl+n'):
+    """OpenBrowserWindow(): a new window, as the user opens one; its tab, once
+    it has loaded."""
     before = {target['id'] for target in test.browser.targets()}
-    test.browser.key('ctrl+shift+n')
+    test.browser.key(key)
     page = Page(wait_for(lambda: next((target for target in test.browser.targets()
                                        if target['id'] not in before and target['type'] == 'page'),
-                                      None), what='the private window'))
-    page.wait_loaded('the private window')
+                                      None), what='the new window'))
+    page.wait_loaded('the new window')
     return page
+
+
+def open_private_window(test):
+    """BrowserTestUtils.openNewBrowserWindow({private: true}), as
+    open_window()."""
+    return open_window(test, 'ctrl+shift+n')
 
 
 def window_of(test, page):

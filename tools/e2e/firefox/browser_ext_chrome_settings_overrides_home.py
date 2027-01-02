@@ -10,10 +10,13 @@ Firefox's doorhanger about an add-on's home page is Chromium's dialog here
 (head_page_overrides.py): "Restore settings" turns the add-on off, where Firefox's
 "Manage Settings" opens its settings, in which the user does that.
 
-Left out: the doorhanger's text and its "Learn more" link; and Firefox's home page
-in new windows (test_doorhanger_new_window, whose "Keep Changes" is in test_06
-here, and test_overriding_home_page_open): this browser's new windows open the new
-tab page."""
+A new window opens an add-on's home page once the user has kept it, and the new
+tab page with that dialog before, where Firefox opens the home page with its
+doorhanger at once. So test_07 keeps the page before it opens a window on it. An add-on sees
+another add-on's page at chrome-extension://, and only its own at moz-extension://
+(dubna#460).
+
+Left out: the doorhanger's text and its "Learn more" link."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox import head, head_containers, head_page_overrides
@@ -225,6 +228,32 @@ class ChromeSettingsOverridesHomeTest(FirefoxTest):
         self.is_(self.home_page_url(), DEFAULT_HOME_PAGE,
                  'The homepage is set back to default')
 
+    def test_07_doorhanger_new_window(self):
+        ext1 = self.home_extension('ext1.html')
+        ext2 = self.home_extension('ext2.html')
+        ext1.startup()
+        ext2.startup()
+
+        page = head.open_window(self)
+        # Click Manage.
+        head_page_overrides.answer(self, RESTORE_HOME)
+
+        # Expect a new doorhanger for the next extension.
+        head_page_overrides.click_home(self, page, f'{ext1.id}/ext1.html')
+        # Click Keep Changes.
+        head_page_overrides.answer(self, KEEP_HOME)
+        self.check(self.home_page_url().endswith('ext1.html'),
+                   'The homepage is still the first extension')
+        head.close_window(self, head.window_of(self, page))
+
+        page = head.open_window(self)
+        self.is_(head_page_overrides.location(page), f'moz-extension://{ext1.id}/ext1.html',
+                 'A new window opens the home page')
+        head_page_overrides.check_no_dialog(self, KEEP_HOME, 'The confirmation is kept')
+        head.close_window(self, head.window_of(self, page))
+        ext1.unload()
+        ext2.unload()
+
     def check_private_window(self, extension):
         """testHomePageWindow({options: {private: true}, expectPanel: false}):
         the Home button of a private window opens another page than the
@@ -258,3 +287,68 @@ class ChromeSettingsOverridesHomeTest(FirefoxTest):
         head_page_overrides.answer(self, KEEP_HOME)
         head.close_window(self, head.window_of(self, page))
         extension.unload()
+
+    def check_overriding_home_page_open(self, manifest_version):
+        """_test_overriding_home_page_open(): any add-on opens the home page of
+        another one, which doesn't name it in web_accessible_resources."""
+        extension = self.load_extension(
+            use_addon_manager='permanent',
+            manifest={
+                'manifest_version': manifest_version,
+                'chrome_settings_overrides': {'homepage': 'home.html'},
+                'name': 'homepage provider',
+                'browser_specific_settings': {'gecko': {'id': 'homepage@mochitest'}},
+            },
+            files={
+                'home.html': '<h1>Home Page!</h1><pre id="result"></pre>'
+                             '<script src="home.js"></script>',
+                'home.js': 'document.querySelector("#result").textContent = "homepage loaded";',
+            })
+        extension.startup()
+        url = f'chrome-extension://{extension.id}/home.html'
+
+        # ensure it works and deal with initial panel prompt.
+        tab = self.open_tab('about:blank')
+        head_page_overrides.click_home(self, tab, f'{extension.id}/home.html')
+        head_page_overrides.answer(self, KEEP_HOME)
+        self.is_(tab.eval('document.querySelector("#result").textContent'), 'homepage loaded',
+                 'Overridden homepage loaded successfully')
+        self.browser.close_target(tab)
+
+        # Extension used to open the homepage in a new window.
+        opener = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS("""async function background() {
+      let win;
+      browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+        if (tab.windowId !== win.id || tab.status !== "complete") {
+          return;
+        }
+        browser.test.sendMessage("created", tab.url);
+      });
+      browser.test.onMessage.addListener(async msg => {
+        if (msg == "create") {
+          win = await browser.windows.create({});
+          browser.test.assertTrue(
+            win.id !== browser.windows.WINDOW_ID_NONE,
+            "New window was created."
+          );
+        }
+      });
+    }"""))
+        opener.startup()
+        opener.send_message('create')
+        self.is_(opener.await_message('created'), url, 'The homepage is set')
+
+        page = self.browser.page(f'{extension.id}/home.html')
+        self.is_(page.eval('document.querySelector("#result").textContent'), 'homepage loaded',
+                 'Overridden homepage loaded as expected')
+        head.close_window(self, head.window_of(self, page))
+        opener.unload()
+        extension.unload()
+
+    def test_11_overriding_home_page_open_mv2(self):
+        self.check_overriding_home_page_open(2)
+
+    def test_12_overriding_home_page_open_mv3(self):
+        self.check_overriding_home_page_open(3)

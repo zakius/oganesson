@@ -15309,6 +15309,74 @@ class FirefoxHomePageTest(FirefoxTest):
         self.browser.start()
         self.assertEqual(self.home_page(), 'https://last.example/')
 
+        # The browser starts with the home page, once the user kept it.
+        self.assertFalse(self.home_page_open())
+        page = head.open_window(self)
+        self.assertNotIn('last.example', head_page_overrides.location(page))
+        head_page_overrides.answer(self, head_page_overrides.KEEP_HOME)
+        self.browser.quit()
+        self.browser.start()
+        wait_for(self.home_page_open, what='the home page at the start')
+
+    def home_page_open(self):
+        return any(target['url'].startswith('https://last.example')
+                   for target in self.browser.targets())
+
+    def test_new_windows(self):
+        """Private windows, a window with a tab or a page of its own and a
+        Chrome extension's keep their page."""
+        extension = self.load_extension(
+            manifest={'chrome_settings_overrides': {'homepage': 'home.html'},
+                      'permissions': ['tabs']},
+            files={'home.html': '<!DOCTYPE html>home'}, incognito_override='spanning',
+            background=JS("""function background() {
+              let id;
+              browser.test.onMessage.addListener(async (message, options) => {
+                if (message === "close") {
+                  await browser.windows.remove(id);
+                  browser.test.sendMessage("closed");
+                  return;
+                }
+                const opened = await browser.windows.create(options);
+                id = opened.id;
+                browser.test.sendMessage("window");
+              });
+            }"""))
+        extension.startup()
+        home = f'moz-extension://{extension.id}/home.html'
+
+        def opened(options):
+            """The address of the page in the window that windows.create() opens."""
+            before = {target['id'] for target in self.browser.targets()}
+            extension.send_message('create', options)
+            extension.await_message('window')
+            page = Page(wait_for(lambda: next(
+                (target for target in self.browser.targets()
+                 if target['id'] not in before and target['type'] == 'page'), None),
+                what='the window'))
+            page.wait_loaded('the window')
+            url = head_page_overrides.location(page)
+            page.close()
+            extension.send_message('close')
+            extension.await_message('closed')
+            return url
+
+        self.assertNotEqual(opened({}), home, 'not kept yet')
+        page = head.open_window(self)
+        head_page_overrides.answer(self, head_page_overrides.KEEP_HOME)
+        head.close_window(self, head.window_of(self, page))
+
+        self.assertEqual(opened({}), home)
+        self.assertEqual(opened({'type': 'popup'}), home)
+        own = self.server.url('/')
+        self.assertEqual(opened({'url': own}), own)
+        self.assertNotEqual(opened({'incognito': True}), home)
+        page = head.open_private_window(self)
+        self.assertNotEqual(head_page_overrides.location(page), home)
+        head_page_overrides.check_no_dialog(self, head_page_overrides.KEEP_HOME, 'no dialog')
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
+
 
 class FirefoxDataCollectionTest(FirefoxTest):
     """Firefox's data collection permissions. The browser asks for the
