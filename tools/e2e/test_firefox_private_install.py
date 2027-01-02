@@ -6,7 +6,7 @@ import time
 import unittest
 
 from firefox import head
-from harness import (DEVELOPER_MODE, BrowserTest, Server, amo_signed, signature_root_arg,
+from harness import (DEVELOPER_MODE, BrowserTest, Page, Server, amo_signed, signature_root_arg,
                      wait_for, zipped)
 from test_firefox_add_ons import gecko_extension_id
 
@@ -147,6 +147,29 @@ class FirefoxPrivateInstallTest(BrowserTest):
                     self.assertNotIn('add-on.xpi', file.read_text())
         finally:
             self.browser.start()
+
+
+class FirefoxForcedPrivateInstallTest(FirefoxPrivateInstallTest):
+    """With a policy that allows only private windows, the add-on installs
+    without the message that Chromium shows in a normal window."""
+
+    prefs = {'incognito': {'mode_availability': 2}}
+
+    def test_then_installs(self):
+        # DevTools opens no tab here.
+        page = Page(next(target for target in self.browser.targets()
+                         if target['type'] == 'page'))
+        page.call('Page.navigate', url=self.server.url('/'))
+        page.wait_loaded('the page')
+        page.eval("location.href = '/add-on.xpi'")
+        self.browser.accept_install_prompt()
+        self.browser.extension_background(gecko_extension_id(GECKO_ID), timeout=30).close()
+        # The message comes after the background page's start.
+        time.sleep(2)
+        self.assertEqual(page.eval('1 + 1'), 2)
+        self.assertEqual(self.files(), [])
+
+    test_cancelled = test_closed_window = test_corrupt = test_no_gesture = None
 
 
 if __name__ == '__main__':

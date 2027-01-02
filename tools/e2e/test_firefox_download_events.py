@@ -21,7 +21,7 @@ BACKGROUND = JS('''function background() {
     const calls = {
         events: id => events.filter(([, data]) => data.id == id),
         newest: () => events.filter(([name]) => name == "created").at(-1)?.[1].id,
-        requests: path => requests.filter(([, url]) => new URL(url).pathname == path),
+        requests: path => requests.filter(([, url]) => url.endsWith(path)),
     };
     browser.test.onMessage.addListener(async (name, ...args) => {
         const call = calls[name] || browser.downloads[name];
@@ -148,17 +148,17 @@ class FirefoxDownloadEventsTest(FirefoxTest):
         """From the add-on's normal background, with and without a private
         window."""
         for window in (False, True):
-            url = 'http://download.test/private.txt'
+            path = f'/private.txt?{window}'
+            url = 'http://download.test' + path
             download_id = self.call('download', {'url': url, 'incognito': True})
             self.browser.answer_save_dialog()
             self.wait_complete(download_id)
             # The add-on is asked for a download's proxy twice, where Firefox asks once.
-            requests = self.call('requests', '/private.txt')
+            requests = self.call('requests', path)
             self.assertEqual(requests[:2],
                              [['proxy', url, True], ['webRequest', url, True, 'other']])
             self.assertEqual([request for request in requests if not request[2]], [])
-            self.assertEqual(len([name for name, *_ in requests if name == 'webRequest']),
-                             1 + window)
+            self.assertEqual(len([name for name, *_ in requests if name == 'webRequest']), 1)
             if not window:
                 page = head.open_private_window(self)
         head.close_window(self, head.window_of(self, page))
