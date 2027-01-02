@@ -1,11 +1,10 @@
 """Port of Firefox's
 browser/components/extensions/test/browser/browser_ext_tabs_executeScript.js.
 
-The add-on's code is Firefox's, except for these: a script without a result
-gives null here, as Chromium's results are JSON, where Firefox gives undefined;
-an error has no fileName, which only Gecko's errors have; and the frame ID that
-no frame has is 123456789, as Number.MAX_SAFE_INTEGER isn't an integer to
-Chromium's schemas. Left out: the counts of Firefox's message managers and of
+The add-on's code is Firefox's, except for these: an error has no fileName,
+which only Gecko's errors have; and the frame ID that no frame has is
+123456789, as Number.MAX_SAFE_INTEGER isn't an integer to Chromium's schemas.
+Left out: the counts of Firefox's message managers and of
 MessageChannel's pending responses, which are Gecko's.
 """
 
@@ -104,7 +103,7 @@ class TabsExecuteScriptTest(FirefoxTest):
               "Expected one callback result"
             );
             browser.test.assertEq(
-              null,
+              undefined,
               result[0],
               "Expected callback result"
             );
