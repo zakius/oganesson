@@ -32,6 +32,7 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/common/oganesson_pref_names.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -377,4 +378,19 @@ void CloseWindowWithHiddenTabs(const TabStripModel& model) {
             }
           },
           model.GetActiveTab()->GetBrowserWindowInterface()->GetWeakPtr()));
+}
+
+void CloseWindowIfMoveLeavesOnlyHiddenTabs(
+    const TabStripModel& model,
+    const std::vector<tabs::TabInterface*>& moving) {
+  if (TabDragController::IsActive()) {
+    return;
+  }
+  std::vector<content::WebContents*> contents;
+  for (tabs::TabInterface* tab : moving) {
+    contents.push_back(tab->GetContents());
+  }
+  if (LeavesOnlyHiddenTabs(model, contents)) {
+    CloseWindowWithHiddenTabs(model);
+  }
 }

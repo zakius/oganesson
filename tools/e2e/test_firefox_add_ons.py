@@ -11602,12 +11602,56 @@ class FirefoxHiddenTabsTest(FirefoxTest):
                  what='the window to close')
         self.assertEqual(self.run_js('return "one" in ids;'), False)
 
+    def test_moving_the_last_visible_tab_closes_the_window(self):
+        # As above, and the visible tab goes to the first window.
+        self.run_js('''
+            const {id} = await browser.windows.create({tabId: ids.two});
+            await browser.tabs.move(ids.one, {windowId: id, index: -1});
+            await browser.tabs.update(ids.two, {active: true});
+            await browser.tabs.hide(ids.one);''')
+        self.wait_shown(3)
+        self.run_js('const {windowId} = await browser.tabs.get(ids.three);'
+                    'await browser.tabs.move(ids.two, {windowId, index: -1});')
+        wait_for(lambda: self.run_js('return (await browser.windows.getAll()).length;') == 1,
+                 what='the window to close')
+        self.assertEqual(self.run_js('return ["one" in ids, "two" in ids];'), [False, True])
+
+    def test_split_view(self):
+        """The half beside the active tab leaves the split view and hides, and
+        a split view in the background hides whole."""
+        split = '''
+            return (await Promise.all([ids.one, ids.two].map(id => browser.tabs.get(id))))
+              .map(tab => [tab.hidden, tab.splitViewId !== browser.tabs.SPLIT_VIEW_ID_NONE]);'''
+        self.run_js('await browser.tabs.createSplit([ids.one, ids.two]);'
+                    'await browser.tabs.update(ids.two, {active: true});')
+        self.assertEqual(self.run_js(split), [[False, True], [False, True]])
+        self.assertTrue(self.run_js(
+            'return (await browser.tabs.hide([ids.one, ids.two])).join() === `${ids.one}`;'))
+        self.assertEqual(self.run_js(split), [[True, False], [False, False]])
+        self.wait_shown(3)
+        self.wait_active('two')
+
+        self.run_js('await browser.tabs.show(ids.one);'
+                    'await browser.tabs.createSplit([ids.one, ids.two]);'
+                    'await browser.tabs.update(ids.three, {active: true});'
+                    'await browser.tabs.hide(ids.one);')
+        self.assertEqual(self.run_js(split), [[True, True], [True, True]])
+        self.wait_split_hidden()
+
+    def wait_split_hidden(self):
+        self.wait_shown(2)
+
 
 class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
     """The same with vertical tabs."""
 
     prefs = {'helium': {'browser': {'layout': 2}}}
     tab_view = 'TabView'
+
+    def wait_split_hidden(self):
+        # The split view has a view of its own, whose tabs stay visible in it.
+        wait_for(lambda: [v.visible for v in self.browser.views('SplitTabView')] == [False],
+                 what='the split view to hide')
 
 
 class FirefoxSidebarOpenTest(FirefoxTest):

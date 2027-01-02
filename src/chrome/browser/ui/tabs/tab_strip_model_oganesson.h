@@ -7,6 +7,7 @@
 
 #include <map>
 #include <optional>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -96,5 +97,12 @@ bool LeavesOnlyHiddenTabs(const TabStripModel& model,
 // closes with its last visible tab and takes its hidden tabs along, and so
 // comes back with them.
 void CloseWindowWithHiddenTabs(const TabStripModel& model);
+
+// Does that if only hidden tabs are left once `moving` are in another window,
+// as in Firefox. Call it before they go. While the user drags a tab, its
+// window has to stay, so a hidden tab shows instead.
+void CloseWindowIfMoveLeavesOnlyHiddenTabs(
+    const TabStripModel& model,
+    const std::vector<tabs::TabInterface*>& moving);
 
 #endif  // CHROME_BROWSER_UI_TABS_TAB_STRIP_MODEL_OGANESSON_H_
