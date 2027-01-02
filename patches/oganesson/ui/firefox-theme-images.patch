@@ -1,0 +1,79 @@
+# The pictures of a Firefox theme behind its translucent toolbars and selected tab
+# (zakius/oganesson#311): dubna's firefox_window_themes.h says where they show and paints them.
+# - themed_background.cc, horizontal_tab_style_views.cc: paint them under the toolbars' and the
+#   selected tab's own colour.
+# - browser_view.cc: a layout that moves them repaints the toolbars.
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -67,6 +67,7 @@
+ #include "chrome/browser/sharing_hub/sharing_hub_features.h"
+ #include "chrome/browser/signin/chrome_signin_helper.h"
+ #include "chrome/browser/sync/sync_service_factory.h"
++#include "chrome/browser/themes/firefox_window_themes.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/themes/theme_service.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+@@ -5266,6 +5267,9 @@
+ #endif
+   GetFrameView()->UpdateMinimumSize();
+ 
++  // Firefox add-ons (dubna).
++  FirefoxWindowThemes::OnLayout(*browser_);
++
+   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
+     // When the WebUI Omnibox is embedded directly in the `BrowserView` (instead
+     // of being a separate popup widget), its layout depends on the position of
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ 
++#include "chrome/browser/themes/firefox_window_themes.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+@@ -112,6 +113,14 @@
+                                        const views::View* view,
+                                        const BrowserView* browser_view,
+                                        ThemeChoice theme_choice) {
++  // Firefox add-ons (dubna): a theme's images behind its translucent toolbar.
++  if (theme_choice == ThemeChoice::kToolbarTheme &&
++      FirefoxWindowThemes::PaintBehind(
++          *canvas, *view, FirefoxThemePart::kToolbar,
++          *browser_view->browser())) {
++    return;
++  }
++
+   bool painted =
+       PaintThemeCustomImage(canvas, view, browser_view, theme_choice);
+   if (!painted) {
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -12,6 +12,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "cc/paint/paint_flags.h"
++#include "chrome/browser/themes/firefox_window_themes.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -782,6 +783,18 @@
+                          delegate_->GetView()->GetLocalBounds(), scale),
+                      flags);
+   }
++  // Firefox add-ons (dubna): a theme's images behind its translucent tab.
++  BrowserWindowInterface* const themed_window =
++      selection_state == TabStyle::TabSelectionState::kActive
++          ? delegate_->GetBrowserWindowInterface()
++          : nullptr;
++  if (themed_window && !helium::ShouldUseNativeFrameMaterials(themed_window)) {
++    gfx::ScopedCanvas dip_canvas(canvas);
++    canvas->sk_canvas()->scale(scale, scale);
++    FirefoxWindowThemes::PaintBehind(*canvas, *delegate_->GetView(),
++                                     FirefoxThemePart::kSelectedTab,
++                                     *themed_window);
++  }
+   PaintTabOutline(canvas, fill_path, scale, selection_state,
+                   delegate_->GetView()->GetColorProvider());
+ 

@@ -3519,6 +3519,99 @@ class FirefoxStaticThemeTest(BrowserTest):
         wait_for(lambda: head.frame_color(page) != '#204060', what="the browser's own theme")
 
 
+class FirefoxTranslucentThemeTest(FirefoxTest):
+    """A theme's images behind its translucent toolbars and selected tab
+    (oganesson#311), at the place that they have in the window."""
+
+    prefs = {'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+    # At the right top of the window, as Firefox puts it. The red of a pixel is
+    # how far down it is, and the green an eighth of how far from the right.
+    IMAGE = """<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048">
+      <linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="255">
+        <stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient>
+      <linearGradient id="left" gradientUnits="userSpaceOnUse" x1="2048" y1="0" x2="8" y2="0">
+        <stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient>
+      <rect width="2048" height="2048" fill="url(#down)"/>
+      <rect width="2048" height="2048" fill="url(#left)" style="mix-blend-mode: screen"/>
+    </svg>"""
+    COLORS = {'frame': '#204060', 'tab_background_text': '#fff', 'toolbar': 'rgba(0, 0, 255, 0.5)',
+              'toolbar_text': '#fff', 'tab_selected': 'transparent', 'tab_text': '#fff'}
+
+    def spots(self):
+        """A place without text or icons in each part of the window: a point on
+        the screen, and the part's own blue over the image, from 0 to 1."""
+        tab = self.browser.wait_view('Tab').bounds
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        bookmarks = self.browser.wait_view('BookmarkBarView').bounds
+        return {
+            'tab': ((tab['x'] + tab['width'] // 2, tab['y'] + tab['height'] - 5), 0),
+            'toolbar': ((toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2), 0.5),
+            'bookmarks': ((bookmarks['x'] + bookmarks['width'] - 20,
+                           bookmarks['y'] + bookmarks['height'] // 2), 0.5)}
+
+    def wait_images(self, what):
+        def wrong():
+            window = self.browser.wait_view('BrowserView').bounds
+            found = {}
+            for part, ((x, y), own) in self.spots().items():
+                red = y - window['y']
+                green = (window['x'] + window['width'] - x) / 8
+                expected = (red * (1 - own), green * (1 - own), 255 * own)
+                color = self.browser.pixel(x, y)
+                if not near(color, expected):
+                    found[part] = (color, expected)
+            return found
+        try:
+            wait_for(lambda: not wrong())
+        except AssertionError:
+            raise AssertionError(f'{what}: {wrong()}') from None
+
+    def resize(self, page, **bounds):
+        window_id = head.window_of(self, page)
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window_id,
+                                  bounds={'windowState': 'normal'})
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window_id, bounds=bounds)
+
+    def check_window(self, page):
+        self.wait_images('the theme')
+        self.resize(page, width=900, height=600)
+        self.wait_images('a smaller window')
+        self.resize(page, width=1200, height=700)
+        self.wait_images('a larger window')
+
+    def test_images(self):
+        head.toggle_bookmarks_toolbar(self)
+        tabs = [target for target in self.browser.targets() if target['type'] == 'page']
+        page = Page(tabs[0])
+        theme = {'images': {'theme_frame': 'image.svg'}, 'colors': self.COLORS}
+        static = self.load_extension(manifest={'theme': theme}, files={'image.svg': self.IMAGE})
+        static.startup()
+        self.check_window(page)
+
+        url = 'data:image/svg+xml;base64,' + base64.b64encode(self.IMAGE.encode()).decode()
+        dynamic = self.load_extension(
+            manifest={'permissions': ['theme']},
+            background=JS("""theme => browser.test.onMessage.addListener(async colors => {
+              await browser.theme.update({...theme, colors});
+              browser.test.sendMessage("updated");
+            })""", json.dumps({'images': {'theme_frame': url}})))
+        dynamic.startup()
+        static.unload()
+
+        def update(colors):
+            dynamic.send_message(colors)
+            dynamic.await_message('updated')
+        update(self.COLORS)
+        self.check_window(page)
+
+        # Without the theme's own text colours, the plain colour over the frame's.
+        update({name: color for name, color in self.COLORS.items()
+                if name not in ('tab_background_text', 'toolbar_text', 'tab_text')})
+        x, y = self.spots()['toolbar'][0]
+        wait_for(lambda: near(self.browser.pixel(x, y), (16, 32, 175)), what='the plain toolbar')
+        dynamic.unload()
+
+
 class FirefoxDarkThemeTest(BrowserTest):
     """A static theme's `dark_theme` shows in its place while the browser is
     dark, changes with it, and theme.getCurrent() keeps giving `theme`."""

@@ -84,6 +84,7 @@ oganesson/ui/app-window-modal-dialog.patch
 ../dubna/patches/long-press-mousedown.patch
 oganesson/ui/firefox-hidden-tabs.patch
 oganesson/ui/firefox-home-page.patch
+oganesson/ui/firefox-theme-images.patch
 oganesson/core/containers.patch
 oganesson/core/plain-shortcut-commands.patch
 oganesson/ui/containers-menus.patch
