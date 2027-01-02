@@ -11494,6 +11494,157 @@ class FirefoxReaderModeTest(FirefoxTest):
     routes['/created'] = routes['/landed'] = routes['/article']
     routes['/moved'] = (302, {'Location': '/landed'}, b'')
     routes['/missing'] = (404, *routes['/article'][1:])
+    routes['/file'] = (200, {'Content-Type': 'application/octet-stream',
+                             'Content-Disposition': 'attachment; filename="reader.bin"'}, b'file')
+    routes['/to-file'] = (302, {'Location': '/file'}, b'')
+    routes['/framed'] = (*routes['/article'][:2], routes['/article'][2].replace(
+        b'</article>', b'<iframe src="/file?frame"></iframe></article>'))
+    prefs = {'download': {'prompt_for_download': False}}
+    READER = 'about:reader?url=http%3A%2F%2Fexample.com%2F'
+    CONTENT = "document.getElementById('content')?.innerText"
+
+    def reader_tabs(self, **manifest):
+        """An add-on that runs the browser.* calls of self.call()."""
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'downloads'], **manifest},
+            background=JS("""function () {
+              browser.test.onMessage.addListener(async (method, ...args) => {
+                const [api, name] = method.split(".");
+                browser.test.sendMessage("result", await browser[api][name](...args) ?? null);
+              });
+              browser.test.sendMessage("ready");
+            }"""), files={'page.html': '<!DOCTYPE html><img src="http://example.com/pixel">'})
+        extension.startup()
+        extension.await_message('ready')
+        return extension
+
+    def call(self, extension, method, *args):
+        extension.send_message(method, *args)
+        return extension.await_message('result')
+
+    def open_reader(self, extension, path):
+        return self.call(extension, 'tabs.create', {
+            'url': f'http://example.com/{path}', 'openInReaderMode': True})['id']
+
+    def hold(self, path, answer):
+        """`path` gives `answer` once the event that this returns is set."""
+        event = threading.Event()
+
+        def route(_headers):
+            event.wait(15)
+            return answer
+        self.server.routes[path] = route
+        self.addCleanup(event.set)
+        return event
+
+    def wait_requests(self, path, count=1):
+        wait_for(lambda: self.server.requests.count(path) >= count, what=f'{count} of {path}')
+
+    def reader_text(self):
+        """The reader tab's page, and its text once the article or the error
+        has come."""
+        page = self.browser.page('chrome-distiller://')
+        return page, wait_for(lambda: page.eval(self.CONTENT), what="the reader's content")
+
+    def test_create_never_downloads(self):
+        extension = self.reader_tabs()
+        for path in ('file', 'to-file', 'framed'):
+            with self.subTest(path=path):
+                files = self.server.requests.count('/file')
+                self.open_reader(extension, path)
+                page, text = self.reader_text()
+                self.assertEqual('A sentence of the article' in text, path == 'framed')
+                # Firefox's reader fetches the page without its frames.
+                self.assertEqual(self.server.requests.count('/file') - files,
+                                 0 if path == 'framed' else 1)
+                time.sleep(1)
+                self.assertEqual(self.call(extension, 'downloads.search', {}), [])
+                self.browser.close_target(page)
+        # The same file in a tab without the reader is a download.
+        tab = self.call(extension, 'tabs.create', {'url': 'http://example.com/file'})
+        wait_for(lambda: [item['state'] for item in self.call(extension, 'downloads.search', {})]
+                 == ['complete'], what='the download')
+        self.call(extension, 'downloads.erase', {})
+        if tab['id'] in [other['id'] for other in self.call(extension, 'tabs.query', {})]:
+            self.call(extension, 'tabs.remove', tab['id'])
+        extension.unload()
+
+    def test_create_redirect_to_add_on(self):
+        # Only an http: or https: page is read, also after a redirect.
+        extension = self.reader_tabs(web_accessible_resources=['page.html'])
+        self.server.routes['/to-page'] = (
+            302, {'Location': f'chrome-extension://{extension.id}/page.html'}, b'')
+        self.open_reader(extension, 'to-page')
+        page, text = self.reader_text()
+        self.assertNotIn('A sentence of the article', text)
+        self.browser.close_target(page)
+        self.assertNotIn('/pixel', self.server.requests)
+        # A tab without the reader follows it, and loads the page's image.
+        tab = self.call(extension, 'tabs.create', {'url': 'http://example.com/to-page'})
+        self.wait_requests('/pixel')
+        self.call(extension, 'tabs.remove', tab['id'])
+        extension.unload()
+
+    def test_create_reload_while_loading(self):
+        extension = self.reader_tabs()
+        self.open_reader(extension, 'article')
+        page, once = self.reader_text()
+        self.assertIn('A sentence of the article', once)
+        self.browser.close_target(page)
+        answer = self.hold('/reloaded', self.routes['/article'])
+        tab = self.open_reader(extension, 'reloaded')
+        self.wait_requests('/reloaded')
+        self.call(extension, 'tabs.reload', tab)
+        self.wait_requests('/reloaded', 2)
+        answer.set()
+        page, _ = self.reader_text()
+        # Time for the first load to add its article to the new reader.
+        time.sleep(1)
+        self.assertEqual(page.eval(self.CONTENT), once)
+        self.assertEqual(self.call(extension, 'tabs.get', tab)['url'], self.READER + 'reloaded')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_create_close_while_loading(self):
+        extension = self.reader_tabs()
+        answer = self.hold('/closed', self.routes['/article'])
+        tab = self.open_reader(extension, 'closed')
+        self.wait_requests('/closed')
+        self.call(extension, 'tabs.remove', tab)
+        answer.set()
+        time.sleep(1)
+        self.assertFalse([target for target in self.browser.targets()
+                          if 'example.com' in target['url']])
+        self.open_reader(extension, 'article')
+        page, text = self.reader_text()
+        self.assertIn('A sentence of the article', text)
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_create_redirect_while_leaving(self):
+        # The article of the final page never shows under the first address,
+        # also when the tab is on its way to a page that then doesn't come.
+        extension = self.reader_tabs()
+        redirect = self.hold('/held', (302, {'Location': '/landed'}, b''))
+        leaving = self.hold('/nothing', (204, {}, b''))
+        tab = self.open_reader(extension, 'held')
+        self.wait_requests('/held')
+        landed = self.server.requests.count('/landed')
+        extension.send_message('tabs.update', tab, {'url': 'http://example.com/nothing'})
+        self.wait_requests('/nothing')
+        redirect.set()
+        self.wait_requests('/landed', landed + 1)
+        time.sleep(1)
+        page = self.browser.page('chrome-distiller://')
+        self.assertNotIn('A sentence of the article', page.eval(self.CONTENT) or '')
+        leaving.set()
+        extension.await_message('result')
+        wait_for(lambda: self.call(extension, 'tabs.get', tab)['url'] == self.READER + 'landed',
+                 what="the final page's reader")
+        page, text = self.reader_text()
+        self.assertIn('A sentence of the article', text)
+        self.browser.close_target(page)
+        extension.unload()
 
     def test_create_in_container(self):
         extension = self.load_extension(
