@@ -2184,6 +2184,10 @@ class FirefoxBrowserSettingsTabsTest(FirefoxTest):
               for name in ('one', 'two')}
     BACKGROUND = JS("""function background() {
       browser.test.onMessage.addListener(async (name, value) => {
+        if (name == "scheme") {
+          browser.test.sendMessage("dark", matchMedia("(prefers-color-scheme: dark)").matches);
+          return;
+        }
         const setting = browser.browserSettings[name];
         browser.test.sendMessage("set", await (value === null ? setting.clear({})
                                                               : setting.set({value})));
@@ -2233,7 +2237,11 @@ class FirefoxBrowserSettingsTabsTest(FirefoxTest):
             wait_for(lambda scheme=scheme: dark() == (scheme == 'dark'), what=f'a {scheme} page')
         later = self.open_tab(self.server.url('/two'))
         self.assertTrue(dark(later))
+        # An add-on's own page has it too.
+        self.extension.send_message('scheme')
+        self.assertIs(self.extension.await_message('dark'), True)
         # The browser's own pages keep the browser's scheme.
+        self.set('overrideContentColorScheme', 'light' if before else 'dark')
         settings = self.open_tab('chrome://version')
         self.assertEqual(dark(settings), before)
         self.browser.close_target(settings)
@@ -7446,6 +7454,9 @@ class FirefoxXpiInstallTest(BrowserTest):
                                                        {'required': ['none']}))}
         routes['/theme.xpi'] = (200, {'Content-Type': 'application/x-xpinstall'},
                                 theme_xpi())
+        # With a permission that the prompt lists.
+        declined = xpi_add_on(DECLINED_GECKO_ID)
+        declined['manifest.json'] = declined['manifest.json'].replace('"storage"', '"history"')
         changed = 'xpi-changed@oganesson.test'
         unlisted = 'xpi-unlisted@oganesson.test'
         other_root = 'xpi-other-root@oganesson.test'
@@ -7459,7 +7470,7 @@ class FirefoxXpiInstallTest(BrowserTest):
                 '/signed.xpi': xpi_add_on(None, SIGNED_GECKO_ID),
                 '/no-id.xpi': xpi_add_on(None),
                 '/unsigned.xpi': xpi_add_on(UNSIGNED_GECKO_ID),
-                '/declined.xpi': xpi_add_on(DECLINED_GECKO_ID),
+                '/declined.xpi': declined,
                 '/taken-signed.xpi': xpi_add_on(TAKEN_GECKO_ID, TAKEN_GECKO_ID),
                 # The same add-on unsigned, which says so once it runs.
                 '/taken-unsigned.xpi': {**xpi_add_on(TAKEN_GECKO_ID),
@@ -7658,7 +7669,9 @@ class FirefoxXpiInstallTest(BrowserTest):
     def test_unsigned_declined(self):
         add_on = gecko_extension_id(DECLINED_GECKO_ID)
         self.browser.download(self.server.url('/'), '/declined.xpi')
-        self.wait_unsigned_warning()
+        # The warning isn't among the permissions (dubna#576).
+        self.browser.wait_view(
+            'Label', match=lambda v: v['Text'] == f'{UNSIGNED_WARNING}\n\nIt can:')
         # The prompt takes clicks once it enables "Add extension" (Chromium's
         # install prompt delay): Cancel shows as enabled before.
         self.browser.wait_view(
@@ -14569,7 +14582,8 @@ class FirefoxRequestTypesTest(FirefoxTest):
     """webRequest and declarativeNetRequest name a request as Firefox does
     (dubna#453): a web app manifest, an XSLT style sheet, a beacon beside a
     link's ping, a worklet's script, a WebTransport connection, and an image of
-    a srcset or <picture> beside another (dubna#552). A listener and a rule for a type get the requests of that type alone."""
+    a srcset or <picture> beside another (dubna#552). A listener and a rule for
+    a type get the requests of that type alone."""
 
     # Chromium has XSLT off, but for sites in its deprecation trial.
     browser_args = (*FirefoxTest.browser_args, '--enable-blink-features=XSLT')
@@ -14687,6 +14701,52 @@ class FirefoxRequestTypesTest(FirefoxTest):
         kept = {f'/kept/{kind}' for kind in self.KINDS if kind != 'transport'}
         wait_for(lambda: kept <= set(self.server.requests), what='the requests that no rule blocks')
         self.assertFalse([path for path in self.server.requests if path.startswith('/blocked/')])
+        extension.unload()
+
+
+class FirefoxWorkerUrlTest(FirefoxTest):
+    """A dedicated, a shared and a service worker's request to another site has
+    the worker's script as its originUrl in webRequest, whatever the referrer
+    says (dubna#552)."""
+
+    hosts = ('example.com',)
+    WORKERS = ('dedicated', 'shared', 'service')
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'}, b"""<!doctype html><script>
+            new Worker("/dedicated.js");
+            new SharedWorker("/shared.js");
+            navigator.serviceWorker.register("/service.js");
+            </script>"""),
+        **{f'/{name}.js': (200, {'Content-Type': 'text/javascript'},
+                           f"""fetch("http://example.com/{name}",
+                                {{mode: "no-cors", referrerPolicy: "no-referrer"}});""".encode())
+           for name in WORKERS},
+        **{f'/{name}': (200, {'Content-Type': 'text/plain'}, b'') for name in WORKERS},
+    }
+
+    def test_worker_to_another_site(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', '<all_urls>']},
+            background=JS("""function() {
+      const origins = {};
+      browser.webRequest.onBeforeRequest.addListener(({url, originUrl}) => {
+        origins[new URL(url).pathname.slice(1)] = originUrl;
+      }, {urls: ["http://example.com/*"]});
+      browser.test.onMessage.addListener(() => browser.test.sendMessage("origins", origins));
+      browser.test.sendMessage("ready");
+    }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab(self.server.url('/page'))
+        self.addCleanup(self.browser.close_target, page)
+
+        def origins():
+            extension.send_message('get')
+            return extension.await_message('origins')
+
+        wait_for(lambda: len(origins()) == len(self.WORKERS), what="the workers' requests")
+        self.assertEqual(origins(), {name: self.server.url(f'/{name}.js')
+                                     for name in self.WORKERS})
         extension.unload()
 
 
