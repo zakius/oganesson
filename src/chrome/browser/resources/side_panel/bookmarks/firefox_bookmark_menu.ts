@@ -6,13 +6,11 @@
 // the end of the context menu of a bookmark or a folder. The browser makes
 // them (firefox_bookmark_page_menu.h), and this shows them in the page's menu.
 
-import '//resources/cr_elements/cr_icon/cr_icon.js';
-import '//resources/cr_elements/icons.html.js';
+import type {FirefoxMenuItem} from '//resources/cr_elements/firefox_menu_items.js';
+import {FirefoxMenuItems} from '//resources/cr_elements/firefox_menu_items.js';
+import type {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
-import type {CrLitElement, TemplateResult} from '//resources/lit/v3_0/lit.rollup.js';
-import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
-
-import type {BookmarksTreeNode, FirefoxMenuItem} from './bookmarks.mojom-webui.js';
+import type {BookmarksTreeNode} from './bookmarks.mojom-webui.js';
 import type {BookmarksApiProxy} from './bookmarks_api_proxy.js';
 import {BookmarksApiProxyImpl} from './bookmarks_api_proxy.js';
 
@@ -22,12 +20,21 @@ type MenuHost = CrLitElement&{close(): void};
 export class FirefoxBookmarkMenu {
   private api_: BookmarksApiProxy = BookmarksApiProxyImpl.getInstance();
   private host_: MenuHost;
-  private items_: FirefoxMenuItem[] = [];
+  readonly view: FirefoxMenuItems;
   // How many open() calls wait for their items.
   private opening_: number = 0;
 
   constructor(host: MenuHost) {
     this.host_ = host;
+    this.view = new FirefoxMenuItems(
+        (e, item) => this.api_.executeFirefoxMenuItem(item.commandId, {
+          middleButton: false,
+          altKey: e.altKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+        }),
+        () => host.close());
     this.api_.pageCallbackRouter.onFirefoxMenuItemsChanged.addListener(
         (items: FirefoxMenuItem[]) => this.setItems_(items));
   }
@@ -57,37 +64,8 @@ export class FirefoxBookmarkMenu {
     }
   }
 
-  render(): TemplateResult {
-    return html`
-      ${this.items_.length ? html`<hr>` : ''}
-      ${this.items_.map(item => item.separator ? html`<hr>` : html`
-        <button class="dropdown-item"
-            role="${item.checked ? 'menuitemcheckbox' : 'menuitem'}"
-            aria-checked="${item.checked ? 'true' : nothing}"
-            ?disabled="${!item.enabled}"
-            @click="${(e: MouseEvent) => this.onItemClick_(e, item)}">
-          ${item.label}
-          ${item.checked ? html`<cr-icon icon="cr:check"></cr-icon>` : ''}
-        </button>
-      `)}
-    `;
-  }
-
   private setItems_(items: FirefoxMenuItem[]) {
-    this.items_ = items;
+    this.view.setItems(items);
     this.host_.requestUpdate();
-  }
-
-  private onItemClick_(e: MouseEvent, item: FirefoxMenuItem) {
-    e.preventDefault();
-    e.stopPropagation();
-    this.api_.executeFirefoxMenuItem(item.commandId, {
-      middleButton: false,
-      altKey: e.altKey,
-      ctrlKey: e.ctrlKey,
-      metaKey: e.metaKey,
-      shiftKey: e.shiftKey,
-    });
-    this.host_.close();
   }
 }

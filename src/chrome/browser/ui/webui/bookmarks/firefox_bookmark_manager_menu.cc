@@ -29,6 +29,8 @@ base::ListValue ToList(const FirefoxBookmarkPageMenu::Items& items) {
                     .Set("label", item->label)
                     .Set("enabled", item->enabled)
                     .Set("checked", item->checked)
+                    .Set("icon", item->icon)
+                    .Set("children", ToList(item->children))
                     .Set("separator", item->separator));
   }
   return list;

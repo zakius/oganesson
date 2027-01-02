@@ -16,6 +16,9 @@ from chrome://local-state (preference()) and given in Firefox's form:
   DnsOverHttpsConfig); empty is no user value.
 - network.trr.bootstrapAddr is the server's endpoint address in that JSON
   form, which Chromium connects to without resolving the server's name.
+- network.trr.excluded-domains is the list that the browser keeps with the
+  add-on's values (firefox_doh_settings.h): Chromium has no such setting of the
+  user's.
 
 The test's own Services.prefs.set*() while the browser runs is the user's
 change in Settings (settingsPrivate, set_preference()). Chromium can't clear
@@ -30,11 +33,8 @@ policy and again without. Its add-on stays over the restarts, so that the
 prefs are checked while it is still there, as in Firefox.
 
 Left out, as this browser has no equal:
-- network.trr.excluded-domains: Chromium's DoH exclusion list is ChromeOS's
-  only (DnsOverHttpsExcludedDomains). Its checks are left out of
-  test_get_defaults (the pref's parsing), test_set and test_restore_prefs,
-  and the check in test_doh_lookup that an excluded name uses the native
-  resolver. The add-on's own values for excludedDomains are kept.
+- the user's own network.trr.excluded-domains, which test_get_defaults parses
+  and test_restore_prefs restores.
 - doh-rollout.disable-heuristics: Chromium has no DoH rollout. All of
   test_rollout_heuristics_pref's checks are of that pref, so the task is left
   out.
@@ -48,7 +48,9 @@ Firefox's extensions.webextOptionalPermissionPrompts turns its prompt off:
 here the user allows the prompt that permissions.request() shows
 (with_handling_user_input()). AddonManager's disable() is
 management.setEnabled() from chrome://extensions (head.set_enabled()), and
-its uninstall() is the add-on's unload. test_doh_lookup's TRRServer is
+its uninstall() is the add-on's unload. test_doh_lookup's excluded domain,
+native.example.com, is localhost.localdomain, whose subdomains the system
+resolves without a network. Its TRRServer is
 DohServer, a local DoH server (RFC 8484) over HTTPS, and its http2-ca.pem
 the browser's --ignore-certificate-errors.
 
@@ -72,9 +74,9 @@ from firefox import head, head_containers
 from harness import wait_for
 from test_browser_traffic import certificate
 
-# Firefox's TRR_PREFS that this browser has an equal of; not
-# network.trr.excluded-domains.
-MAPPED_PREFS = ('network.trr.mode', 'network.trr.uri', 'network.trr.bootstrapAddr')
+# Firefox's TRR_PREFS that this browser has an equal of.
+MAPPED_PREFS = ('network.trr.mode', 'network.trr.uri', 'network.trr.bootstrapAddr',
+                'network.trr.excluded-domains')
 
 DEFAULT_VALUE = {
     'mode': 'default',
@@ -248,7 +250,11 @@ class DnsDohSettingsTest(FirefoxTest):
     def preference(self, name):
         """Firefox's pref `name`, of MAPPED_PREFS, in this browser's form:
         None when it has no user value (prefHasUserValue() is false)."""
-        doh = self.read_local_state()['dns_over_https']
+        state = self.read_local_state()
+        if name == 'network.trr.excluded-domains':
+            kept = state['firefox_add_ons']['dns']['doh_state']['value']
+            return ','.join(kept.get('excluded', [])) or None
+        doh = state['dns_over_https']
         if name == 'network.trr.mode':
             if 'default' in doh['mode']['metadata']:
                 return None
@@ -623,7 +629,6 @@ class DnsDohSettingsTest(FirefoxTest):
         self.check_prefs({
             'network.trr.mode': 2,
             'network.trr.uri': 'https://user.example/dns',
-            'network.trr.excluded-domains': 'user.example',
             'network.trr.bootstrapAddr': None,
         })
         self.clear_trr_prefs()
@@ -729,7 +734,7 @@ class DnsDohSettingsTest(FirefoxTest):
                 'mode': 'doh-only',
                 'url': f'https://foo.example.com:{trr_server.port()}/dns-query',
                 'bootstrapAddress': '127.0.0.1',
-                'excludedDomains': ['native.example.com'],
+                'excludedDomains': ['localhost.localdomain'],
             })
             self.is_(reply.get('error'), None, 'set does not throw')
             self.is_(reply.get('result'), True, 'set returns true')
@@ -739,6 +744,11 @@ class DnsDohSettingsTest(FirefoxTest):
                      'The name is resolved through the configured DoH server')
             self.is_(trr_server.request_count('doh-ext.example.com', 'A'), 1,
                      'The DoH server received the query')
+
+            result = self.call(extension, 'resolve', 'sub.localhost.localdomain').get('result')
+            self.is_(result['isTRR'], False, 'Excluded domains use the native resolver')
+            self.is_(trr_server.request_count('sub.localhost.localdomain', 'A'), 0,
+                     'The DoH server did not receive the query for the excluded domain')
 
             extension.unload()
             self.check_prefs_unset('after unloading')

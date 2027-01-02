@@ -34,7 +34,8 @@ from firefox import (head, head_browserAction, head_containers, head_contentscri
                      head_dnr, head_mochitest, head_pageAction, head_page_overrides,
                      head_permissions, head_search, head_tabs, head_userScripts)
 from firefox.browser_ext_contextMenus import (
-    OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
+    OPEN_MENU, TOOLBAR_FOLDER_ROW, ContextMenusTest, click_in, close_webui_context_menu, find,
+    open_webui_context_menu, webui_menu_labels)
 from firefox.head_omnibox import OmniboxTest, enter_keyword, type_text
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
@@ -3516,6 +3517,99 @@ class FirefoxStaticThemeTest(BrowserTest):
         settings.eval("chrome.send('useDefaultTheme')")
         self.browser.close_target(settings)
         wait_for(lambda: head.frame_color(page) != '#204060', what="the browser's own theme")
+
+
+class FirefoxTranslucentThemeTest(FirefoxTest):
+    """A theme's images behind its translucent toolbars and selected tab
+    (oganesson#311), at the place that they have in the window."""
+
+    prefs = {'browser': {'theme': {'color_scheme2': 1}}}  # Light.
+    # At the right top of the window, as Firefox puts it. The red of a pixel is
+    # how far down it is, and the green an eighth of how far from the right.
+    IMAGE = """<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048">
+      <linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="255">
+        <stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient>
+      <linearGradient id="left" gradientUnits="userSpaceOnUse" x1="2048" y1="0" x2="8" y2="0">
+        <stop stop-color="#000"/><stop offset="1" stop-color="#0f0"/></linearGradient>
+      <rect width="2048" height="2048" fill="url(#down)"/>
+      <rect width="2048" height="2048" fill="url(#left)" style="mix-blend-mode: screen"/>
+    </svg>"""
+    COLORS = {'frame': '#204060', 'tab_background_text': '#fff', 'toolbar': 'rgba(0, 0, 255, 0.5)',
+              'toolbar_text': '#fff', 'tab_selected': 'transparent', 'tab_text': '#fff'}
+
+    def spots(self):
+        """A place without text or icons in each part of the window: a point on
+        the screen, and the part's own blue over the image, from 0 to 1."""
+        tab = self.browser.wait_view('Tab').bounds
+        toolbar = self.browser.wait_view('ToolbarView').bounds
+        bookmarks = self.browser.wait_view('BookmarkBarView').bounds
+        return {
+            'tab': ((tab['x'] + tab['width'] // 2, tab['y'] + tab['height'] - 5), 0),
+            'toolbar': ((toolbar['x'] + 1, toolbar['y'] + toolbar['height'] // 2), 0.5),
+            'bookmarks': ((bookmarks['x'] + bookmarks['width'] - 20,
+                           bookmarks['y'] + bookmarks['height'] // 2), 0.5)}
+
+    def wait_images(self, what):
+        def wrong():
+            window = self.browser.wait_view('BrowserView').bounds
+            found = {}
+            for part, ((x, y), own) in self.spots().items():
+                red = y - window['y']
+                green = (window['x'] + window['width'] - x) / 8
+                expected = (red * (1 - own), green * (1 - own), 255 * own)
+                color = self.browser.pixel(x, y)
+                if not near(color, expected):
+                    found[part] = (color, expected)
+            return found
+        try:
+            wait_for(lambda: not wrong())
+        except AssertionError:
+            raise AssertionError(f'{what}: {wrong()}') from None
+
+    def resize(self, page, **bounds):
+        window_id = head.window_of(self, page)
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window_id,
+                                  bounds={'windowState': 'normal'})
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window_id, bounds=bounds)
+
+    def check_window(self, page):
+        self.wait_images('the theme')
+        self.resize(page, width=900, height=600)
+        self.wait_images('a smaller window')
+        self.resize(page, width=1200, height=700)
+        self.wait_images('a larger window')
+
+    def test_images(self):
+        head.toggle_bookmarks_toolbar(self)
+        tabs = [target for target in self.browser.targets() if target['type'] == 'page']
+        page = Page(tabs[0])
+        theme = {'images': {'theme_frame': 'image.svg'}, 'colors': self.COLORS}
+        static = self.load_extension(manifest={'theme': theme}, files={'image.svg': self.IMAGE})
+        static.startup()
+        self.check_window(page)
+
+        url = 'data:image/svg+xml;base64,' + base64.b64encode(self.IMAGE.encode()).decode()
+        dynamic = self.load_extension(
+            manifest={'permissions': ['theme']},
+            background=JS("""theme => browser.test.onMessage.addListener(async colors => {
+              await browser.theme.update({...theme, colors});
+              browser.test.sendMessage("updated");
+            })""", json.dumps({'images': {'theme_frame': url}})))
+        dynamic.startup()
+        static.unload()
+
+        def update(colors):
+            dynamic.send_message(colors)
+            dynamic.await_message('updated')
+        update(self.COLORS)
+        self.check_window(page)
+
+        # Without the theme's own text colours, the plain colour over the frame's.
+        update({name: color for name, color in self.COLORS.items()
+                if name not in ('tab_background_text', 'toolbar_text', 'tab_text')})
+        x, y = self.spots()['toolbar'][0]
+        wait_for(lambda: near(self.browser.pixel(x, y), (16, 32, 175)), what='the plain toolbar')
+        dynamic.unload()
 
 
 class FirefoxDarkThemeTest(BrowserTest):
@@ -11034,12 +11128,24 @@ class FirefoxPrintTest(FirefoxTest):
     hosts = ('example.com',)
     routes = {'/': (200, {'Content-Type': 'text/html'},
                     b'<!DOCTYPE html><title>Title</title><p>First</p>'
-                    b'<p style="break-before: page">Second</p>')}
+                    b'<p style="break-before: page">Second</p>'),
+              # A red colour and a blue image, each 192 pixels wide and high.
+              '/backgrounds': (200, {'Content-Type': 'text/html'},
+                               b'<!DOCTYPE html><style>body { margin: 0 }'
+                               b'div { width: 192px; height: 192px }</style>'
+                               b'<div style="background-color: red"></div>'
+                               b'<div style="background-image: linear-gradient(blue, blue)"></div>'),
+              '/distance': (200, {'Content-Type': 'text/html'},
+                            b'<!DOCTYPE html><style>body { margin: 0 }'
+                            b'span { position: absolute; left: 96px }</style>'
+                            b'Start<span>End</span>'),
+              '/wide': (200, {'Content-Type': 'text/html'},
+                        b'<!DOCTYPE html><style>body { margin: 0 }'
+                        b'div { width: 1000px; text-align: right }</style>'
+                        b'Start<div>End</div>')}
 
-    def words(self, name, settings):
-        """The words of the PDF file that saveAsPDF(settings) makes, with
-        their places on the page in points: for each page its size and
-        {word: (left, top)}."""
+    def save(self, name, settings):
+        """The PDF file that saveAsPDF(settings) makes."""
         extension = self.load_extension(background=JS(
             """async settings => {
               browser.test.sendMessage("status", await browser.tabs.saveAsPDF(settings));
@@ -11048,9 +11154,13 @@ class FirefoxPrintTest(FirefoxTest):
         self.browser.answer_save_dialog()
         self.assertEqual(extension.await_message('status'), 'saved')
         extension.unload()
-        html = subprocess.run(
-            ['pdftotext', '-bbox', self.browser.home / 'Downloads' / f'{name}.pdf', '-'],
-            capture_output=True, text=True, check=True).stdout
+        return self.browser.home / 'Downloads' / f'{name}.pdf'
+
+    def words(self, name, settings):
+        """The words of that file, with their places on the page in points: for
+        each page its size and {word: (left, top)}."""
+        html = subprocess.run(['pdftotext', '-bbox', self.save(name, settings), '-'],
+                              capture_output=True, text=True, check=True).stdout
         return [((round(float(width)), round(float(height))),
                  {word: (float(left), float(top)) for left, top, word in re.findall(
                      r'<word xMin="([^"]+)" yMin="([^"]+)"[^>]*>([^<]*)<', page)})
@@ -11089,6 +11199,50 @@ class FirefoxPrintTest(FirefoxTest):
         self.assertAlmostEqual(top, 36, delta=4)
         self.assertAlmostEqual(words['First'][0], 144, delta=8)
         self.assertGreater(words['First'][1], 72)
+
+    def test_4_backgrounds(self):
+        page = self.open_tab('http://example.com/backgrounds')
+        red, blue, white = (255, 0, 0), (0, 0, 255), (255, 255, 255)
+        for colors, images in itertools.product((False, True), repeat=2):
+            path = self.save(f'backgrounds-{colors}-{images}', {
+                'showBackgroundColors': colors, 'showBackgroundImages': images})
+            # A pixel for each point, in the middle of each element.
+            ppm = subprocess.run(['pdftoppm', '-r', '72', path], capture_output=True,
+                                 check=True).stdout
+            self.assertEqual(ppm[:15], b'P6\n612 792\n255\n')
+            found = [tuple(ppm[15 + 3 * (612 * y + 108):][:3]) for y in (108, 252)]
+            self.assertEqual(found, [red if colors else white, blue if images else white],
+                             (colors, images))
+        self.browser.close_target(page)
+
+    def distance(self, name, settings):
+        """How far End is right of Start, in points: 72 at 100%."""
+        words = self.words(name, settings)[0][1]
+        return words['End'][0] - words['Start'][0] if 'End' in words else None
+
+    def test_5_scaling(self):
+        page = self.open_tab('http://example.com/distance')
+        for scaling in (0.05, 1, 3, 5):
+            distance = self.distance(f'scaling-{scaling}',
+                                     {'shrinkToFit': False, 'scaling': scaling})
+            self.assertAlmostEqual(distance, 72 * scaling, delta=2, msg=scaling)
+        # The page fits, so it isn't scaled.
+        distance = self.distance('fits', {'shrinkToFit': True, 'scaling': 3})
+        self.assertAlmostEqual(distance, 72, delta=2)
+        self.browser.close_target(page)
+
+    def test_6_shrink_to_fit(self):
+        page = self.open_tab('http://example.com/wide')
+        shrunk = self.distance('shrunk', {'shrinkToFit': True})
+        self.assertLess(shrunk, 540)
+        page.eval("document.querySelector('div').style.width = '3000px'")
+        shrunk = self.distance('shrunk-much', {'shrinkToFit': True})
+        self.assertLess(shrunk, 540)
+        page.eval("document.querySelector('div').style.width = ''")
+        # 1000 pixels are 750 points, and the page is 612 wide.
+        cut = self.distance('cut', {'shrinkToFit': False})
+        self.assertTrue(cut is None or cut > 700, cut)
+        self.browser.close_target(page)
 
     def test_3_print(self):
         page = self.open_tab('http://example.com/')
@@ -11601,12 +11755,66 @@ class FirefoxHiddenTabsTest(FirefoxTest):
                  what='the window to close')
         self.assertEqual(self.run_js('return "one" in ids;'), False)
 
+    def test_moving_the_last_visible_tab_closes_the_window(self):
+        # As above, and the visible tab goes to the first window.
+        self.run_js('''
+            const {id} = await browser.windows.create({tabId: ids.two});
+            await browser.tabs.move(ids.one, {windowId: id, index: -1});
+            await browser.tabs.update(ids.two, {active: true});
+            await browser.tabs.hide(ids.one);''')
+        self.wait_shown(3)
+        self.run_js('const {windowId} = await browser.tabs.get(ids.three);'
+                    'await browser.tabs.move(ids.two, {windowId, index: -1});')
+        wait_for(lambda: self.run_js('return (await browser.windows.getAll()).length;') == 1,
+                 what='the window to close')
+        self.assertEqual(self.run_js('return ["one" in ids, "two" in ids];'), [False, True])
+
+    def test_split_view(self):
+        """The half beside the active tab leaves the split view and hides, and
+        a split view in the background hides whole."""
+        split = '''
+            return (await Promise.all([ids.one, ids.two].map(id => browser.tabs.get(id))))
+              .map(tab => [tab.hidden, tab.splitViewId !== browser.tabs.SPLIT_VIEW_ID_NONE]);'''
+        self.run_js('await browser.tabs.createSplit([ids.one, ids.two]);'
+                    'await browser.tabs.update(ids.two, {active: true});')
+        self.assertEqual(self.run_js(split), [[False, True], [False, True]])
+        self.assertTrue(self.run_js(
+            'return (await browser.tabs.hide([ids.one, ids.two])).join() === `${ids.one}`;'))
+        self.assertEqual(self.run_js(split), [[True, False], [False, False]])
+        self.wait_shown(3)
+        self.wait_active('two')
+
+        self.run_js('await browser.tabs.show(ids.one);'
+                    'await browser.tabs.createSplit([ids.one, ids.two]);'
+                    'await browser.tabs.update(ids.three, {active: true});')
+        self.assertTrue(self.run_js('''
+            const both = [ids.one, ids.two];
+            return (await browser.tabs.hide([...both, ids.one])).join() === both.join();'''))
+        self.assertEqual(self.run_js(split), [[True, True], [True, True]])
+        self.wait_split(shown=False)
+
+        # One half takes the other along.
+        self.run_js('await browser.tabs.show([ids.one, ids.two]);')
+        self.wait_split(shown=True)
+        self.assertTrue(self.run_js(
+            'return (await browser.tabs.hide(ids.two)).join() === `${ids.two}`;'))
+        self.assertEqual(self.run_js(split), [[True, True], [True, True]])
+        self.wait_split(shown=False)
+
+    def wait_split(self, shown):
+        self.wait_shown(4 if shown else 2)
+
 
 class FirefoxHiddenTabsVerticalTest(FirefoxHiddenTabsTest):
     """The same with vertical tabs."""
 
     prefs = {'helium': {'browser': {'layout': 2}}}
     tab_view = 'TabView'
+
+    def wait_split(self, shown):
+        # The split view has a view of its own, whose tabs stay visible in it.
+        wait_for(lambda: [v.visible for v in self.browser.views('SplitTabView')] == [shown],
+                 what='the split view to show' if shown else 'the split view to hide')
 
 
 class FirefoxSidebarOpenTest(FirefoxTest):
@@ -12200,7 +12408,8 @@ class FirefoxDnsTest(FirefoxTest):
 class FirefoxDohSettingsTest(FirefoxTest):
     """Firefox's dns.dohSettings (dubna#249), where Firefox's own test doesn't
     look: a cached address keeps isTRR, a config without a server gets one,
-    set() wins over what the user changed after the last one, clear() gives the
+    set() wins over what the user changed after the last one, excludedDomains
+    takes effect at once, clear() gives the
     user the latest of their own values back, and only a set() of an add-on that
     controls the setting changes anything."""
 
@@ -12250,6 +12459,44 @@ class FirefoxDohSettingsTest(FirefoxTest):
             extension.unload()
         finally:
             server.stop()
+
+    def test_excluded_domains(self):
+        """A name of an excluded domain, as the domain itself: cached answers
+        don't outlive a change of the list, and the list ends when the user
+        changes secure DNS."""
+        name = 'sub.localhost.localdomain'  # The system knows it without a network.
+        server = DohServer('doh.test')
+        before = self.secure_dns()
+        try:
+            server.register_doh_answers(name, 'A', {
+                'answers': [{'ttl': 300, 'data': '192.0.2.9'}]})
+            config = {'mode': 'doh-only', 'bootstrapAddress': '127.0.0.1',
+                      'url': f'https://doh.test:{server.port()}/dns-query'}
+            extension, run = self.load('doh-excluded@oganesson.test')
+            by_server = {'addresses': ['192.0.2.9'], 'isTRR': True}
+
+            run('set', config)
+            self.assertEqual(run('resolve', name), by_server)
+            run('set', {**config, 'excludedDomains': ['LocalDomain']})
+            by_system = run('resolve', name)
+            self.assertIs(by_system['isTRR'], False)
+            self.assertIn('127.0.0.1', by_system['addresses'])
+            run('set', {**config, 'excludedDomains': [name]})
+            self.assertEqual(run('resolve', name), by_system)
+            run('set', {**config, 'excludedDomains': ['host.localdomain']})
+            self.assertEqual(run('resolve', name), by_server)
+            run('set', {**config, 'excludedDomains': [name]})
+            self.assertEqual(run('resolve', name.upper()), by_system)
+
+            # Another path: the user's own server.
+            templates = self.secure_dns()[1].replace('/dns-query', '/user')
+            head_containers.set_pref(self, 'dns_over_https.templates', templates)
+            wait_for(lambda: run('resolve', name) == by_server, what='the server to resolve it')
+            extension.unload()
+        finally:
+            server.stop()
+            head_containers.set_pref(self, 'dns_over_https.templates', before[1])
+            head_containers.set_pref(self, 'dns_over_https.mode', before[0])
 
     def test_control(self):
         before = self.secure_dns()
@@ -12517,8 +12764,12 @@ class FirefoxSidebarWebsiteTest(FirefoxTest):
 class FirefoxBookmarkManagerMenuTest(FirefoxTest):
     """A Firefox add-on's bookmark items in the context menu of the bookmark
     manager, chrome://bookmarks, which its page draws itself (oganesson#104):
-    for one bookmark or folder, in the list and in the folder tree. A submenu's
-    items follow its title. The events come as on the bookmark bar."""
+    for one bookmark or folder, in the list and in the folder tree, with their
+    icons and submenus (oganesson#308). The events come as on the bookmark bar.
+    The bookmarks side panel's menu has the same items."""
+
+    # A disabled item in the submenu, a submenu in the submenu, and one whose
+    # only item is hidden.
 
     BACKGROUND = JS("""async function background() {
       const {bookmarks, menus} = browser;
@@ -12535,14 +12786,78 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
       menus.create({parentId: "parent", id: "keep", type: "checkbox", checked: true,
                     title: "Keep", contexts});
       menus.create({parentId: "parent", id: "line", type: "separator", contexts});
-      menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts},
+      menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts});
+      menus.create({parentId: "parent", id: "more", title: "More", contexts});
+      menus.create({parentId: "parent", id: "empty", title: "Empty", contexts});
+      menus.create({parentId: "empty", id: "hidden", title: "Hidden", visible: false, contexts});
+      menus.create({parentId: "more", id: "deep", title: "Deep", contexts},
                    () => browser.test.sendMessage("ready", folder.id));
     }""")
-    LABELS = ['Add-on <b>menu</b>', 'Keep', 'Off']
+    LABELS = ['Keep', 'Off', 'More', 'Empty']
+    SUBMENU = find('el => el.dataset.firefoxSubmenu && el.open')
+    # The innermost one that is open: a submenu comes after the one it is in.
+    LAST_SUBMENU = """(() => {
+      const root = %s?.getRootNode();
+      return [...root?.querySelectorAll("[data-firefox-submenu]") ?? []]
+          .filter(menu => menu.open).at(-1);
+    })()""" % SUBMENU
+
+    def submenu_labels(self, page):
+        return page.eval(f'[...({self.LAST_SUBMENU})?.querySelectorAll("button") ?? []]'
+                         '.map(b => b.textContent.trim())')
+
+    def wait_submenu(self, page, labels):
+        wait_for(lambda: self.submenu_labels(page) == labels,
+                 what=f'{labels}, not {self.submenu_labels(page)}')
+
+    def item(self, menu, label):
+        return (f'[...({menu}).querySelectorAll("button")]'
+                f'.find(b => b.textContent.trim() == {json.dumps(label)})')
+
+    def press(self, page, key):
+        for kind in ('keyDown', 'keyUp'):
+            page.call('Input.dispatchKeyEvent', type=kind, key=key, code=key,
+                      windowsVirtualKeyCode={'ArrowLeft': 37, 'ArrowRight': 39, 'Escape': 27}[key])
+
+    def check_submenus(self, page):
+        """The add-on's item in the open menu, with the add-on's icon, and its
+        submenus by the mouse and the keyboard. Leaves the first one open."""
+        title = self.item(OPEN_MENU, 'Add-on <b>menu</b>')
+        self.assertTrue(page.eval(
+            f'(async () => {{ const image = ({title}).querySelector("img");'
+            ' await image.decode(); return image.src.startsWith("data:image/png")'
+            ' && image.getBoundingClientRect().width == 16; })()'))
+        self.assertEqual(self.submenu_labels(page), [])
+        click_in(page, title)
+        self.wait_submenu(page, self.LABELS)
+        self.assertEqual(
+            page.eval(f'[...{self.SUBMENU}.querySelectorAll("button")]'
+                      '.map(b => [b.disabled, b.getAttribute("aria-checked"),'
+                      ' b.getAttribute("aria-haspopup")])'),
+            [[False, 'true', None], [True, None, None], [False, None, 'menu'], [True, None, None]])
+        click_in(page, self.item(self.SUBMENU, 'More'))
+        self.wait_submenu(page, ['Deep'])
+        self.press(page, 'ArrowLeft')
+        self.wait_submenu(page, self.LABELS)
+        self.press(page, 'ArrowRight')
+        self.wait_submenu(page, ['Deep'])
+        self.press(page, 'Escape')
+        self.wait_submenu(page, self.LABELS)
+        self.press(page, 'Escape')
+        self.wait_submenu(page, [])
+        self.assertIn('Add-on <b>menu</b>', webui_menu_labels(page), 'the menu stays')
+        click_in(page, title)
+        self.wait_submenu(page, self.LABELS)
+
+    def click_submenu(self, page, label):
+        """Clicks the item of the innermost submenu, and every menu closes."""
+        click_in(page, self.item(self.LAST_SUBMENU, label))
+        wait_for(lambda: page.eval(f'!{OPEN_MENU}'), what='the menus to close')
 
     def test_items(self):
         extension = self.load_extension(
-            manifest={'permissions': ['menus', 'bookmarks']}, background=self.BACKGROUND)
+            manifest={'permissions': ['menus', 'bookmarks'], 'icons': {'32': 'icon.png'}},
+            files={'icon.png': png(32)}, background=self.BACKGROUND)
         extension.startup()
         folder_id = extension.await_message('ready')
         page = self.open_tab('chrome://bookmarks/?id=1')
@@ -12553,13 +12868,10 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         for node in (folder, bookmark):
             wait_for(lambda node=node: page.eval(f'!!{node}'), what='the row in the bookmark manager')
 
-        self.assertEqual(open_webui_context_menu(page, folder)[-3:], self.LABELS)
+        self.assertEqual(open_webui_context_menu(page, folder)[-1], 'Add-on <b>menu</b>')
         self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], folder_id])
-        self.assertEqual(
-            page.eval(f'[...{OPEN_MENU}.querySelectorAll("button")].slice(-3)'
-                      '.map(b => [b.disabled, b.getAttribute("aria-checked")])'),
-            [[True, None], [False, 'true'], [True, None]])
-        close_webui_context_menu(page, 'Keep')
+        self.check_submenus(page)
+        self.click_submenu(page, 'Keep')
         self.assertEqual(extension.await_message('event'),
                          ['clicked', 'keep', folder_id, False, True])
         self.assertEqual(extension.await_message('event'), ['hidden'])
@@ -12567,7 +12879,7 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         # The folder tree, with Firefox's ID for the bookmark bar's folder.
         bar = find('el => el.tagName == "BOOKMARKS-FOLDER-NODE" && el.item_?.legacyId == 1')
         labels = open_webui_context_menu(page, f'{bar}.shadowRoot.querySelector("#container")')
-        self.assertEqual(labels[-3:], self.LABELS)
+        self.assertEqual(labels[-1], 'Add-on <b>menu</b>')
         self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], 'toolbar_____'])
         close_webui_context_menu(page)
         self.assertEqual(extension.await_message('event'), ['hidden'])
@@ -12576,10 +12888,29 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         click_in(page, folder)
         page.eval(f'{bookmark}.dispatchEvent(new MouseEvent('
                   '"click", {ctrlKey: true, bubbles: true, composed: true}))')
-        self.assertNotIn('Keep', open_webui_context_menu(page, folder))
+        self.assertNotIn('Add-on <b>menu</b>', open_webui_context_menu(page, folder))
         close_webui_context_menu(page)
 
         self.browser.close_target(page)
+        extension.unload()
+
+    def test_side_panel(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['menus', 'bookmarks'], 'icons': {'32': 'icon.png'}},
+            files={'icon.png': png(32)}, background=self.BACKGROUND)
+        extension.startup()
+        extension.await_message('ready')
+        page = ContextMenusTest.show_bookmarks_side_panel(self)
+        labels = open_webui_context_menu(page, TOOLBAR_FOLDER_ROW)
+        self.assertEqual(labels[-1], 'Add-on <b>menu</b>')
+        self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], 'toolbar_____'])
+        self.check_submenus(page)
+        click_in(page, self.item(self.SUBMENU, 'More'))
+        self.wait_submenu(page, ['Deep'])
+        self.click_submenu(page, 'Deep')
+        self.assertEqual(extension.await_message('event'),
+                         ['clicked', 'deep', 'toolbar_____', None, True])
+        self.assertEqual(extension.await_message('event'), ['hidden'])
         extension.unload()
 
 
@@ -15181,6 +15512,85 @@ class FirefoxHomePageTest(FirefoxTest):
         path.write_text(json.dumps(prefs))
         self.browser.start()
         self.assertEqual(self.home_page(), 'https://last.example/')
+
+        # The browser starts with the home page, once the user kept it.
+        self.assertFalse(self.home_page_open())
+        page = head.open_window(self)
+        self.assertNotIn('last.example', head_page_overrides.location(page))
+        head_page_overrides.answer(self, head_page_overrides.KEEP_HOME)
+        self.browser.quit()
+        self.browser.start()
+        wait_for(self.home_page_open, what='the home page at the start')
+
+    def home_page_open(self):
+        return any(target['url'].startswith('https://last.example')
+                   for target in self.browser.targets())
+
+    def test_new_windows(self):
+        """A window with a tab or a page of its own, and a private window, keep
+        their page."""
+        extension = self.load_extension(
+            manifest={'chrome_settings_overrides': {'homepage': 'home.html'},
+                      'permissions': ['tabs']},
+            files={'home.html': '<!DOCTYPE html>home'}, incognito_override='spanning',
+            background=JS("""function background() {
+              let id;
+              browser.test.onMessage.addListener(async (message, options) => {
+                if (message === "close") {
+                  await browser.windows.remove(id);
+                  browser.test.sendMessage("closed");
+                  return;
+                }
+                if (message === "move") {
+                  const [tab] = await browser.tabs.query({url: options});
+                  options = {tabId: tab.id};
+                }
+                const opened = await browser.windows.create(options);
+                id = opened.id;
+                browser.test.sendMessage("window");
+              });
+            }"""))
+        extension.startup()
+        home = f'moz-extension://{extension.id}/home.html'
+
+        def opened(options):
+            """The address of the page in the window that windows.create() opens."""
+            before = {target['id'] for target in self.browser.targets()}
+            extension.send_message('create', options)
+            extension.await_message('window')
+            page = Page(wait_for(lambda: next(
+                (target for target in self.browser.targets()
+                 if target['id'] not in before and target['type'] == 'page'), None),
+                what='the window'))
+            page.wait_loaded('the window')
+            url = head_page_overrides.location(page)
+            page.close()
+            extension.send_message('close')
+            extension.await_message('closed')
+            return url
+
+        self.assertNotEqual(opened({}), home, 'not kept yet')
+        page = head.open_window(self)
+        head_page_overrides.answer(self, head_page_overrides.KEEP_HOME)
+        head.close_window(self, head.window_of(self, page))
+
+        self.assertEqual(opened({}), home)
+        self.assertEqual(opened({'type': 'popup'}), home)
+        own = self.server.url('/')
+        self.assertEqual(opened({'url': own}), own)
+        self.assertNotEqual(opened({'incognito': True}), home)
+        tab = self.open_tab(own)
+        before = {target['id'] for target in self.browser.targets()}
+        extension.send_message('move', own)
+        extension.await_message('window')
+        self.assertEqual({target['id'] for target in self.browser.targets()}, before,
+                         'no home page beside the moved tab')
+        self.browser.close_target(tab)
+        page = head.open_private_window(self)
+        self.assertNotEqual(head_page_overrides.location(page), home)
+        head_page_overrides.check_no_dialog(self, head_page_overrides.KEEP_HOME, 'no dialog')
+        head.close_window(self, head.window_of(self, page))
+        extension.unload()
 
 
 class FirefoxDataCollectionTest(FirefoxTest):

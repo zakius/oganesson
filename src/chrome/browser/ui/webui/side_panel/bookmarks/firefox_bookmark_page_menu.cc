@@ -9,52 +9,57 @@
 #include <utility>
 
 #include "base/strings/utf_string_conversions.h"
+#include "ui/base/models/image_model.h"
+#include "ui/base/webui/web_ui_util.h"
 #include "ui/events/event_constants.h"
+#include "ui/gfx/image/image.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_rep.h"
 #include "ui/gfx/text_utils.h"
 
 namespace {
 
 using Items = FirefoxBookmarkPageMenu::Items;
 
-// None at the start or after another one, which hidden items would leave.
-void AppendSeparator(Items& items) {
-  if (items.empty() || items.back()->separator) {
-    return;
-  }
-  auto separator = side_panel::mojom::FirefoxMenuItem::New();
-  separator->separator = true;
-  items.push_back(std::move(separator));
-}
-
-void AppendItems(const ui::MenuModel& model,
-                 const extensions::FirefoxBookmarkMenu& menu,
-                 Items& items) {
+Items VisibleItems(const ui::MenuModel& model,
+                   const extensions::FirefoxBookmarkMenu& menu) {
+  Items items;
   for (size_t i = 0; i < model.GetItemCount(); ++i) {
+    auto item = side_panel::mojom::FirefoxMenuItem::New();
     if (model.GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR) {
-      AppendSeparator(items);
+      // None at the start or after another one, which hidden items would leave.
+      if (!items.empty() && !items.back()->separator) {
+        item->separator = true;
+        items.push_back(std::move(item));
+      }
       continue;
     }
     int command_id = model.GetCommandIdAt(i);
     if (!menu.IsCommandIdVisible(command_id)) {
       continue;
     }
-    const ui::MenuModel* submenu = model.GetSubmenuModelAt(i);
-    if (submenu) {
-      AppendSeparator(items);
-    }
-    auto item = side_panel::mojom::FirefoxMenuItem::New();
     item->command_id = command_id;
     // The page's menu has no access keys.
     item->label =
         base::UTF16ToUTF8(gfx::RemoveAccelerator(model.GetLabelAt(i)));
-    item->enabled = !submenu && menu.IsCommandIdEnabled(command_id);
+    item->enabled = menu.IsCommandIdEnabled(command_id);
     item->checked = menu.IsCommandIdChecked(command_id);
-    items.push_back(std::move(item));
-    if (submenu) {
-      AppendItems(*submenu, menu, items);
-      AppendSeparator(items);
+    if (const ui::ImageModel icon = model.GetIconAt(i); icon.IsImage()) {
+      // Sharp on a screen of any scale up to 2.
+      item->icon = webui::GetBitmapDataUrl(
+          icon.GetImage().AsImageSkia().GetRepresentation(2.0f).GetBitmap());
     }
+    if (const ui::MenuModel* submenu = model.GetSubmenuModelAt(i)) {
+      item->children = VisibleItems(*submenu, menu);
+      // Nothing opens, and the title isn't an item to click.
+      item->enabled &= !item->children.empty();
+    }
+    items.push_back(std::move(item));
   }
+  if (!items.empty() && items.back()->separator) {
+    items.pop_back();
+  }
+  return items;
 }
 
 }  // namespace
@@ -73,12 +78,7 @@ FirefoxBookmarkPageMenu::~FirefoxBookmarkPageMenu() {
 }
 
 FirefoxBookmarkPageMenu::Items FirefoxBookmarkPageMenu::GetItems() const {
-  Items items;
-  AppendItems(model_, menu_, items);
-  if (!items.empty() && items.back()->separator) {
-    items.pop_back();
-  }
-  return items;
+  return VisibleItems(model_, menu_);
 }
 
 void FirefoxBookmarkPageMenu::Execute(
@@ -101,6 +101,10 @@ void FirefoxBookmarkPageMenu::Execute(
     event_flags |= ui::EF_SHIFT_DOWN;
   }
   menu_.ExecuteCommand(command_id, event_flags);
+}
+
+void FirefoxBookmarkPageMenu::OnIconChanged(int command_id) {
+  items_changed_.Run(GetItems());
 }
 
 void FirefoxBookmarkPageMenu::OnMenuStructureChanged() {

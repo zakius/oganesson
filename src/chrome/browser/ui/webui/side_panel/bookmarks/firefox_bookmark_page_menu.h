@@ -32,8 +32,8 @@ class FirefoxBookmarkPageMenu : public ui::MenuModelDelegate {
   using Items = std::vector<side_panel::mojom::FirefoxMenuItemPtr>;
 
   // `items_changed` gets the new items when an add-on's menus.refresh()
-  // changes them. The page has to take them: the command IDs of its old ones
-  // may now be other items'.
+  // changes them, or an icon has loaded. The page has to take them: the command
+  // IDs of its old ones may now be other items'.
   FirefoxBookmarkPageMenu(content::BrowserContext* context,
                           const bookmarks::BookmarkNode& node,
                           base::RepeatingCallback<void(Items)> items_changed);
@@ -41,15 +41,14 @@ class FirefoxBookmarkPageMenu : public ui::MenuModelDelegate {
   FirefoxBookmarkPageMenu& operator=(const FirefoxBookmarkPageMenu&) = delete;
   ~FirefoxBookmarkPageMenu() override;
 
-  // The visible items. The pages' menus have no submenus, so a submenu's
-  // items follow its title, which is a disabled item.
+  // The visible items, a submenu's in its title's `children`.
   Items GetItems() const;
 
   void Execute(int command_id, const ui::mojom::ClickModifiers& modifiers);
 
  private:
   // ui::MenuModelDelegate:
-  void OnIconChanged(int command_id) override {}
+  void OnIconChanged(int command_id) override;
   void OnMenuStructureChanged() override;
 
   // Without a delegate: GetItems() asks `menu_`, which fills the model, for

@@ -4,7 +4,8 @@
 # horizontal and vertical strips, tab search, the address bar's "Switch to tab", keyboard and MRU
 # switching, range selection, the close and bookmark commands and the tab count in a window's
 # title. As in Firefox, a window closes with its last visible tab and takes its hidden tabs along
-# (tab_strip_model_oganesson.cc), and a restored window hides them again.
+# (tab_strip_model_oganesson.cc), also when an add-on moves that tab to another window
+# (zakius/oganesson#309), and a restored window hides them again.
 --- a/chrome/browser/autocomplete/tab_matcher_desktop.cc
 +++ b/chrome/browser/autocomplete/tab_matcher_desktop.cc
 @@ -5,6 +5,7 @@
@@ -227,7 +228,27 @@
  #include "chrome/browser/extensions/tab_helper.h"
  #include "chrome/browser/glic/public/glic_enabling.h"
  #include "chrome/browser/lifetime/browser_shutdown.h"
-@@ -1478,7 +1479,8 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group,
+@@ -668,6 +669,10 @@
+                                        "trying to detach web contents.";
+   tabs::TabModel* active_tab_model = GetActiveTabModel();
+   tabs::TabModel* tab_model = GetTabModelAtIndex(index);
++  if (tab_detach_reason ==
++      tabs::TabInterface::DetachReason::kInsertIntoOtherWindow) {
++    CloseWindowIfMoveLeavesOnlyHiddenTabs(*this, {tab_model});
++  }
+   if (index == active_index() && !closing_all_) {
+     tab_model->WillDeactivate(base::PassKey<TabStripModel>());
+   }
+@@ -948,6 +953,8 @@
+     base::OnceCallback<std::unique_ptr<tabs::TabCollection>()>
+         execute_detach_collection_operation,
+     base::OnceClosure execute_tabs_notify_observer_operation) {
++  CloseWindowIfMoveLeavesOnlyHiddenTabs(*this,
++                                        collection->GetTabsRecursive());
+   // Get Tabs and Indices in collection
+   std::vector<tabs::TabInterface*> tabs_in_collection =
+       collection->GetTabsRecursive();
+@@ -1479,7 +1486,8 @@
    for (int index = 0; index < count() && !has_replacement; ++index) {
      has_replacement = (index < static_cast<int>(group_range.start()) ||
                         index >= static_cast<int>(group_range.end())) &&
@@ -237,7 +258,7 @@
    }
    if (!has_replacement) {
      delegate_->AddTabAt(GURL(), -1, /*foreground=*/true);
-@@ -1637,6 +1639,12 @@ bool TabStripModel::IsTabPinned(int index) const {
+@@ -1638,6 +1646,12 @@
  }
  
  bool TabStripModel::IsTabCollapsed(int index) const {
@@ -250,7 +271,7 @@
    std::optional<tab_groups::TabGroupId> group = GetTabGroupForTab(index);
    return group.has_value() && IsGroupCollapsed(group.value());
  }
-@@ -2067,8 +2075,12 @@ void TabStripModel::SelectPreviousTab(TabStripUserGestureDetails detail) {
+@@ -2068,8 +2082,12 @@
  }
  
  void TabStripModel::SelectLastTab(TabStripUserGestureDetails detail) {
@@ -265,7 +286,7 @@
    }
  }
  
-@@ -3114,7 +3126,7 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3115,7 +3133,7 @@
      case CommandMoveTabsToNewWindow: {
        std::vector<tabs::TabHandle> tabs = GetTabsForCommand(context_tab);
        const bool would_leave_strip_empty =
@@ -274,7 +295,7 @@
        return !would_leave_strip_empty &&
               delegate()->CanMoveTabsToWindow(GetSortedIndicesForTabs(tabs));
      }
-@@ -3983,7 +3995,8 @@ void TabStripModel::ExecuteCloseTabs(
+@@ -3984,7 +4002,8 @@
      }
    }
    if (KeepsWindowsWithoutTabs() && !tabs_to_close.empty() && !closing_all_ &&
@@ -284,7 +305,7 @@
        delegate()->IsNormalWindow()) {
      delegate()->AddTabAt(GURL(), -1, true);
    }
-@@ -4275,7 +4288,9 @@ std::optional<int> TabStripModel::GetNextExpandedActiveTab(
+@@ -4276,7 +4295,9 @@
    CHECK(group_model()->ContainsTabGroup(collapsing_group));
    gfx::Range group_tab_indices =
        group_model()->GetTabGroup(collapsing_group)->ListTabs();
@@ -295,7 +316,7 @@
  }
  
  void TabStripModel::ForgetAllOpeners() {
-@@ -4389,7 +4404,8 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsDiscardedByCommand(
+@@ -4390,7 +4411,8 @@
    // ones.
    std::vector<tabs::TabHandle> tabs;
    for (tabs::TabInterface* tab : *this) {
@@ -305,7 +326,7 @@
        tabs.push_back(tab->GetHandle());
      }
    }
-@@ -4435,7 +4451,8 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4436,7 +4458,8 @@
        continue;
      }
  
@@ -315,7 +336,7 @@
        continue;
      }
  
-@@ -4629,6 +4646,11 @@ void TabStripModel::CloseTabs(base::span<content::WebContents* const> items,
+@@ -4630,6 +4653,11 @@
      return;
    }
  
@@ -327,7 +348,7 @@
    const bool closing_all = static_cast<int>(filtered_items.size()) == count();
    base::WeakPtr<TabStripModel> ref = weak_factory_.GetWeakPtr();
    if (closing_all) {
-@@ -4687,7 +4709,11 @@ std::vector<tabs::TabInterface*> TabStripModel::GetTabRange(
+@@ -4688,7 +4716,11 @@
    auto start = tabs::TabCollection::TabIterator(left);
    auto end = ++tabs::TabCollection::TabIterator(right);
  
@@ -340,7 +361,7 @@
  }
  
  tabs::TabInterface* TabStripModel::GetFirstSelectedTab() const {
-@@ -4987,9 +5013,10 @@ void TabStripModel::SelectMRUTab(TabRelativeDirection direction,
+@@ -4988,9 +5020,10 @@
    }
  
    // Tabs closed or moved to another window since the cycle started drop out;
@@ -353,7 +374,7 @@
    });
    if (mru_cycle_list_.empty()) {
      return;
-@@ -6571,7 +6598,8 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6580,7 +6613,8 @@
      // otherwise a legitimate selection, so it is kept separate from the
      // visibility check below.
      auto is_valid_for_focus = [this, &focused_group](int index) {

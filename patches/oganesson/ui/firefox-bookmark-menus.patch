@@ -8,6 +8,8 @@
 #   browser's firefox_bookmark_page_menu.h.
 # - webui/bookmarks and resources/bookmarks: so does the bookmark manager's page
 #   (zakius/oganesson#104), through firefox_bookmark_manager_menu.h.
+# - webui/resources/cr_elements: what both pages render, with icons and submenus
+#   (zakius/oganesson#308), is firefox_menu_items.ts.
 # - BUILD.gn: the new files.
 --- a/chrome/browser/resources/bookmarks/BUILD.gn
 +++ b/chrome/browser/resources/bookmarks/BUILD.gn
@@ -23,7 +25,7 @@
    if (optimize) {
 --- a/chrome/browser/resources/bookmarks/command_manager.html.ts
 +++ b/chrome/browser/resources/bookmarks/command_manager.html.ts
-@@ -12,7 +12,7 @@ export function getHtml(this: BookmarksCommandManagerElement) {
+@@ -12,7 +12,7 @@
  <cr-lazy-render-lit id="dropdown"
      .template="${() => html`
        <cr-action-menu @mousedown="${this.onMenuMousedown_}"
@@ -32,14 +34,18 @@
          ${this.computeMenuCommands_().map(command => html`
            <button class="dropdown-item" data-command="${command}"
                ?hidden="${!this.isCommandVisible_(command, this.menuIds_)}"
-@@ -22,6 +22,7 @@ export function getHtml(this: BookmarksCommandManagerElement) {
+@@ -22,9 +22,11 @@
            </button>
            <hr ?hidden="${!this.showDividerAfter_(command)}" aria-hidden="true">
          `)}
-+        ${this.firefoxMenu_.render()}
++        ${this.firefoxMenu_.view.render()}
        </cr-action-menu>
      `}">
  </cr-lazy-render-lit>
++${this.firefoxMenu_.view.renderSubmenus()}
+ ${this.showEditDialog_ ? html`
+   <bookmarks-edit-dialog></bookmarks-edit-dialog>
+ ` : ''}
 --- a/chrome/browser/resources/bookmarks/command_manager.ts
 +++ b/chrome/browser/resources/bookmarks/command_manager.ts
 @@ -36,6 +36,7 @@ import {getHtml} from './command_manager.html.js';
@@ -97,17 +103,25 @@
      this.menuSource_ = MenuSource.NONE;
 --- a/chrome/browser/resources/bookmarks/shared_style_lit.css
 +++ b/chrome/browser/resources/bookmarks/shared_style_lit.css
-@@ -79,3 +79,11 @@ hr {
+@@ -79,3 +79,19 @@
    margin: 2px;
    width: 16px;
  }
 +
-+/* Firefox add-ons (oganesson): a checked item's mark in the context menu. */
-+.dropdown-item cr-icon {
++/* Firefox add-ons (oganesson): an item's icon, and its mark at the end. */
++.firefox-item {
++  gap: 8px;
++}
++
++.firefox-item img,
++.firefox-item cr-icon {
 +  flex-shrink: 0;
 +  height: 16px;
-+  margin-inline-start: auto;
 +  width: 16px;
++}
++
++.firefox-item cr-icon {
++  margin-inline-start: auto;
 +}
 --- a/chrome/browser/ui/views/bookmarks/BUILD.gn
 +++ b/chrome/browser/ui/views/bookmarks/BUILD.gn
@@ -275,16 +289,26 @@
  }
 --- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.css
 +++ b/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.css
-@@ -19,3 +19,10 @@
+@@ -19,3 +19,20 @@
  .dropdown-item {
    justify-content: space-between;
  }
 +
-+/* Firefox add-ons (oganesson): a checked item's mark. */
-+.dropdown-item cr-icon {
++/* Firefox add-ons (oganesson): an item's icon, and its mark at the end. */
++.firefox-item {
++  gap: 8px;
++  justify-content: flex-start;
++}
++
++.firefox-item img,
++.firefox-item cr-icon {
 +  flex-shrink: 0;
 +  height: 16px;
 +  width: 16px;
++}
++
++.firefox-item cr-icon {
++  margin-inline-start: auto;
 +}
 --- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.html.ts
 +++ b/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.html.ts
@@ -297,12 +321,13 @@
    ${this.getMenuItemsForBookmarks_().map(item => html`
      ${!this.showDivider_(item) ? html`
        <button class="dropdown-item" data-id="${item.id}"
-@@ -20,6 +20,7 @@
+@@ -20,6 +20,8 @@
        <hr>
      `}
    `)}
-+  ${this.firefoxMenu_.render()}
++  ${this.firefoxMenu_.view.render()}
  </cr-action-menu>
++${this.firefoxMenu_.view.renderSubmenus()}
  <!--_html_template_end_-->`;
  }
 --- a/chrome/browser/resources/side_panel/bookmarks/power_bookmarks_context_menu.ts
@@ -392,7 +417,7 @@
  // static
 --- a/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
 +++ b/chrome/browser/ui/webui/side_panel/bookmarks/bookmarks.mojom
-@@ -64,6 +64,16 @@
+@@ -64,6 +64,20 @@
    bool unmodifiable;
  };
  
@@ -404,12 +429,16 @@
 +  bool enabled;
 +  bool checked;
 +  bool separator;
++  // A PNG's data: URL, or empty.
++  string icon;
++  // A submenu's items, whose title this is.
++  array<FirefoxMenuItem> children;
 +};
 +
  // Used by the Read Later WebUI page (for the side panel) to bootstrap
  // bidirectional communication.
  // Also initializes the `page` remote that allows communication from the browser
-@@ -197,6 +207,17 @@
+@@ -197,6 +211,17 @@
    // The `id` of those nodes and the `parent_id` of their direct descendants are
    // a fixed string ID reprensenting the merged view nodes.
    GetAllBookmarks() => (array<BookmarksTreeNode> nodes);
@@ -427,7 +456,7 @@
  };
  
  // Called from C++ to TS. (Browser -> Renderer)
-@@ -219,4 +240,7 @@
+@@ -219,4 +244,7 @@
  
    // Send the new information of the bookmark.
    OnBookmarkNodeChanged(string id, string new_title, string new_url);
@@ -557,3 +586,17 @@
  }
  
  source_set("unit_tests") {
+--- a/ui/webui/resources/cr_elements/BUILD.gn
++++ b/ui/webui/resources/cr_elements/BUILD.gn
+@@ -168,7 +168,10 @@
+   }
+ 
+   if (!is_android && !is_ios) {
+-    ts_files += [ "i18n_mixin.ts" ]
++    ts_files += [
++      "firefox_menu_items.ts",
++      "i18n_mixin.ts",
++    ]
+ 
+     # Polymer style modules.
+     css_files += [
