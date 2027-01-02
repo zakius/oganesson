@@ -155,7 +155,8 @@ addEventListener("go", async () => {
 '''
 
 
-class PageObjectsTest(FirefoxTest):
+class PageObjectsCase(FirefoxTest):
+    """A content script on the hostile page."""
     hosts = ('example.com',)
     routes = {'/page': (200, HTML, PAGE), '/empty': (200, HTML, b'<!DOCTYPE html><p>Empty</p>'),
               '/echo': lambda headers, body: (200, {'Content-Type': 'text/plain'}, body)}
@@ -179,6 +180,9 @@ class PageObjectsTest(FirefoxTest):
         finally:
             self.browser.close_target(page)
             extension.unload()
+
+
+class PageObjectsTest(PageObjectsCase):
 
     def test_user_scripts(self):
         """A Manifest V2 user script has the page's objects too, and may pass
@@ -1152,9 +1156,12 @@ addEventListener("go", () => call(globalThis.browser ?? "secret"));'''
     def test_document_open(self):
         self.run_scripts('window.data = {x: 1};', r'''() => {
   const {data} = page;
-  document.open();
-  document.write("<p>New</p>");
-  document.close();
+  for (const use of [() => document.open(), () => document.write("<p>"), () => document.writeln("<p>")]) {
+    assertTrue(thrown(use).endsWith("The operation is insecure."));
+  }
+  page.document.open();
+  page.document.write("<p>New</p>");
+  page.document.close();
   assertEq(1, data.x);
   assertEq(data, page.data);
   assertEq("New", page.document.body.textContent);
@@ -1459,7 +1466,7 @@ addEventListener("look", () => {
         use(view);
       } catch (error) {
         assertTrue(Object(error) !== error || error.wrappedJSObject === error ||
-                   error instanceof Object, "a view or the content script's own");
+                   error instanceof Object || error instanceof DOMException, "a view or the content script's own");
         try {
           String(error?.message);
         } catch {}
@@ -1664,6 +1671,40 @@ addEventListener("look", () => {
     await promise.then(keep, keep);
   }
 })()''')
+
+    def test_page_gets_its_own_interfaces(self):
+        """What Firefox gives the page for the script's view of them."""
+        self.run_scripts(r'''
+          document.body.append(document.createElement('iframe'));
+          window.isMine = (value, name) => value === eval(name);
+          window.read = value => value.name;
+        ''', r'''async () => {
+  for (const name of ["Element", "Node", "Document", "EventTarget", "Blob", "Window"]) {
+    assertEq(true, page.isMine(window[name], name), name);
+    assertEq(true, page.isMine(window[name].prototype, `${name}.prototype`), name);
+  }
+  const frame = document.querySelector("iframe").contentWindow;
+  assertEq(true, page.isMine(frame.Element, "document.querySelector('iframe').contentWindow.Element"));
+  globalThis.Element2 = class Element2 {};
+  for (const own of [globalThis.Element2, function Element() {}, class Element {}]) {
+    assertEq("threw", (() => { try { return page.read(own); } catch { return "threw"; } })());
+  }
+}''')
+
+    def test_waits_for_page_promises(self):
+        """One after another, each settled by the page's own code."""
+        self.run_scripts(r'''
+          window.later = value => new Promise(resolve => setTimeout(() => resolve(value), 1));
+          window.fetched = () => fetch("/empty").then(() => later(1));
+        ''', r'''async () => {
+  for (let i = 0; i < 3; i++) {
+    assertEq(i, await page.later(i));
+    assertEq(i, (await page.later(cloneInto({i}, window))).i);
+    assertEq(1, await page.fetched());
+    assertEq(i, await new Promise(resolve => page.later(i).then(resolve)));
+    assertEq(i, await page.Promise.resolve(i));
+  }
+}''')
 
     def test_frame_goes_away(self):
         """The page removes a frame while the frame's content script is in the

@@ -1027,7 +1027,7 @@ class ScriptingExecuteScriptTest(MochitestTest):
             },
           },
           expectedErrors: [
-            { type: "Error", stringRepr: /^EvalError: .*Content Security Policy/ },
+            { type: "Error", stringRepr: "EvalError: call to eval() blocked by CSP" },
           ],
         },
         {

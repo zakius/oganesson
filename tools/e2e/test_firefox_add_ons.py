@@ -4359,6 +4359,7 @@ USER_SCRIPTS_ADD_ON = {
                         callNow: callback => callback(),
                         kind: value => Object.prototype.toString.call(value),
                         keys: value => Object.keys(value).join(),
+                        isGlobal: value => value === global,
                     })));
                     evaluate('document.documentElement.dataset.evaluated = "yes"');
                 }),
@@ -4369,7 +4370,8 @@ USER_SCRIPTS_ADD_ON = {
     'page.js': """
         pagejs = api => {
             const result = {
-                unsafeWindow: api.unsafeWindow === window,
+                unsafeWindow: api.unsafeWindow === globalThis && window !== globalThis &&
+                    api.isGlobal(globalThis) && !api.isGlobal(window),
                 name: api.name,
                 source: api.source.startsWith('api =>'),
                 url: api.getURL('x'),
@@ -4381,15 +4383,12 @@ USER_SCRIPTS_ADD_ON = {
                 escaped: [add, api.getURL, api.later].map(
                     f => f.constructor('return typeof browser')()),
                 page: typeof pageGlobal,
-                // Also not through a frame of the same origin, whose copy of
-                // this world has functions of its own.
+                // Also not through the page of a frame of the same origin.
                 caller: (() => {
                     const frame = document.createElement('iframe');
                     document.documentElement.append(frame);
-                    let caller = 'the function did not run';
-                    frame.contentWindow.keep = value => { caller = value; };
-                    api.callNow(frame.contentWindow.Function(
-                        'keep(arguments.callee.caller)'));
+                    const caller = api.callNow(frame.contentWindow.Function(
+                        'return arguments.callee.caller'));
                     frame.remove();
                     return caller === null;
                 })(),
@@ -9773,6 +9772,40 @@ class PopupInSmallWindowTest(FirefoxTest):
         wait_for(lambda: any(t['url'].startswith('chrome://extensions')
                              for t in self.browser.targets()), what='chrome://extensions')
 
+    @unittest.skipIf(WAYLAND, 'both always have a window of their own')
+    def test_popup_and_menu_leave_a_tiny_window(self):
+        """A window too low for either gives them a window of their own, here
+        below it. The popup closes when the user goes back to the page."""
+        extension = self.load_extension(manifest={
+            'name': 'Tiny window', 'browser_action': {'default_popup': 'popup.html'},
+        }, files={'popup.html': '<!DOCTYPE html><meta charset="utf-8">'
+                                '<style>body { margin: 0; width: 300px; height: 400px }</style>'
+                                '<input autofocus>'})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        tab = next(t for t in self.browser.targets() if t['type'] == 'page')
+        window = self.browser.browser_call('Browser.getWindowForTarget', targetId=tab['id'])
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window['windowId'],
+                                  bounds={'top': 0, 'height': 80})
+        browser_view = self.browser.wait_view(
+            'BrowserView', match=lambda v: v.bounds['height'] <= 300)
+
+        popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+        view = self.browser.wait_view('ExtensionPopup', match=lambda v: v.bounds['height'] == 400)
+        self.assertGreater(self.bottom(view), self.bottom(browser_view))
+        wait_for(lambda: popup.eval('document.hasFocus()', gesture=False), what='the popup to have the focus')
+        self.browser.xdotool('key', 'a')
+        wait_for(lambda: popup.eval('document.querySelector("input").value', gesture=False) == 'a',
+                 what='a key to reach the popup')
+        self.browser.click_view(head.window_view(self, 'ExtensionsToolbarButton'))
+        wait_for(lambda: not self.browser.views('ExtensionPopup'), what='the popup to close')
+
+        manage = self.browser.wait_view('BubbleMenuItemButton', Text='Manage extensions')
+        self.assertGreater(self.bottom(manage), self.bottom(browser_view))
+        self.browser.click_view(manage)
+        wait_for(lambda: any(t['url'].startswith('chrome://extensions')
+                             for t in self.browser.targets()), what='chrome://extensions')
+
 
 class FirefoxStorageCloneTest(FirefoxTest):
     """A Firefox add-on's storage.local and storage.session keep values by
@@ -12484,8 +12517,9 @@ class FirefoxRedeclaredTopTest(FirefoxTest):
         page = self.open_tab('http://example.com/page')
         self.assertEqual(extension.await_message('first'), [5, 'mine', ['number', 0]])
         self.assertEqual(extension.await_message('strict'), ['mine', True])
+        # The first script's `top` and `location` are there for the next ones.
         self.assertEqual(extension.await_message('last'),
-                         ['a var', 1, ['number', 0], True, 'page', '/page'])
+                         ['a var', 1, ['number', 0], False, None, None])
 
         # Only the script's own error is reported, and once.
         page.call('Runtime.enable')
@@ -12711,13 +12745,17 @@ class FirefoxDohSettingsTest(FirefoxTest):
 
 
 class FirefoxNavigatorTest(FirefoxTest):
-    """An add-on's own pages and workers see Firefox's navigator (dubna#89).
-    Web pages, also one in a frame of the add-on's page, content scripts and
-    every request's User-Agent header keep Chromium's."""
+    """An add-on's own pages and workers (dubna#89) and its content scripts and
+    user scripts (dubna#582) see Firefox's navigator. Web pages, also one in a
+    frame of the add-on's page, and every request's User-Agent header keep
+    Chromium's."""
 
     hosts = ('example.com',)
     routes = {
         '/page': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>Page</title>'),
+        '/scripts': (200, {'Content-Type': 'text/html'},
+                     b'<!doctype html><iframe src="/page"></iframe>'),
+        '/from-script': (200, {'Content-Type': 'text/plain'}, b'script'),
         '/frame': (200, {'Content-Type': 'text/html'},
                    b'<script>parent.postMessage(navigator.userAgent, "*")</script>'),
         '/from-page': (200, {'Content-Type': 'text/plain'}, b'page'),
@@ -12728,8 +12766,6 @@ class FirefoxNavigatorTest(FirefoxTest):
         extension = self.load_extension(
             manifest={
                 'permissions': ['http://example.com/*'],
-                'content_scripts': [{'matches': ['http://example.com/page'],
-                                     'js': ['content.js']}],
             },
             background=JS("""async function background() {
               const describe = ({userAgent, appVersion, vendor, productSub, oscpu, buildID}) =>
@@ -12762,7 +12798,6 @@ class FirefoxNavigatorTest(FirefoxTest):
                   postMessage([navigator.userAgent, navigator.appVersion,
                                "userAgentData" in navigator]);
                 })();""",
-                'content.js': 'browser.test.sendMessage("content", navigator.userAgent);',
             })
         extension.startup()
         found = extension.await_message('navigators')
@@ -12780,12 +12815,83 @@ class FirefoxNavigatorTest(FirefoxTest):
         tab = self.open_tab('http://example.com/page')
         chromium = tab.eval('navigator.userAgent')
         self.assertIn(' Chrome/', chromium)
-        self.assertEqual(extension.await_message('content'), chromium)
         self.assertEqual(found['frame'], chromium)
         for path in ('/page', '/frame', '/from-page', '/from-worker'):
             self.assertEqual(self.server.headers[path]['User-Agent'], chromium, path)
         self.browser.close_target(tab)
         extension.unload()
+
+    def test_scripts(self):
+        """A content script and a user script have the navigator of their
+        add-on's own pages, before and after the page runs, and the page's
+        stays Chromium's."""
+        script = r"""
+          const describe = navigator => [
+            ...["userAgent", "appVersion", "vendor", "productSub", "oscpu", "buildID", "platform"]
+                .map(name => navigator[name]), "userAgentData" in navigator];
+          const found = {
+            global: describe(navigator), window: describe(window.navigator),
+            kept: navigator === window.navigator && navigator instanceof Navigator,
+            keys: JSON.stringify(Object.keys(Object.getOwnPropertyDescriptors(Navigator.prototype))
+                .filter(name => ["oscpu", "buildID", "userAgentData"].includes(name))),
+          };
+          if (navigator.wrappedJSObject) {
+            found.page = describe(navigator.wrappedJSObject);
+            found.pageWindow = describe(window.wrappedJSObject.navigator);
+            found.evaluated = window.eval("navigator.userAgent");
+          }
+          const report = () => {
+            const {contentWindow} = document.querySelector("iframe");
+            found.frame = describe(contentWindow.navigator);
+            document.documentElement.setAttribute("KIND", JSON.stringify(found));
+          };
+          addEventListener("load", () => fetch("/from-script").then(report), {once: true});
+        """
+        matches = ['http://example.com/scripts']
+        for version in (2, 3):
+            with self.subTest(manifest_version=version):
+                gecko_id = f'navigator-{version}@example.com'
+                if version == 3:
+                    head_userScripts.grant_user_scripts(self, gecko_id)
+                extension = self.load_extension(
+                    manifest={
+                        'manifest_version': version,
+                        'browser_specific_settings': {'gecko': {'id': gecko_id}},
+                        'content_scripts': [{'matches': matches, 'js': ['content.js'],
+                                             'run_at': 'document_start'}],
+                        **({'permissions': matches, 'user_scripts': {}} if version == 2 else
+                           {'host_permissions': matches, 'optional_permissions': ['userScripts']})},
+                    background=JS("""async () => {
+                        const script = {js: [{code: %s}], matches: %s, runAt: "document_start"};
+                        await browser.userScripts.register(%s);
+                        browser.test.sendMessage("own", [
+                          ...["userAgent", "appVersion", "vendor", "productSub", "oscpu", "buildID",
+                              "platform"].map(name => navigator[name]), "userAgentData" in navigator]);
+                    }""" % (json.dumps(script.replace('KIND', 'user-script')), json.dumps(matches),
+                            'script' if version == 2 else '[{id: "x", ...script}]')),
+                    files={'content.js': script.replace('KIND', 'content-script')})
+                extension.startup()
+                own = extension.await_message('own')
+                self.assertIn(' Firefox/', own[0])
+                page = self.open_tab('http://example.com/scripts')
+                of_page = page.eval("""["userAgent", "appVersion", "vendor", "productSub", "oscpu",
+                    "buildID", "platform"].map(name => navigator[name] ?? null).concat("userAgentData" in navigator)""")
+                self.assertIn(' Chrome/', of_page[0])
+                for kind in ('content-script', 'user-script'):
+                    found = json.loads(wait_for(
+                        lambda kind=kind: page.eval(f'document.documentElement.getAttribute("{kind}")'),
+                        what=kind))
+                    with self.subTest(kind):
+                        self.assertEqual([found[name] for name in ('global', 'window', 'frame')], [own] * 3)
+                        self.assertTrue(found['kept'])
+                        self.assertEqual(found['keys'], '["oscpu","buildID"]')
+                    if kind == 'content-script':
+                        self.assertEqual([found['page'], found['pageWindow'], found['evaluated']],
+                                         [of_page, of_page, of_page[0]])
+                for path in ('/scripts', '/from-script'):
+                    self.assertEqual(self.server.headers[path]['User-Agent'], of_page[0], path)
+                self.browser.close_target(page)
+                extension.unload()
 
     def test_ublock_origin_has_firefox_navigator(self):
         """uBlock Origin detects Firefox through its page's protocol."""

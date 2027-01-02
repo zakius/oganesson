@@ -75,8 +75,8 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
         results = json.loads(page.eval('document.documentElement.dataset.results'))
         self.browser.close_target(page)
         self.is_(results[0], True, 'browser (extension APIs) should be undefined')
-        self.check('Content Security Policy' in results[1],
-                   f'eval() should be blocked by default in the USER_SCRIPT world: {results[1]}')
+        self.is_(results[1], 'call to eval() blocked by CSP',
+                 f'eval() should be blocked by default in the USER_SCRIPT world: {results[1]}')
 
         extension.unload()
 

@@ -3,7 +3,12 @@ browser/components/extensions/test/browser/browser_ext_contentscript_cross_docGr
 
 Firefox enables extensions.content_web_accessible.enabled. The iframe is
 web accessible here too. Chromium gives the content script no document for
-a cross-origin frame, so report that failure at the point of access."""
+a cross-origin frame, so report that failure at the point of access.
+
+It fails, and that difference stays (zakius/dubna#534). The frame's page runs in
+the add-on's process, and the script in the website's. To reach the document the
+script would need the add-on's page in the website's process, where a page that
+has broken out of V8 could take over the add-on."""
 
 from extension_test_utils import JS, FirefoxTest
 from firefox.head_contentscript import DUMMY
