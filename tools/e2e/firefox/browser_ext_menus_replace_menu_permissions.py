@@ -2,7 +2,7 @@
 browser/components/extensions/test/browser/browser_ext_menus_replace_menu_permissions.js.
 
 Firefox's pref that grants optional permissions without a prompt has no
-counterpart: the user allows the prompts of bookmarks and tabs (allow()).
+counterpart: the user allows the prompts of bookmarks and tabs.
 withHandlingUserInput() is the right click itself, whose event the page
 handles when it asks (WITH_USER_INPUT)."""
 
@@ -13,24 +13,6 @@ WITH_USER_INPUT = 'window.withHandlingUserInputForPermissionRequestTest = fn => 
 
 
 class MenusReplaceMenuPermissionsTest(head.ContextMenuTest):
-
-    def allow(self):
-        """A click on Allow in the prompt of permissions.request(), if one is
-        open. The prompt ignores clicks for a moment after it shows, so the
-        caller clicks until the page goes on."""
-        for button in self.browser.views('MdTextButton', Text='Allow'):
-            if button.visible:
-                self.browser.click_view(button)
-                return
-
-    def continue_test(self, extension):
-        """The value of the page's `continue_test` message, with the user
-        allowing what it asks for until then."""
-        def answered():
-            self.allow()
-            return any(message[0] == 'continue_test' for message in extension.messages)
-        self.wait_reports(answered, "the page's step")
-        return extension.await_message('continue_test')
 
     def test_overrideContext_permissions(self):
         extension = self.load_extension(
@@ -211,6 +193,7 @@ class MenusReplaceMenuPermissionsTest(head.ContextMenuTest):
         more = True
         while more:
             head.right_click_in_sidebar(self, sidebar, 'a')
-            more = self.continue_test(extension)
+            self.allow_until_message(extension, 'continue_test')
+            more = extension.await_message('continue_test')
 
         extension.unload()

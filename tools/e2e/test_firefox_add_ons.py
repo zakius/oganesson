@@ -7790,10 +7790,10 @@ def svg(color, view_box='0 0 16 16', size=None):
             f'<rect width="100%" height="100%" fill="rgb{color}"/></svg>')
 
 
-def svg_xpi(gecko_id, action, color, background={'page': 'background/background.html'}):
+def svg_xpi(gecko_id, action, color, background={'page': 'background/background.html'}, paint=''):
     """A .xpi whose icons and `action`'s icon are one SVG in `color`, as
     Pouch's are, signed by the test root. `background` is the manifest's, or
-    None."""
+    None. `paint` comes before the colour in the SVG."""
     manifest = {
         'manifest_version': 2,
         'name': f'Firefox SVG icons test add-on {gecko_id}',
@@ -7806,7 +7806,7 @@ def svg_xpi(gecko_id, action, color, background={'page': 'background/background.
         manifest['background'] = background
     files = {
         'manifest.json': json.dumps(manifest),
-        'icons/icon.svg': svg(color),
+        'icons/icon.svg': svg(color).replace('fill="', f'fill="{paint}'),
         # Taller than wide, with only a viewBox: drawn at the middle.
         'icons/tall.svg': svg(SVG_SET_COLOR, view_box='0 0 8 16'),
         'background/background.html': '<!doctype html><script src="background.js"></script>',
@@ -7835,10 +7835,11 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
     download, and its toolbar button shows the SVG: the browser action's, a
     page action's, and one that setIcon() sets by its path, drawn at the
     icon's size with its aspect ratio. Cleared, that one gives way to the
-    manifest's again. The install prompt and chrome://extensions show the SVG
-    of `icons`. The toolbar button shows it too for an add-on without a
-    background page and for one with an event page, which it doesn't wake,
-    and again after a restart, from the image kept in the profile."""
+    manifest's again. A colour after context-fill counts, as in Firefox. The
+    install prompt and chrome://extensions show the SVG of `icons`. The toolbar
+    button shows it too for an add-on without a background page and for one
+    with an event page, which it doesn't wake, and again after a restart, from
+    the image kept in the profile."""
 
     @classmethod
     def setUpClass(cls):
@@ -7852,7 +7853,7 @@ class FirefoxXpiSvgIconsTest(BrowserTest):
                 'svg-page-action@oganesson.test', 'page_action', SVG_PAGE_ACTION_COLOR)),
             '/no-background.xpi': (200, {'Content-Type': xpi}, svg_xpi(
                 'svg-no-background@oganesson.test', 'browser_action', SVG_NO_BACKGROUND_COLOR,
-                background=None)),
+                background=None, paint='context-fill ')),
             '/event-page.xpi': (200, {'Content-Type': xpi}, svg_xpi(
                 'svg-event-page@oganesson.test', 'browser_action', SVG_EVENT_PAGE_COLOR,
                 background={'scripts': ['background/background.js'], 'persistent': False})),

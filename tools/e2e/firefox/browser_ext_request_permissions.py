@@ -14,26 +14,9 @@ this browser's prompt doesn't have.
 """
 
 from extension_test_utils import JS, FirefoxTest
-from firefox.head_permissions import visible_buttons
 
 
 class RequestPermissionsTest(FirefoxTest):
-
-    def allow_until(self, extension, name):
-        """The user clicks Allow until the add-on sends the message `name`;
-        its value."""
-        clicks = []
-
-        def allowed():
-            for button in visible_buttons(self, 'Allow')[:1]:
-                clicks.append(button.center)
-                self.browser.click_view(button)
-            return any(message[0] == name for message in extension.messages)
-        try:
-            self.wait_reports(allowed, f'the message {name!r}')
-        except AssertionError as error:
-            raise AssertionError(f'{error}. Allow clicks: {len(clicks)} at {set(clicks)}') from None
-        return extension.await_message(name)
 
     def test_01_permissions_prompt(self):
         extension = self.load_extension(
@@ -110,10 +93,12 @@ class RequestPermissionsTest(FirefoxTest):
 
         # Call request() on a hidden window.
         extension.send_message('request-perms-hiddenTab')
-        self.allow_until(extension, 'request-perms-hiddenTab-ok')
+        self.allow_until_message(extension, 'request-perms-hiddenTab-ok')
+        extension.await_message('request-perms-hiddenTab-ok')
         # Call request() in the current window.
         extension.send_message('request-perms-activeTab')
-        self.allow_until(extension, 'request-perms-activeTab-ok')
+        self.allow_until_message(extension, 'request-perms-activeTab-ok')
+        extension.await_message('request-perms-activeTab-ok')
 
         extension.send_message('hiddenTab-read-state')
         self.is_(extension.await_message('hiddenTab-state-value'), True,
@@ -224,6 +209,7 @@ class RequestPermissionsTest(FirefoxTest):
         extension.await_message('extpage:loaded')
 
         extension.send_message('request-perms')
-        self.is_(self.allow_until(extension, 'perms-requested'), True,
+        self.allow_until_message(extension, 'perms-requested')
+        self.is_(extension.await_message('perms-requested'), True,
                  'Expected permissions.request() to resolve with true')
         extension.unload()

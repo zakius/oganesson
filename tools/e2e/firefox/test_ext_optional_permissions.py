@@ -7,7 +7,6 @@ off; here the user clicks Allow.
 
 from extension_test_utils import JS
 from firefox.head_mochitest import MochitestTest
-from firefox.head_permissions import visible_buttons
 
 
 class OptionalPermissionsTest(MochitestTest):
@@ -61,12 +60,7 @@ class OptionalPermissionsTest(MochitestTest):
         self.browser.close_target(tab)
 
         extension.send_message('grant-permission', {'origins': ['*://example.org/*']})
-
-        def granted():
-            for button in visible_buttons(self, 'Allow'):
-                self.browser.click_view(button)
-            return any(message[0] == 'permission-granted' for message in extension.messages)
-        self.wait_reports(granted, 'the permission')
+        self.allow_until_message(extension, 'permission-granted')
         extension.await_message('permission-granted')
 
         tab = self.open_tab('https://example.org/')

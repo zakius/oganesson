@@ -15,7 +15,6 @@ import json
 
 from extension_test_utils import JS
 from firefox.head_mochitest import DIR, MochitestTest
-from firefox.head_permissions import visible_buttons
 
 ORIGIN = '*://example.com/'
 PAGE_SCRIPT = JS('''function pageScript() {
@@ -83,12 +82,7 @@ class ChromePermissionsTest(MochitestTest):
 
         def call(method):
             extension.send_message(method)
-
-            def answered():
-                for button in visible_buttons(self, 'Allow'):
-                    self.browser.click_view(button)
-                return any(message[0] == f'{method}.result' for message in extension.messages)
-            self.wait_reports(answered, f'the result of {method}')
+            self.allow_until_message(extension, f'{method}.result')
             return extension.await_message(f'{method}.result')
 
         def test_content_script():
