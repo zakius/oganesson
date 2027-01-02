@@ -243,8 +243,10 @@ PASTE_PAGE = b'''<!doctype html><input id="code"><script>
   for (const type of ["paste", "copy", "cut"]) {
     code.addEventListener(type, e => {
       const data = e.clipboardData;
-      window.pasted.push([e.type, data?.getData("text/plain") ?? null, [...data?.types ?? []],
-                          e.isTrusted]);
+      const got = [e.type, data?.getData("text/plain") ?? null, [...data?.types ?? []],
+                   e.isTrusted];
+      data?.setData("text/plain", "edited");
+      window.pasted.push([...got, data?.getData("text/plain") ?? null]);
       e.preventDefault();
     });
   }
@@ -302,14 +304,14 @@ class PasteEventTest(FirefoxTest):
           return prevented;
         }''')
         self.assertEqual(result, [True] * 6)
-        self.assertEqual(pasted, [[name, text, ['text/plain'], False]
+        self.assertEqual(pasted, [[name, text, ['text/plain'], False, 'edited']
                                   for name in ('paste', 'copy', 'cut')
                                   for text in ('123456', '654321')])
 
     def test_page_s_own_event(self):
         """Its data stays out while an add-on's script calls it."""
         _, pasted = self.run_content_script('() => window.wrappedJSObject.pagePaste()')
-        self.assertEqual(pasted, [['paste', None, [], False]])
+        self.assertEqual(pasted, [['paste', None, [], False, None]])
 
     def test_clipboard_data(self):
         result, _ = self.run_content_script('''() => {
@@ -338,7 +340,7 @@ class PasteEventTest(FirefoxTest):
           const make = (...init) => {
             try {
               const data = new ClipboardEvent("paste", ...init).clipboardData;
-              return [data.getData("text/plain"), [...data.types]];
+              return [data.getData("text/plain"), [...data.types], data.getData("text/html")];
             } catch (error) {
               return error.name;
             }
@@ -346,23 +348,50 @@ class PasteEventTest(FirefoxTest):
           const dataType = "text/plain";
           const clipboardData = new DataTransfer();
           clipboardData.setData("text/plain", "given");
+          const thrower = name => ({get [name]() { throw new RangeError(); }});
           return {
             none: make(), null: make(null), empty: make({}), data: make({data: "x"}),
             dataType: make({dataType}), undefined: make({dataType, data: undefined}),
             nullData: make({dataType, data: null}), number: make({dataType, data: 5}),
-            html: make({dataType: "text/html", data: "<b>"}), alias: make({dataType: "Text", data: "x"}),
-            throws: make({dataType, get data() { throw new RangeError(); }}),
+            html: make({dataType: "text/html", data: "<b>"}),
+            alias: make({dataType: "Text", data: "x"}),
+            throws: make(Object.assign(thrower("data"), {dataType})),
             symbol: make({dataType, data: Symbol()}), primitive: make(5),
+            undefinedType: make({dataType: undefined, data: "x"}),
+            nullType: make({dataType: null, data: "x"}),
+            symbolType: make({dataType: Symbol(), data: "x"}),
+            throwsType: make(thrower("dataType")),
             clipboardData: make({clipboardData}), both: make({clipboardData, dataType, data: "x"}),
+            invalidBoth: make({clipboardData: 5, dataType, data: "x"}),
+            throwsBoth: make(Object.assign(thrower("clipboardData"), {dataType, data: "x"})),
           };
         }''')
-        empty, plain = ['', []], ['text/plain']
+        empty, plain = ['', [], ''], ['text/plain']
         self.assertEqual(result, {
-            'none': empty, 'null': empty, 'empty': empty, 'data': empty, 'dataType': ['', plain],
-            'undefined': ['', plain], 'nullData': ['null', plain], 'number': ['5', plain],
-            'html': ['', ['text/html']], 'alias': ['x', plain], 'throws': 'RangeError',
-            'symbol': 'TypeError', 'primitive': 'TypeError', 'clipboardData': ['given', plain],
-            'both': ['x', plain]})
+            'none': empty, 'null': empty, 'empty': empty, 'data': empty,
+            'dataType': ['', plain, ''], 'undefined': ['', plain, ''],
+            'nullData': ['null', plain, ''], 'number': ['5', plain, ''],
+            'html': ['', ['text/html'], '<b>'], 'alias': ['x', plain, ''], 'throws': 'RangeError',
+            'symbol': 'TypeError', 'primitive': 'TypeError', 'undefinedType': empty,
+            'nullType': ['', ['null'], ''], 'symbolType': 'TypeError', 'throwsType': 'RangeError',
+            'clipboardData': ['given', plain, ''], 'both': ['x', plain, ''],
+            'invalidBoth': ['x', plain, ''], 'throwsBoth': ['x', plain, '']})
+
+    def test_members_read(self):
+        """The constructor only gets the members, and in Firefox's order."""
+        result, _ = self.run_content_script('''() => {
+          const uses = [];
+          const log = name => (target, key, ...rest) => {
+            uses.push(name + " " + String(key));
+            return Reflect[name](target, key, ...rest);
+          };
+          new ClipboardEvent("paste", new Proxy({dataType: "text/plain", data: "x"}, {
+            get: log("get"), has: log("has"), ownKeys: log("ownKeys"),
+            getOwnPropertyDescriptor: log("getOwnPropertyDescriptor")}));
+          return uses;
+        }''')
+        self.assertEqual(result, ['get bubbles', 'get cancelable', 'get composed', 'get data',
+                                  'get dataType'])
 
     def test_add_on_page(self):
         """DeepL's settings page makes one too."""
