@@ -11562,8 +11562,11 @@ class FirefoxReaderModeTest(FirefoxTest):
                 self.browser.close_target(page)
         # The same file in a tab without the reader is a download.
         tab = self.call(extension, 'tabs.create', {'url': 'http://example.com/file'})
-        wait_for(lambda: [item['state'] for item in self.call(extension, 'downloads.search', {})]
-                 == ['complete'], what='the download')
+        # Chromium holds it until the user keeps it, as it comes over http:.
+        [item] = wait_for(lambda: self.call(extension, 'downloads.search', {}),
+                          what='the download')
+        self.assertEqual(item['url'], 'http://example.com/file')
+        self.call(extension, 'downloads.cancel', item['id'])
         self.call(extension, 'downloads.erase', {})
         if tab['id'] in [other['id'] for other in self.call(extension, 'tabs.query', {})]:
             self.call(extension, 'tabs.remove', tab['id'])
@@ -11796,6 +11799,7 @@ class FirefoxReaderModeTest(FirefoxTest):
             files={'content.js': """document.addEventListener('gesture',
                 () => browser.runtime.sendMessage('toggle'));"""})
         extension.startup()
+        requests = self.server.requests.count('/article')
         page = self.open_tab('http://example.com/article')
 
         def tab(message='get'):
@@ -11822,7 +11826,7 @@ class FirefoxReaderModeTest(FirefoxTest):
                         and page.eval("document.getElementById('content')?.innerText"),
                         what='the article again')
         self.assertIn('A sentence of the article', text)
-        self.assertEqual(self.server.requests.count('/article'), 1)
+        self.assertEqual(self.server.requests.count('/article') - requests, 1)
 
         length = page.eval('history.length')
         tab('toggle')
