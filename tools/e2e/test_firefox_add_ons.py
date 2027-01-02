@@ -15423,9 +15423,8 @@ class FirefoxAboutBlankScriptTest(FirefoxTest):
 
 class FirefoxSenderWindowTest(FirefoxTest):
     """The popup of an add-on in a private window sends a message to two other
-    add-ons: only the one that the user allowed in private windows learns the
-    window's ID. The popup is a page of the normal profile, so the message
-    reaches both."""
+    add-ons. Both get it, as in Firefox, and only the one that the user allowed
+    in private windows learns the window's ID."""
 
     def receiver(self, gecko_id, incognito_override=None):
         extension = self.load_extension(
@@ -15465,6 +15464,7 @@ class FirefoxSenderWindowTest(FirefoxTest):
                                      'all => all.find(({incognito}) => incognito).id)')
         background.close()
         head_browserAction.open_browser_action_in(self, sender, private_id)
+        self.watch_private_page(sender, 'popup.html')
         sender.await_message('sent')
         self.assertEqual(allowed.await_message('sender'), {'windowId': private_id, 'tab': False})
         self.assertEqual(denied.await_message('sender'), {'windowId': None, 'tab': False})
@@ -16033,10 +16033,10 @@ class FirefoxDataCollectionTest(FirefoxTest):
 
 
 class FirefoxPrivatePageTest(FirefoxTest):
-    """An add-on's popup in a private window is a page of the normal profile
-    that answers as Firefox's private page: it knows that it is private, it and
-    the background don't see each other, and the cookies API uses the private
-    store. Messages and storage.local are shared, as in Firefox."""
+    """An add-on's popup or sidebar in a private window is a private page, as in
+    Firefox: it knows that it is private, it and the background don't see each
+    other, and what it stores itself stays in private windows. Messages,
+    storage.local and the APIs join it to the background."""
 
     routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!doctype html><title>page</title>')}
 
@@ -16096,6 +16096,7 @@ class FirefoxPrivatePageTest(FirefoxTest):
                                      'all => all.find(({incognito}) => incognito).id)')
         background.close()
         head_browserAction.open_browser_action_in(self, extension, private_id)
+        self.watch(self.browser.page(f'{extension.id}/popup.html'))
         self.assertEqual(extension.await_message('popup'), {
             'incognito': True,
             'frame': True,
@@ -16108,6 +16109,73 @@ class FirefoxPrivatePageTest(FirefoxTest):
         })
         head_browserAction.close_browser_action(self, extension)
         head.close_window(self, window)
+        extension.unload()
+
+    STORED = """(async () => [
+        Object.keys(localStorage), (await indexedDB.databases()).map(({name}) => name)])()"""
+
+    def open_private_views(self, extension, background):
+        """The add-on's tab in a new private window, its popup and its sidebar
+        there."""
+        window = background.eval("browser.windows.create({incognito: true, url: 'page.html?tab'})"
+                                 '.then(({id}) => id)')
+        tab = self.browser.page('page.html?tab')
+        tab.wait_loaded('the tab', gesture=False)
+        # The sidebar first: it takes the focus, which closes a popup that is
+        # open, in any window.
+        tab.eval('browser.sidebarAction.open()')
+        sidebar = self.browser.page('page.html?sidebar')
+        sidebar.wait_loaded('the sidebar', gesture=False)
+        head_browserAction.open_browser_action_in(self, extension, window)
+        popup = self.browser.page('page.html?popup')
+        popup.wait_loaded('the popup', gesture=False)
+        return tab, popup, sidebar
+
+    def test_own_storage(self):
+        """dubna#542"""
+        extension = self.load_extension(
+            manifest={
+                'permissions': ['alarms', 'menus', 'storage'],
+                'browser_action': {'default_popup': 'page.html?popup'},
+                'sidebar_action': {'default_panel': 'page.html?sidebar', 'open_at_install': False},
+            },
+            incognito_override='spanning',
+            background=JS("""async function() {
+    localStorage.normal = "1";
+    await new Promise(resolve => {
+      indexedDB.open("normal").onsuccess = resolve;
+    });
+    browser.test.sendMessage("ready");
+  }"""),
+            files={'page.html': '<!doctype html><meta charset="utf-8"><p>page'})
+        extension.startup()
+        extension.await_message('ready')
+        background = self.browser.extension_background(extension.id)
+        tab, popup, sidebar = self.open_private_views(extension, background)
+        for page in tab, popup, sidebar:
+            self.assertEqual(page.eval(self.STORED), [[], []])
+        popup.eval("""localStorage.popup = "1";
+            new Promise(resolve => { indexedDB.open("private").onsuccess = () => resolve(); })""")
+        sidebar.eval('localStorage.sidebar = "1"')
+        for page in tab, popup, sidebar:
+            names, databases = page.eval(self.STORED)
+            self.assertEqual([sorted(names), databases], [['popup', 'sidebar'], ['private']])
+        self.assertEqual(background.eval(self.STORED), [['normal'], ['normal']])
+
+        # What isn't a page's own is the add-on's.
+        popup.eval("""browser.menus.create({id: "item", title: "item", contexts: ["page"]});
+            browser.alarms.create("alarm", {delayInMinutes: 60})""")
+        sidebar.eval('browser.menus.update("item", {title: "changed"})')
+        background.eval('browser.menus.update("item", {title: "changed again"})')
+        self.assertEqual(background.eval(
+            'browser.alarms.getAll().then(all => all.map(({name}) => name))'), ['alarm'])
+
+        # It goes with the last private window.
+        head.close_window(self, head.window_of(self, tab))
+        for page in self.open_private_views(extension, background):
+            self.assertEqual(page.eval(self.STORED), [[], []])
+        head.close_window(self, head.window_of(self, self.browser.page('page.html?tab')))
+        background.close()
         extension.unload()
 
 

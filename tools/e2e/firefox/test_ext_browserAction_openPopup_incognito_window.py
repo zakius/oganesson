@@ -90,6 +90,7 @@ class BrowserActionOpenPopupIncognitoWindowTest(FirefoxTest):
 
         # Wait for the popup to open - bug 1800100
         if incognito_override == 'spanning':
+            self.watch_private_page(extension, 'popup.html')
             extension.await_message('popup')
             head_browserAction.close_browser_action(self, extension)
 

@@ -974,6 +974,22 @@ class FirefoxTest(BrowserTest):
         page.call('Runtime.enable')
         self.watched.append(page)
 
+    def watch_private_page(self, extension, url_part):
+        """watch() for the add-on's page with `url_part` in its URL that is in a
+        private window, such as a popup or sidebar. The others' consoles are in
+        the browser's log, so a watched one would report twice."""
+        def private_page():
+            for target in self.browser.targets():
+                if target['url'].startswith(f'chrome-extension://{extension.id}/') and url_part in target['url']:
+                    page = Page(target)
+                    if page.eval('!!globalThis.chrome?.extension?.inIncognitoContext', gesture=False):
+                        return page
+                    page.close()
+            return None
+        page = wait_for(private_page, what=f'a private page with {url_part!r}')
+        self.watch(page)
+        return page
+
     def send_message_with_user_input(self, extension, done, *args):
         """withHandlingUserInput(): `args` reach test.onMessage in the add-on's
         background with a user gesture, and the user allows the prompt that the

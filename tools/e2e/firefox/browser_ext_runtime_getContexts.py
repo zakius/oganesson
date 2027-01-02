@@ -167,6 +167,7 @@ class RuntimeGetContextsBrowserTest(FirefoxTest):
         bg_partial = extension.await_message('background-loaded')
 
         # Expect 3 sidebars (2 non-private and 1 private windows).
+        self.watch_private_page(extension, 'page.html?kind=sidebar')
         sidebars = sorted((extension.await_message('sidebar-loaded') for _ in range(3)),
                           key=lambda partial: partial['windowId'])
         windows = sorted(self.in_background('browser.windows.getAll().then(all => '
@@ -223,6 +224,7 @@ class RuntimeGetContextsBrowserTest(FirefoxTest):
 
         # The popup in the private window
         head_browserAction.open_browser_action_in(self, extension, private_id)
+        self.watch_private_page(extension, 'page.html?kind=action')
         popup_partial = extension.await_message('action-loaded')
         expected_popup = self.expected_context(
             'POPUP', popup_partial['documentId'], 'page.html?kind=action', incognito=True,

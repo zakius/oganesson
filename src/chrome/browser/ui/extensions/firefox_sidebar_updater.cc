@@ -79,10 +79,6 @@ FirefoxSidebarUpdater::FirefoxSidebarUpdater(
   active_tab_subscription_ =
       window.RegisterActiveTabDidChange(base::BindRepeating(
           &FirefoxSidebarUpdater::OnActiveTabChanged, base::Unretained(this)));
-  other_profile_subscription_ =
-      FirefoxSidebars::Get(profile)->AddOtherProfileCallback(
-          base::BindRepeating(&FirefoxSidebarUpdater::OnOpenInOtherProfile,
-                              base::Unretained(this)));
   Update();
 }
 
@@ -93,11 +89,6 @@ void FirefoxSidebarUpdater::OnReplaced() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&FirefoxSidebarUpdater::UnloadHiddenPage,
                                 weak_factory_.GetWeakPtr()));
-}
-
-GURL FirefoxSidebarUpdater::TakePage(const GURL& panel_url) {
-  const GURL page = std::exchange(other_profile_page_, GURL());
-  return page.is_empty() ? panel_url : page;
 }
 
 void FirefoxSidebarUpdater::OnExtensionIconImageChanged(IconImage* image) {
@@ -112,33 +103,6 @@ void FirefoxSidebarUpdater::OnChanged(const ExtensionId& extension_id) {
 
 void FirefoxSidebarUpdater::OnActiveTabChanged(BrowserWindowInterface* window) {
   Update();
-}
-
-void FirefoxSidebarUpdater::OnOpenInOtherProfile(
-    const ExtensionId& extension_id,
-    int window_id,
-    const GURL& url) {
-  if (extension_id != coordinator_->extension()->id() ||
-      window_id != GetWindowId(*window_)) {
-    return;
-  }
-  // The call comes from a navigation of the page that goes away.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&FirefoxSidebarUpdater::OpenAnew,
-                                weak_factory_.GetWeakPtr(), url));
-}
-
-void FirefoxSidebarUpdater::OpenAnew(const GURL& url) {
-  SidePanelUI* const side_panel = SidePanelUI::From(&*window_);
-  if (!side_panel ||
-      !side_panel->IsSidePanelEntryShowing(coordinator_->GetEntryKey())) {
-    return;
-  }
-  // Closing deletes the page and its host, and showing makes them again.
-  side_panel->Close(SidePanelEntryHideReason::kSidePanelClosed,
-                    /*suppress_animations=*/true);
-  other_profile_page_ = url;
-  ShowFirefoxSidebar(*window_, coordinator_->extension()->id());
 }
 
 void FirefoxSidebarUpdater::UnloadHiddenPage() {
