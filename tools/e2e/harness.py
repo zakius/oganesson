@@ -1397,6 +1397,8 @@ class Server:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
                 self.body = body
+                # Before `posts`, which a test may wait for.
+                headers_ref[urllib.parse.urlparse(self.path).path] = dict(self.headers)
                 bodies_ref[urllib.parse.urlparse(self.path).path] = body
                 posts_ref.append(body)
                 self.do_GET()

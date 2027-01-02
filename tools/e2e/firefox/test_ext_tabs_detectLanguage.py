@@ -3,7 +3,8 @@ toolkit/components/extensions/test/mochitest/test_ext_tabs_detectLanguage.html.
 
 The add-ons' code is Firefox's, but for the error of a discarded tab, which is
 Chromium's here. test_03 is this port's own: pages without a declared language,
-one that declares another than its text's, and one without text."""
+one that declares another than its text's, one without text, and two in
+Chinese, whose codes are those that Firefox 162 gives."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import HTML, ROUTES, TabsTest
@@ -51,6 +52,10 @@ PAGES = {
 </html>
 ''',
 }
+SIMPLIFIED_CHINESE = ('中华人民共和国的首都是北京。这个网页说明了怎样使用浏览器的扩展程序，'
+                      '并且为开发者提供了详细的文档和示例。')
+TRADITIONAL_CHINESE = ('中華民國的首都是臺北。這個網頁說明了怎樣使用瀏覽器的擴充套件，'
+                       '並且為開發者提供了詳細的文件和範例。')
 FRENCH = PAGES['fr_en'].partition('<body>')[2].partition('</body>')[0]
 
 
@@ -64,6 +69,9 @@ class TabsDetectLanguageTest(TabsTest):
         **{f'{BASE_PATH}file_language_{name}.html': page(html) for name, html in PAGES.items()},
         '/undeclared.html': page(f'<!DOCTYPE html><title></title>{FRENCH}'),
         '/misdeclared.html': page(f'<!DOCTYPE html><html lang="de"><title></title>{FRENCH}'),
+        '/simplified.html': page(f'<!DOCTYPE html><title></title>{SIMPLIFIED_CHINESE}'),
+        '/traditional.html': page(f'<!DOCTYPE html><title></title>{TRADITIONAL_CHINESE}'),
+        '/short.html': (200, HTML, b'<!DOCTYPE html><html lang="zh-TW"><title></title>'),
         '/empty.html': (200, HTML, b'<!DOCTYPE html><html lang="de"><title></title>'),
     }
 
@@ -143,6 +151,9 @@ class TabsDetectLanguageTest(TabsTest):
         ["undeclared", "fr"],
         ["misdeclared", "fr"],
         ["empty", "de"],
+        ["simplified", "zh"],
+        ["traditional", "zh-Hant"],
+        ["short", "zh-Hant"],
       ]) {
         const tab = await browser.tabs.create({ url: `https://example.com/${page}.html` });
         browser.test.assertEq(expected, await browser.tabs.detectLanguage(tab.id), page);
