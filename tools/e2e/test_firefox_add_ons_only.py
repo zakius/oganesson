@@ -160,14 +160,54 @@ RESULTS = {
     'Firefox origin': "origin.startsWith('moz-extension://')",
     'navigator.oscpu': "'oscpu' in navigator",
     'no navigator.userAgentData': "!('userAgentData' in navigator)",
+    "ClipboardEvent's data": """new ClipboardEvent(
+        'paste', {dataType: 'text/plain', data: 'x'}).clipboardData !== null""",
 }
 WORKER = 'postMessage(typeof dump);'
 # Firefox's names for the page's own objects (test_firefox_page_objects.py).
 PAGE_OBJECTS = ['cloneInto', 'exportFunction', 'createObjectIn', 'XPCNativeWrapper',
                 'wrappedJSObject']
+# What a script can see of ClipboardEvent's `data` and `dataType` (dubna#583): the event's text, how
+# the constructor uses the object it gets, and the constructor itself.
+PASTE = """(() => {
+  const options = {dataType: 'text/plain', data: 'x'};
+  const uses = [];
+  const init = new Proxy(options, {
+    get(target, key) { uses.push(String(key)); return target[key]; },
+    has(target, key) { uses.push('in ' + String(key)); return key in target; },
+    ownKeys(target) { uses.push('keys'); return Reflect.ownKeys(target); },
+    getOwnPropertyDescriptor(target, key) {
+      uses.push('descriptor ' + String(key));
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const event = new ClipboardEvent('paste', init);
+  let error;
+  try {
+    new ClipboardEvent('paste', 5);
+  } catch (e) {
+    error = String(e);
+  }
+  return JSON.stringify({
+    text: event.clipboardData && event.clipboardData.getData('text/plain'), uses, error,
+    none: [new ClipboardEvent('paste'), new ClipboardEvent('paste', undefined),
+           new ClipboardEvent('paste', null)].map(e => e.clipboardData && 'data'),
+    length: ClipboardEvent.length, source: String(ClipboardEvent),
+    members: [...Object.getOwnPropertyNames(ClipboardEvent),
+              ...Object.getOwnPropertyNames(ClipboardEvent.prototype)].sort(),
+    own: Object.getOwnPropertyNames(event)});
+})()"""
+CHROMIUM_PASTE = {
+    'text': None, 'uses': ['bubbles', 'cancelable', 'composed', 'clipboardData'],
+    'error': "TypeError: Failed to construct 'ClipboardEvent': The provided value is not of type "
+             "'ClipboardEventInit'.",
+    'none': [None] * 3, 'length': 1, 'source': 'function ClipboardEvent() { [native code] }',
+    'members': ['clipboardData', 'constructor', 'length', 'name', 'prototype'],
+    'own': ['isTrusted']}
 # Tells the page which of Firefox's names this extension's content script has, whether it has dump()
-# and drawWindow(), and the background its tab.
+# and drawWindow(), what it sees of ClipboardEvent, and the background its tab.
 CONTENT = f"""
+document.documentElement.setAttribute('paste-' + chrome.runtime.id, {PASTE});
 document.documentElement.setAttribute('page-objects-' + chrome.runtime.id,
   {PAGE_OBJECTS}.filter(name => name in globalThis || name in document));
 document.documentElement.setAttribute('draw-' + chrome.runtime.id,
@@ -306,6 +346,20 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             self.assertEqual(page.eval(read), expected, folder.name)
         self.assertEqual(page.eval(f'{PAGE_OBJECTS}.filter(name => name in window)'), [])
 
+    def paste_in_content_script(self, page, extension):
+        attribute = json.dumps(f'paste-{extension}')
+        return json.loads(wait_for(
+            lambda: page.eval(f'document.documentElement?.getAttribute({attribute})'),
+            what="the content script's ClipboardEvent"))
+
+    def test_clipboard_event(self):
+        page = self.browser.new_tab(self.server.url('/page.html'))
+        self.assertEqual(
+            self.paste_in_content_script(page, extension_id(self.firefox))['text'], 'x')
+        self.assertEqual(
+            self.paste_in_content_script(page, extension_id(self.chrome)), CHROMIUM_PASTE)
+        self.assertEqual(json.loads(page.eval(PASTE)), CHROMIUM_PASTE)
+
     def test_url_isolation(self):
         for folder in (self.firefox, self.chrome):
             own = extension_id(folder)
@@ -344,6 +398,8 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
         wait_for(lambda: (self.browser.profile / 'Default/Extensions' / self.packed_id).is_dir(),
                  timeout=60, what='the .crx installed from the update server')
         self.assertEqual(self.probe(self.packed_id), CHROMIUM)
+        page = self.browser.new_tab(self.server.url('/page.html'))
+        self.assertEqual(self.paste_in_content_script(page, self.packed_id), CHROMIUM_PASTE)
 
 
 if __name__ == '__main__':

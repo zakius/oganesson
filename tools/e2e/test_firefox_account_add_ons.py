@@ -1,7 +1,7 @@
 """What the add-ons that need an account do (dubna's webextensions/needs-account.json), which the
-corpus runner can't check without one: a VPN's HTTPS proxy with a login, and a password manager's
-passkeys in place of the browser's. Each test does what the add-ons' code does, against local
-servers."""
+corpus runner can't check without one: a VPN's HTTPS proxy with a login, a password manager's
+passkeys in place of the browser's, and the paste event it fills a field with. Each test does
+what the add-ons' code does, against local servers."""
 
 import base64
 import http.server
@@ -235,6 +235,146 @@ class PasskeyTest(FirefoxTest):
         self.assertEqual(page.eval('window.abort()'), 'AbortError')
         self.browser.close_target(page)
         extension.unload()
+
+
+PASTE_PAGE = b'''<!doctype html><input id="code"><script>
+  window.pasted = [];
+  const code = document.getElementById("code");
+  for (const type of ["paste", "copy", "cut"]) {
+    code.addEventListener(type, e => {
+      const data = e.clipboardData;
+      window.pasted.push([e.type, data?.getData("text/plain") ?? null, [...data?.types ?? []],
+                          e.isTrusted]);
+      e.preventDefault();
+    });
+  }
+  // The page's own event, also when an add-on calls this.
+  window.pagePaste = () => code.dispatchEvent(
+    new ClipboardEvent("paste", {dataType: "text/plain", data: "page"}));
+</script>'''
+
+
+class PasteEventTest(FirefoxTest):
+    """Firefox's ClipboardEvent() takes `data` and `dataType` (dubna#583). Dashlane, DeepL and
+    Antidote make their paste event with them where there is cloneInto() or Firefox's user agent,
+    and a site then reads the text from its clipboardData. Sites and Chrome extensions don't get
+    this: test_firefox_add_ons_only.py.
+
+    Every expected value is what Firefox 162 gives for the same page and add-on, but for the
+    page's own event, whose clipboardData has the text in Firefox, and a `clipboardData` that the
+    add-on gives, which Firefox ignores."""
+
+    hosts = ('example.com',)
+    routes = {'/': (200, HTML, PASTE_PAGE)}
+
+    def run_content_script(self, script, background=None):
+        """What the function `script` returns in a content script of the page, and what the page's
+        listeners got."""
+        matches = ['http://example.com/*']
+        extension = self.load_extension(
+            manifest={'permissions': matches,
+                      'content_scripts': [{'matches': matches, 'js': ['content.js']}]},
+            background=background,
+            files={'content.js': f'''(async () => {{
+              browser.test.sendMessage("result", await ({script})());
+            }})()'''})
+        extension.startup()
+        page = self.open_tab('http://example.com/')
+        result = extension.await_message('result')
+        pasted = page.eval('window.pasted')
+        self.browser.close_target(page)
+        extension.unload()
+        return result, pasted
+
+    def test_data_and_data_type(self):
+        result, pasted = self.run_content_script('''() => {
+          const code = document.getElementById("code");
+          const options = {bubbles: true, cancelable: true, dataType: "text/plain"};
+          const prevented = [];
+          for (const type of ["paste", "copy", "cut"]) {
+            // Dashlane's, with the page's constructor.
+            prevented.push(!code.dispatchEvent(new window.ClipboardEvent.wrappedJSObject(
+              type, cloneInto({...options, data: "123456"}, window))));
+            // DeepL's, with the content script's own.
+            prevented.push(!code.dispatchEvent(
+              new ClipboardEvent(type, {...options, data: "654321"})));
+          }
+          return prevented;
+        }''')
+        self.assertEqual(result, [True] * 6)
+        self.assertEqual(pasted, [[name, text, ['text/plain'], False]
+                                  for name in ('paste', 'copy', 'cut')
+                                  for text in ('123456', '654321')])
+
+    def test_page_s_own_event(self):
+        """Its data stays out while an add-on's script calls it."""
+        _, pasted = self.run_content_script('() => window.wrappedJSObject.pagePaste()')
+        self.assertEqual(pasted, [['paste', None, [], False]])
+
+    def test_clipboard_data(self):
+        result, _ = self.run_content_script('''() => {
+          const show = data => data && [data.getData("text/plain"), [...data.types]];
+          const options = {dataType: "text/plain", data: "x"};
+          const made = {
+            own: new ClipboardEvent("paste", options),
+            page: new window.ClipboardEvent.wrappedJSObject("paste", cloneInto(options, window)),
+          };
+          const result = {};
+          for (const [name, event] of Object.entries(made)) {
+            const data = event.clipboardData;
+            const before = show(data);
+            data.setData("text/plain", "y");
+            result[name] = [before, show(event.clipboardData), data === event.clipboardData,
+                            data.effectAllowed, data.dropEffect, event.isTrusted];
+          }
+          return result;
+        }''')
+        expected = [['x', ['text/plain']], ['y', ['text/plain']], True, 'uninitialized', 'none',
+                    False]
+        self.assertEqual(result, {'own': expected, 'page': expected})
+
+    def test_other_options(self):
+        result, _ = self.run_content_script('''() => {
+          const make = (...init) => {
+            try {
+              const data = new ClipboardEvent("paste", ...init).clipboardData;
+              return [data.getData("text/plain"), [...data.types]];
+            } catch (error) {
+              return error.name;
+            }
+          };
+          const dataType = "text/plain";
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/plain", "given");
+          return {
+            none: make(), null: make(null), empty: make({}), data: make({data: "x"}),
+            dataType: make({dataType}), undefined: make({dataType, data: undefined}),
+            nullData: make({dataType, data: null}), number: make({dataType, data: 5}),
+            html: make({dataType: "text/html", data: "<b>"}), alias: make({dataType: "Text", data: "x"}),
+            throws: make({dataType, get data() { throw new RangeError(); }}),
+            symbol: make({dataType, data: Symbol()}), primitive: make(5),
+            clipboardData: make({clipboardData}), both: make({clipboardData, dataType, data: "x"}),
+          };
+        }''')
+        empty, plain = ['', []], ['text/plain']
+        self.assertEqual(result, {
+            'none': empty, 'null': empty, 'empty': empty, 'data': empty, 'dataType': ['', plain],
+            'undefined': ['', plain], 'nullData': ['null', plain], 'number': ['5', plain],
+            'html': ['', ['text/html']], 'alias': ['x', plain], 'throws': 'RangeError',
+            'symbol': 'TypeError', 'primitive': 'TypeError', 'clipboardData': ['given', plain],
+            'both': ['x', plain]})
+
+    def test_add_on_page(self):
+        """DeepL's settings page makes one too."""
+        result, _ = self.run_content_script(
+            '() => browser.runtime.sendMessage("paste")',
+            background=JS('''() => {
+              browser.runtime.onMessage.addListener(async () => {
+                const event = new ClipboardEvent("paste", {dataType: "text/plain", data: "x"});
+                return [event.clipboardData.getData("text/plain"), event.isTrusted];
+              });
+            }'''))
+        self.assertEqual(result, ['x', False])
 
 
 if __name__ == '__main__':
