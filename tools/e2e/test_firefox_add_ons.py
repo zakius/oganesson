@@ -11128,12 +11128,24 @@ class FirefoxPrintTest(FirefoxTest):
     hosts = ('example.com',)
     routes = {'/': (200, {'Content-Type': 'text/html'},
                     b'<!DOCTYPE html><title>Title</title><p>First</p>'
-                    b'<p style="break-before: page">Second</p>')}
+                    b'<p style="break-before: page">Second</p>'),
+              # A red colour and a blue image, each 192 pixels wide and high.
+              '/backgrounds': (200, {'Content-Type': 'text/html'},
+                               b'<!DOCTYPE html><style>body { margin: 0 }'
+                               b'div { width: 192px; height: 192px }</style>'
+                               b'<div style="background-color: red"></div>'
+                               b'<div style="background-image: linear-gradient(blue, blue)"></div>'),
+              '/distance': (200, {'Content-Type': 'text/html'},
+                            b'<!DOCTYPE html><style>body { margin: 0 }'
+                            b'span { position: absolute; left: 96px }</style>'
+                            b'Start<span>End</span>'),
+              '/wide': (200, {'Content-Type': 'text/html'},
+                        b'<!DOCTYPE html><style>body { margin: 0 }'
+                        b'div { width: 1000px; text-align: right }</style>'
+                        b'Start<div>End</div>')}
 
-    def words(self, name, settings):
-        """The words of the PDF file that saveAsPDF(settings) makes, with
-        their places on the page in points: for each page its size and
-        {word: (left, top)}."""
+    def save(self, name, settings):
+        """The PDF file that saveAsPDF(settings) makes."""
         extension = self.load_extension(background=JS(
             """async settings => {
               browser.test.sendMessage("status", await browser.tabs.saveAsPDF(settings));
@@ -11142,9 +11154,13 @@ class FirefoxPrintTest(FirefoxTest):
         self.browser.answer_save_dialog()
         self.assertEqual(extension.await_message('status'), 'saved')
         extension.unload()
-        html = subprocess.run(
-            ['pdftotext', '-bbox', self.browser.home / 'Downloads' / f'{name}.pdf', '-'],
-            capture_output=True, text=True, check=True).stdout
+        return self.browser.home / 'Downloads' / f'{name}.pdf'
+
+    def words(self, name, settings):
+        """The words of that file, with their places on the page in points: for
+        each page its size and {word: (left, top)}."""
+        html = subprocess.run(['pdftotext', '-bbox', self.save(name, settings), '-'],
+                              capture_output=True, text=True, check=True).stdout
         return [((round(float(width)), round(float(height))),
                  {word: (float(left), float(top)) for left, top, word in re.findall(
                      r'<word xMin="([^"]+)" yMin="([^"]+)"[^>]*>([^<]*)<', page)})
@@ -11183,6 +11199,46 @@ class FirefoxPrintTest(FirefoxTest):
         self.assertAlmostEqual(top, 36, delta=4)
         self.assertAlmostEqual(words['First'][0], 144, delta=8)
         self.assertGreater(words['First'][1], 72)
+
+    def test_4_backgrounds(self):
+        page = self.open_tab('http://example.com/backgrounds')
+        red, blue, white = (255, 0, 0), (0, 0, 255), (255, 255, 255)
+        for colors, images in itertools.product((False, True), repeat=2):
+            path = self.save(f'backgrounds-{colors}-{images}', {
+                'showBackgroundColors': colors, 'showBackgroundImages': images})
+            # A pixel for each point, in the middle of each element.
+            ppm = subprocess.run(['pdftoppm', '-r', '72', path], capture_output=True,
+                                 check=True).stdout
+            self.assertEqual(ppm[:15], b'P6\n612 792\n255\n')
+            found = [tuple(ppm[15 + 3 * (612 * y + 108):][:3]) for y in (108, 252)]
+            self.assertEqual(found, [red if colors else white, blue if images else white],
+                             (colors, images))
+        self.browser.close_target(page)
+
+    def distance(self, name, settings):
+        """How far End is right of Start, in points: 72 at 100%."""
+        words = self.words(name, settings)[0][1]
+        return words['End'][0] - words['Start'][0] if 'End' in words else None
+
+    def test_5_scaling(self):
+        page = self.open_tab('http://example.com/distance')
+        for scaling in (0.05, 1, 3, 5):
+            distance = self.distance(f'scaling-{scaling}',
+                                     {'shrinkToFit': False, 'scaling': scaling})
+            self.assertAlmostEqual(distance, 72 * scaling, delta=2, msg=scaling)
+        # The page fits, so it isn't scaled.
+        distance = self.distance('fits', {'shrinkToFit': True, 'scaling': 3})
+        self.assertAlmostEqual(distance, 72, delta=2)
+        self.browser.close_target(page)
+
+    def test_6_shrink_to_fit(self):
+        page = self.open_tab('http://example.com/wide')
+        shrunk = self.distance('shrunk', {'shrinkToFit': True})
+        self.assertLess(shrunk, 540)
+        # 1000 pixels are 750 points, and the page is 612 wide.
+        cut = self.distance('cut', {'shrinkToFit': False})
+        self.assertTrue(cut is None or cut > 700, cut)
+        self.browser.close_target(page)
 
     def test_3_print(self):
         page = self.open_tab('http://example.com/')
