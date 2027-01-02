@@ -1064,23 +1064,68 @@ addEventListener("go", () => call(globalThis.browser ?? "secret"));'''
         self.run_scripts(r'''
           window.child = document.body.appendChild(document.createElement('iframe')).contentWindow;
           child.data = {x: 1};
+          window.own = {x: 2};
         ''', r'''async () => {
   const frame = document.querySelector("iframe");
-  const child = frame.contentWindow.wrappedJSObject;
-  assertEq(page.child, child, "the view is this script's, not the frame's");
-  assertEq(child.HTMLElement, frame.contentWindow.HTMLElement.wrappedJSObject);
-  assertEq(child.HTMLElement.prototype, frame.contentWindow.HTMLElement.prototype.wrappedJSObject);
-  const {data} = child;
+  const {own} = page;
+  const view = () => frame.contentWindow.wrappedJSObject;
+  assertEq(page.child, view(), "the view is this script's, not the frame's");
+  assertEq(view().HTMLElement, frame.contentWindow.HTMLElement.wrappedJSObject);
+  assertEq(view().HTMLElement.prototype, frame.contentWindow.HTMLElement.prototype.wrappedJSObject);
   for (const url of ["/empty", "/page"]) {
+    view().data = cloneInto({x: 1, list: [1], f() {}}, view(), {cloneFunctions: true});
+    const old = view();
+    const {data, document: oldDocument} = old;
+    const {list, f} = data;
+    const body = oldDocument.body;
     assertEq(1, data.x);
-    child.mark = 1;
+    old.mark = 1;
     const loaded = new Promise(resolve => { frame.onload = resolve; });
     frame.src = url;
+    assertEq(1, data.x, "alive until the frame has its next document");
     await loaded;
-    assertEq(undefined, child.mark, "the new document's window");
-    assertEq(undefined, child.data);
-    assertEq(frame.contentDocument.body, XPCNativeWrapper(child.document.body));
+    for (const use of [() => data.x, () => { data.x = 1; }, () => "x" in data, () => Object.keys(data),
+                       () => list[0], () => list.length, () => f(), () => body.textContent,
+                       () => oldDocument.title, () => old.mark]) {
+      let message = "none";
+      try {
+        use();
+      } catch (error) {
+        assertTrue(error instanceof TypeError, `${use}`);
+        message = error.message;
+      }
+      assertEq("can't access dead object", message, `${use}`);
+    }
+    assertEq(undefined, view().mark, "the new document's window");
+    assertEq(undefined, view().data);
+    assertEq(view(), page.child, "the page's reference leads to the new document");
+    assertEq(view(), view());
+    assertEq(frame.contentDocument.body, XPCNativeWrapper(view().document.body));
+    assertEq(2, own.x, "the page's own objects live on");
   }
+}''')
+
+    def test_removed_frame(self):
+        self.run_scripts(r'''
+          window.child = document.body.appendChild(document.createElement('iframe')).contentWindow;
+          child.eval('window.data = {x: 1}');
+          window.kept = child.data;
+        ''', r'''async () => {
+  const frame = document.querySelector("iframe");
+  const {data} = page.child;
+  assertEq(data, page.kept);
+  frame.remove();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  let message = "none";
+  try {
+    data.x;
+  } catch (error) {
+    message = error.message;
+  }
+  assertEq("can't access dead object", message);
+  // The page still holds the object, and a view made now works.
+  assertEq(1, page.kept.x);
+  assertEq(page.kept, page.kept);
 }''')
 
     def test_realm_of_new_objects(self):
@@ -1740,6 +1785,90 @@ document.body.dataset.user = JSON.stringify([reached.join(), target.five(), refu
         found = wait_for(lambda: page.eval('document.body.dataset.user'), what='the user script')
         self.assertEqual(found, 
                          '["1,1,1,object,undefined,undefined,undefined",5,true,1,2,true,true,true,"undefined"]')
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_user_script_objects(self):
+        """What the api_script gets of its user script's objects. What it
+        expects is what Firefox 162 gave, except where a comment says so."""
+        extension = self.load_extension(
+            manifest={'permissions': MATCHES + ['storage'], 'user_scripts': {'api_script': 'api.js'}},
+            background=JS("""async () => {
+  browser.runtime.onMessage.addListener(async message => message);
+  await browser.userScripts.register({js: [{file: "user.js"}], matches: ["http://example.com/*"]});
+  browser.test.sendMessage("ready");
+}"""),
+            files={'api.js': r"""
+const eq = (expected, actual, name) =>
+  browser.test.assertEq(JSON.stringify(expected), JSON.stringify(actual), name);
+browser.userScripts.onBeforeScript.addListener(script => {
+  script.defineGlobals({
+    async take(value) {
+      const bare = value.wrappedJSObject;
+      eq(["plain", "list", "nested", "date", "map", "node"], Object.keys(value), "the names");
+      eq([undefined, undefined, undefined], [value.f, value.getter, value.proxy], "hidden");
+      eq(false, "f" in value || "getter" in value || "proxy" in value, "not in it");
+      browser.test.assertTrue(value.toString === Object.prototype.toString, "no toString of its own");
+      eq([1, null, 3], value.list, "a function in an array");
+      eq([false, 3], [1 in value.list, value.list.length], "is a hole");
+      browser.test.assertTrue(value.list.map === Array.prototype.map, "no map of its own");
+      eq([undefined, 2], [value.nested.f, value.nested.x], "further in");
+      eq([true, true, true], [value.date instanceof Date, value.map.get("a") === 1,
+                              value.node === document.documentElement], "the others");
+      eq([true, false, false],
+         ["wrappedJSObject" in value, Object.keys(value).includes("wrappedJSObject"),
+          Object.getOwnPropertyDescriptor(value, "wrappedJSObject").enumerable], "wrappedJSObject");
+      eq([2, 5, "mine", 7], [bare.f(1), bare.getter, String(bare), bare.proxy.x], "behind wrappedJSObject");
+      eq([1, 9], [bare.list[1](), bare.nested.f()], "and further in");
+      browser.test.assertTrue(bare === value.wrappedJSObject && bare.nested === bare.nested, "the same each time");
+      browser.test.assertTrue(bare.list === value.list.wrappedJSObject, "either way");
+      eq([0, 0], [Object.keys(value.opaque ?? {}).length, bare.called()], "no trap ran");
+      bare.plain = 2;
+      eq(2, bare.plain, "written");
+      // The browser's functions take the plain values.
+      await browser.storage.local.set({value: value.nested});
+      eq({value: {x: 2}}, await browser.storage.local.get("value"), "stored");
+      eq({x: 2, list: [1, null, 3]},
+         await browser.runtime.sendMessage({...value.nested, list: value.list}), "sent");
+      eq({x: 2}, structuredClone(value.nested), "cloned");
+      // What the user script's function returns or gives a callback is filtered again.
+      eq([undefined, 1], [(f => f?.f)(script.global.make()), script.global.make().x], "a result");
+      return script.export([value, bare]);
+    },
+    takeProxy(array, object) {
+      eq([true, undefined, undefined, 0], [Array.isArray(array), array.length, array[0], Object.keys(array).length], "an array");
+      eq([undefined, 0], [object.x, Object.keys(object).length], "an object");
+      eq(["in", 8], [array.wrappedJSObject[0], object.wrappedJSObject.x], "behind it");
+      return object;
+    },
+    done: problem => {
+      browser.test.assertEq("", problem, "the user script");
+      browser.test.sendMessage("done");
+    },
+  });
+});""",
+                   'user.js': r"""(async () => {
+  let called = 0;
+  const loud = {get(target, name) { called++; return target[name]; }};
+  const value = {
+    plain: 1, list: [1, () => 1, 3], nested: {x: 2, f: () => 9}, date: new Date(0), map: new Map([["a", 1]]),
+    node: document.documentElement, f: n => n + 1, get getter() { return 5; }, proxy: new Proxy({x: 7}, {}),
+    toString: () => "mine", called: () => called,
+  };
+  value.list.map = () => "mine";
+  window.make = () => ({x: 1, f() {}});
+  const problems = [];
+  const [same, bare] = await take(value).catch(error => [String(error)]);
+  if (same !== value || bare !== value) problems.push("another object came back");
+  if (value.plain !== 2) problems.push("no write came through");
+  const proxy = new Proxy({x: 8}, loud);
+  if (takeProxy(new Proxy(["in"], {}), proxy) !== proxy) problems.push("another Proxy came back");
+  done(problems.join());
+})().catch(error => done(String(error)));"""})
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab('http://example.com/empty')
+        extension.await_message('done')
         self.browser.close_target(page)
         extension.unload()
 
