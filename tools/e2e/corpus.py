@@ -826,11 +826,15 @@ def smoke_levels(browser, at_l2, manifests, installed, log):
 
 def close_side_panel(browser):
     """Closes the sidebar that an install opened, as Firefox opens one."""
-    for button in browser.views('ImageButton', TooltipText='Close side panel'):
-        if button.visible:
-            browser.click_view(button)
-    wait_for(lambda: not any(panel.visible for panel in browser.views('SidePanel')),
-             what='the side panel to close')
+    def closed():
+        # An add-on's dialog, such as its search engine prompt, takes every
+        # click in the window, and another can wait behind it.
+        browser.key('Escape')
+        for button in browser.views('ImageButton', TooltipText='Close side panel'):
+            if button.visible:
+                browser.click_view(button)
+        return not any(panel.visible for panel in browser.views('SidePanel'))
+    wait_for(closed, what='the side panel to close')
 
 
 def run_group(items, xpis, work, args=()):

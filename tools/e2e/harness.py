@@ -466,7 +466,8 @@ class WebSocket:
     def close(self):
         if hasattr(self, 'stream'):
             self.stream.close()
-        self.sock.close()
+        if hasattr(self, 'sock'):  # Not when the connection failed.
+            self.sock.close()
 
     __del__ = close
 
