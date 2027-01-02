@@ -5,10 +5,10 @@ The add-on's code is Firefox's, but for these. A new zoom reaches every tab of
 the site at once here, those in private windows too, and Firefox gives it to a
 tab when the user goes to it; so three old zoom factors differ. An event may
 come after the call's answer: checkZoom() waits for the one with the new factor.
-Firefox's browser.zoom.siteSpecific pref has no equal: the tab's scope comes from
-tabs.setZoomSettings(), which Firefox refuses. ZoomManager's zoom of a tab is its
-page's devicePixelRatio, FullZoom.enlarge() is Ctrl+=, and the global zoom is the
-page zoom of chrome://settings."""
+Firefox's browser.zoom.siteSpecific pref is browserSettings.zoomSiteSpecific,
+which a second add-on sets. ZoomManager's zoom of a tab is its page's
+devicePixelRatio, FullZoom.enlarge() is Ctrl+=, and the global zoom is the page
+zoom of chrome://settings."""
 
 import subprocess
 
@@ -261,8 +261,8 @@ class TabsZoomTest(TabsTest):
         "Expected an out of range error"
       );
 
-      browser.test.log("Zoom only the tab, expect correct scope");
-      await browser.tabs.setZoomSettings(tabIds[0], { scope: "per-tab" });
+      browser.test.log("Disable site-specific zoom, expect correct scope");
+      await msg("site-specific", false);
       zoomSettings = await browser.tabs.getZoomSettings(tabIds[0]);
 
       browser.test.assertEq(
@@ -271,7 +271,7 @@ class TabsZoomTest(TabsTest):
         `Scope should be "per-tab"`
       );
 
-      await browser.tabs.setZoomSettings(tabIds[0], {});
+      await msg("site-specific", null);
 
       browser.test.onMessage.addListener(async msg => {
         if (msg === "set-global-zoom-done") {
@@ -292,6 +292,18 @@ class TabsZoomTest(TabsTest):
       browser.test.notifyFail("tab-zoom");
     }
   }'''))
+
+        settings = self.load_extension(
+            manifest={'permissions': ['browserSettings']},
+            background=JS('''function background() {
+              const { zoomSiteSpecific } = browser.browserSettings;
+              browser.test.onMessage.addListener(async value => {
+                await (value === null ? zoomSiteSpecific.clear({})
+                                      : zoomSiteSpecific.set({ value }));
+                browser.test.sendMessage("set");
+              });
+            }'''))
+        settings.startup()
 
         url = 'https://example.com/'
         tab1 = self.open_foreground_tab(url)
@@ -321,6 +333,9 @@ class TabsZoomTest(TabsTest):
                     subprocess.run(['xdotool', 'search', '--sync', '--onlyvisible', '--name',
                                     '^Zoom shortcut', 'windowfocus', '--sync', 'key', 'ctrl+equal'],
                                    env=self.browser.env(), check=True, timeout=15)
+            elif msg == 'site-specific':
+                settings.send_message(*args)
+                settings.await_message('set')
             elif msg == 'set-global-zoom':
                 self.set_global_zoom(5)
                 extension.send_message('set-global-zoom-done')
@@ -330,6 +345,7 @@ class TabsZoomTest(TabsTest):
         extension.startup()
         extension.await_finish('tab-zoom', 60)
         extension.unload()
+        settings.unload()
 
         self.browser.close_window(private.id)
         monitor.unload()
