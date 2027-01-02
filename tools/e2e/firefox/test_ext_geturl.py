@@ -350,10 +350,10 @@ class FirefoxResourceTest(FirefoxTest):
             }})()''')
             # The spans: three with the public image and one with the private
             # one from the add-on, then the page's own private and public ones.
-            wait_for(lambda: [page.eval(measure)[i] for i in (0, 1, 2, 5)] == [37] * 4,
-                     what="inline, style element, injected and the page's own images")
-            # Give the two private images the time a public one takes to load
-            # and paint before checking that they stay blocked.
+            wait_for(lambda: [page.eval(measure)[i] for i in (0, 1, 2, 3, 5)] == [37] * 5,
+                     what="inline, style element, injected, private and the page's own images")
+            # Give the page's private image the time a public one takes to load
+            # and paint before checking that it stays blocked.
             page.call('Page.bringToFront')
             page.eval(f"""(async () => {{
               document.body.offsetWidth;
@@ -362,7 +362,7 @@ class FirefoxResourceTest(FirefoxTest):
               await control.decode();
               await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             }})()""")
-            self.assertNotIn(37, page.eval(measure)[3:5])
+            self.assertNotEqual(37, page.eval(measure)[4])
         finally:
             self.browser.close_target(own)
             self.browser.close_target(page)
