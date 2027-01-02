@@ -614,13 +614,15 @@ class ApiTest(GeckoTest):
 
     def test_link_handlers(self):
         """A link of a web page opens the add-on's handler, which no page may
-        open itself. One handler that the browser can't have doesn't keep the
-        add-on from loading, and its page's address can be translated."""
+        open itself. The scheme may have digits, or be gopher: (dubna#546). One
+        handler that the browser can't have doesn't keep the add-on from
+        loading, and its page's address can be translated."""
         extension = self.load_extension(
             manifest={'default_locale': 'en',
                       'protocol_handlers': [
                           {'protocol': 'ext+made', 'name': 'made', 'uriTemplate': '__MSG_page__?url=%s'},
                           {'protocol': 'gopher', 'name': 'gopher', 'uriTemplate': 'handler.html?url=%s'},
+                          {'protocol': 'web+made-2', 'name': 'digit', 'uriTemplate': 'handler.html?url=%s'},
                           {'protocol': 'ext+none', 'name': 'none', 'uriTemplate': 'handler.html'}]},
             files={'_locales/en/messages.json': '{"page": {"message": "handler.html"}}',
                    'handler.html': '<!DOCTYPE html><script src="handler.js"></script>',
@@ -633,12 +635,14 @@ class ApiTest(GeckoTest):
                  what='the handler to be refused to the page')
         self.browser.close_target(page)
 
-        page = self.open_tab('http://example.com/page.html')
-        page.eval('location.href = "ext+made:thing"')
-
-        self.allow_until_message(extension, 'handled')
-        self.assertEqual(extension.await_message('handled'), '?url=ext%2Bmade%3Athing')
-        self.browser.close_target(page)
+        for link, query in (('ext+made:thing', '?url=ext%2Bmade%3Athing'),
+                            ('gopher://example.com/1/menu', '?url=gopher%3A%2F%2Fexample.com%2F1%2Fmenu'),
+                            ('web+made-2:thing', '?url=web%2Bmade-2%3Athing')):
+            page = self.open_tab('http://example.com/page.html')
+            page.eval(f'location.href = {json.dumps(link)}')
+            self.allow_until_message(extension, 'handled')
+            self.assertEqual(extension.await_message('handled'), query)
+            self.browser.close_target(page)
         extension.unload()
 
     def test_storage_sync_writes(self):

@@ -2173,6 +2173,175 @@ class FirefoxBrowserSettingsSetTest(FirefoxTest):
         other.unload()
 
 
+class FirefoxBrowserSettingsTabsTest(FirefoxTest):
+    """What an add-on's browserSettings do to tabs and pages (dubna#557): a
+    page's color scheme, a tab that a double click closes, and bookmarks and
+    address bar results that open in new tabs. clear() undoes each."""
+
+    tab_view = 'Tab'
+    routes = {f'/{name}': (200, {'Content-Type': 'text/html'},
+                           f'<!doctype html><title>{name}</title>'.encode())
+              for name in ('one', 'two')}
+    BACKGROUND = JS("""function background() {
+      browser.test.onMessage.addListener(async (name, value) => {
+        if (name == "scheme") {
+          browser.test.sendMessage("dark", matchMedia("(prefers-color-scheme: dark)").matches);
+          return;
+        }
+        const setting = browser.browserSettings[name];
+        browser.test.sendMessage("set", await (value === null ? setting.clear({})
+                                                              : setting.set({value})));
+      });
+      browser.test.sendMessage("ready");
+    }""")
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.load_extension(
+            manifest={'permissions': ['browserSettings', 'bookmarks']}, background=self.BACKGROUND)
+        self.extension.startup()
+        self.extension.await_message('ready')
+        self.start_tabs = len(self.pages())
+        self.page = self.open_tab(self.server.url('/one'))
+        self.addCleanup(self.close_opened)
+
+    def close_opened(self):
+        for target in self.browser.targets():
+            if target['type'] == 'page' and target['url'].startswith(self.server.url('/')):
+                self.browser.close_target(Page(target))
+
+    def set(self, name, value):
+        self.extension.send_message(name, value)
+        self.assertIs(self.extension.await_message('set'), True)
+
+    def pages(self):
+        return [t for t in self.browser.targets() if t['type'] == 'page']
+
+    def paths(self):
+        """The paths of the server's pages that are open."""
+        base = self.server.url('/')
+        return sorted(t['url'][len(base):] for t in self.pages() if t['url'].startswith(base))
+
+    def wait_paths(self, *paths):
+        wait_for(lambda: self.paths() == sorted(paths), what=f'the pages {paths}')
+        # No other tab follows.
+        time.sleep(0.5)
+        self.assertEqual(self.paths(), sorted(paths))
+
+    def test_color_scheme(self):
+        def dark(page=self.page):
+            return page.eval("matchMedia('(prefers-color-scheme: dark)').matches")
+        before = dark()
+        for scheme in ('dark', 'light', 'dark'):
+            self.set('overrideContentColorScheme', scheme)
+            wait_for(lambda scheme=scheme: dark() == (scheme == 'dark'), what=f'a {scheme} page')
+        later = self.open_tab(self.server.url('/two'))
+        self.assertTrue(dark(later))
+        # An add-on's own page has it too.
+        self.extension.send_message('scheme')
+        self.assertIs(self.extension.await_message('dark'), True)
+        # The browser's own pages keep the browser's scheme.
+        self.set('overrideContentColorScheme', 'light' if before else 'dark')
+        settings = self.open_tab('chrome://version')
+        self.assertEqual(dark(settings), before)
+        self.browser.close_target(settings)
+        self.set('overrideContentColorScheme', None)
+        wait_for(lambda: dark() == before, what="the browser's own color scheme")
+
+    def double_click(self, index):
+        """Double clicks the tab at `index` of the strip."""
+        x, y = self.browser.wait_settled(
+            lambda: sorted((v for v in self.browser.views(self.tab_view) if v.visible),
+                           key=lambda v: (v.bounds['y'], v.bounds['x'])),
+            what='the tabs')[index].center
+        self.browser.xdotool('mousemove', str(x), str(y),
+                             'click', '--repeat', '2', '--delay', '60', '1')
+
+    def test_double_click_closes_tab(self):
+        self.open_tab(self.server.url('/two'))
+        self.double_click(-1)
+        self.wait_paths('one', 'two')
+        self.set('closeTabsByDoubleClick', True)
+        # As in Firefox, the first click only selects a tab in the background.
+        time.sleep(1)
+        self.double_click(-2)
+        self.wait_paths('one', 'two')
+        time.sleep(1)
+        self.double_click(-2)
+        self.wait_paths('two')
+        self.set('closeTabsByDoubleClick', None)
+        time.sleep(1)
+        self.double_click(-1)
+        self.wait_paths('two')
+
+    def test_bookmarks_in_new_tabs(self):
+        manager = self.open_tab('chrome://bookmarks')
+        script = "javascript:void(document.title = 'bookmarklet')"
+        manager.eval(f"""Promise.all([['two', {json.dumps(self.server.url('/two'))}],
+            ['script', {json.dumps(script)}]].map(([title, url]) =>
+              chrome.bookmarks.create({{parentId: '1', title, url}})))""")
+        self.browser.close_target(manager)
+        head.toggle_bookmarks_toolbar(self, True)
+        self.addCleanup(head.toggle_bookmarks_toolbar, self, False)
+
+        def click(name):
+            self.browser.click_view(self.browser.wait_settled(
+                lambda: next((v for v in self.browser.views('BookmarkButton')
+                              if v.visible and v['Text'] == name), None), what=f'the bookmark {name}'))
+
+        self.set('openBookmarksInNewTabs', True)
+        # A bookmarklet works on the page itself.
+        click('script')
+        wait_for(lambda: title(self.page) == 'bookmarklet', what='the bookmarklet')
+        self.wait_paths('one')
+        click('two')
+        self.wait_paths('one', 'two')
+        # In front, unlike a middle click's tab.
+        two = Page(next(t for t in self.pages() if t['url'] == self.server.url('/two')))
+        wait_for(lambda: two.eval('document.visibilityState') == 'visible', what='the new tab')
+        # An empty tab takes the bookmark.
+        self.browser.key('ctrl+t')
+        wait_for(lambda: len(self.pages()) == self.start_tabs + 3, what='a new tab')
+        click('two')
+        self.wait_paths('one', 'two', 'two')
+        self.assertEqual(len(self.pages()), self.start_tabs + 3)
+        self.set('openBookmarksInNewTabs', None)
+        click('two')
+        self.wait_paths('one', 'two', 'two')
+
+    def go(self, path, *keys):
+        self.browser.key('ctrl+l')
+        # The page gets the keys until the address bar has the focus.
+        wait_for(lambda: not any(Page(t).eval('document.hasFocus()') for t in self.pages()),
+                 what='the address bar')
+        self.browser.xdotool('type', '--delay', '20', self.server.url(path))
+        self.browser.xdotool('key', *keys)
+
+    def test_address_bar_in_new_tabs(self):
+        self.set('openUrlbarResultsInNewTabs', True)
+        self.go('/two', 'Return')
+        self.wait_paths('one', 'two')
+        # Alt+Enter opens in the current tab then.
+        self.go('/one', 'alt+Return')
+        self.wait_paths('one', 'one')
+        # An empty tab takes the result.
+        self.browser.key('ctrl+t')
+        wait_for(lambda: len(self.pages()) == self.start_tabs + 3, what='a new tab')
+        self.go('/two', 'Return')
+        self.wait_paths('one', 'one', 'two')
+        self.assertEqual(len(self.pages()), self.start_tabs + 3)
+        self.set('openUrlbarResultsInNewTabs', None)
+        self.go('/one', 'Return')
+        self.wait_paths('one', 'one', 'one')
+
+
+class FirefoxBrowserSettingsVerticalTabsTest(FirefoxBrowserSettingsTabsTest):
+    """The same with vertical tabs, whose views are others."""
+
+    prefs = {'helium': {'browser': {'layout': 2}}}
+    tab_view = 'TabView'
+
+
 # Logs the right button's events in `seen`; the page leaves the context menu
 # to the browser.
 CONTEXT_MENU_PAGE = (b'<!doctype html><title>Context menu</title><body style="height:100vh">'
@@ -7285,6 +7454,9 @@ class FirefoxXpiInstallTest(BrowserTest):
                                                        {'required': ['none']}))}
         routes['/theme.xpi'] = (200, {'Content-Type': 'application/x-xpinstall'},
                                 theme_xpi())
+        # With a permission that the prompt lists.
+        declined = xpi_add_on(DECLINED_GECKO_ID)
+        declined['manifest.json'] = declined['manifest.json'].replace('"storage"', '"history"')
         changed = 'xpi-changed@oganesson.test'
         unlisted = 'xpi-unlisted@oganesson.test'
         other_root = 'xpi-other-root@oganesson.test'
@@ -7298,7 +7470,7 @@ class FirefoxXpiInstallTest(BrowserTest):
                 '/signed.xpi': xpi_add_on(None, SIGNED_GECKO_ID),
                 '/no-id.xpi': xpi_add_on(None),
                 '/unsigned.xpi': xpi_add_on(UNSIGNED_GECKO_ID),
-                '/declined.xpi': xpi_add_on(DECLINED_GECKO_ID),
+                '/declined.xpi': declined,
                 '/taken-signed.xpi': xpi_add_on(TAKEN_GECKO_ID, TAKEN_GECKO_ID),
                 # The same add-on unsigned, which says so once it runs.
                 '/taken-unsigned.xpi': {**xpi_add_on(TAKEN_GECKO_ID),
@@ -7478,8 +7650,10 @@ class FirefoxXpiInstallTest(BrowserTest):
         self.refused('/no-id.xpi', CORRUPT, 'without a Gecko ID')
 
     def wait_unsigned_warning(self):
-        """Waits for the install prompt's warning of an unsigned .xpi."""
-        self.browser.wait_view('Label', match=lambda v: v['Text'] == UNSIGNED_WARNING)
+        """Waits for the install prompt's warning of an unsigned .xpi, which
+        comes before the list of what the add-on can do."""
+        self.browser.wait_view(
+            'Label', match=lambda v: v['Text'].startswith(UNSIGNED_WARNING))
 
     def test_unsigned(self):
         add_on = gecko_extension_id(UNSIGNED_GECKO_ID)
@@ -7495,7 +7669,9 @@ class FirefoxXpiInstallTest(BrowserTest):
     def test_unsigned_declined(self):
         add_on = gecko_extension_id(DECLINED_GECKO_ID)
         self.browser.download(self.server.url('/'), '/declined.xpi')
-        self.wait_unsigned_warning()
+        # The warning isn't among the permissions (dubna#576).
+        self.browser.wait_view(
+            'Label', match=lambda v: v['Text'] == f'{UNSIGNED_WARNING}\n\nIt can:')
         # The prompt takes clicks once it enables "Add extension" (Chromium's
         # install prompt delay): Cancel shows as enabled before.
         self.browser.wait_view(
@@ -7559,7 +7735,10 @@ class FirefoxXpiInstallTest(BrowserTest):
         """The prompt and chrome://extensions say that the add-on collects
         nothing, and the prompt has no checkbox."""
         self.browser.download(self.server.url('/'), '/no-data.xpi')
-        self.browser.wait_view('Label', match=lambda v: NO_DATA in v['Text'])
+        # No "It can:" without permissions (dubna#576).
+        self.browser.wait_view('Label', match=lambda v: v['Text'] == NO_DATA)
+        self.assertEqual([v['Text'] for v in self.browser.views('Label')
+                          if v.visible and 'It can' in v['Text']], [])
         self.assertEqual([v for v in self.browser.views('Checkbox', Text=TECHNICAL_DATA)
                           if v.visible], [])
         self.browser.accept_install_prompt()
@@ -13480,10 +13659,10 @@ class FirefoxSecurityInfoTest(head_mochitest.MochitestTest):
         self.assertIn(info.pop('secretKeyLength'), (128, 256))
         self.assertIn(info.pop('keaGroupName'), ('x25519', 'mlkem768x25519'))
         self.assertEqual(info.pop('signatureSchemeName'), 'RSA-PSS-SHA256')
-        # No hpkp and no usedPrivateDns: Chromium doesn't tell.
+        # No usedPrivateDns: Chromium doesn't tell.
         self.assertEqual(info, {
             'state': 'secure', 'isExtendedValidation': False,
-            'certificateTransparencyStatus': 'not_applicable', 'hsts': False,
+            'certificateTransparencyStatus': 'not_applicable', 'hsts': False, 'hpkp': False,
             'usedEch': False, 'usedDelegatedCredentials': False, 'usedOcsp': False, **self.ERROR})
 
         # A request that no listener holds any more has none.
@@ -14253,12 +14432,12 @@ class FirefoxResourceTypesTest(FirefoxTest):
     """A Firefox add-on's declarativeNetRequest rules may name Firefox's
     resource types (dubna#447), in static, dynamic and session rules, and after
     a restart. They match the requests that webRequest gives those types here:
-    a JSON module is "json" and no "script", and "imageset" is an image. A Chrome
-    extension keeps Chromium's list, where a JSON module is a script.
+    a JSON module is "json" and no "script", and an image of a srcset is
+    "imageset" and no "image". A Chrome extension keeps Chromium's list, where a JSON module is a script.
     FirefoxRequestTypesTest has the other types that requests have."""
 
     hosts = ('example.com',)
-    PATHS = ('/static', '/scripts', '/excluded', '/none', '/any', '/session', '/set')
+    PATHS = ('/static', '/scripts', '/excluded', '/none', '/any', '/session', '/set', '/image')
     KINDS = {
         'json': ('application/json', b'{}'),
         'js': ('text/javascript', b'export default 1;'),
@@ -14315,10 +14494,11 @@ class FirefoxResourceTypesTest(FirefoxTest):
     SESSION_RULES = [
         {'id': 21, 'priority': 1, 'action': BLOCK,
          'condition': {'regexFilter': '/sess', 'resourceTypes': ['json']}},
-        # No overlap, though an "imageset" request is an "image" here.
         {'id': 22, 'priority': 1, 'action': BLOCK,
          'condition': {'urlFilter': '/set', 'resourceTypes': ['imageset'],
                        'excludedResourceTypes': ['image']}},
+        {'id': 24, 'priority': 1, 'action': BLOCK,
+         'condition': {'urlFilter': '/image', 'resourceTypes': ['image']}},
     ]
 
     def blocked(self):
@@ -14351,6 +14531,7 @@ class FirefoxResourceTypesTest(FirefoxTest):
             '/any': ['json', 'js', 'svg'],
             '/session': ['json'],
             '/set': ['svg'],
+            '/image': [],
         }
         self.assertEqual(self.blocked(), blocked)
         self.doCleanups()  # Close the tab while its browser still runs.
@@ -14363,7 +14544,8 @@ class FirefoxResourceTypesTest(FirefoxTest):
                 ('/none', 'speculative', [13]), ('/none', 'json', []), ('/none', 'beacon', []),
                 ('/any', 'main_frame', []), ('/any', 'json', [14]), ('/any', 'web_manifest', [14]),
                 ('/beacon', 'beacon', [15]), ('/beacon', 'ping', []), ('/beacon', 'xslt', []),
-                ('/session', 'json', [21]), ('/set', 'imageset', [22])):
+                ('/session', 'json', [21]), ('/set', 'imageset', [22]), ('/set', 'image', []),
+                ('/image', 'imageset', []), ('/image', 'image', [24])):
             outcome = self.call(extension, 'testMatchOutcome',
                                 {'url': f'http://example.com{path}', 'type': type_name})
             self.assertEqual([rule['ruleId'] for rule in outcome['matchedRules']], rules,
@@ -14399,8 +14581,9 @@ class FirefoxResourceTypesTest(FirefoxTest):
 class FirefoxRequestTypesTest(FirefoxTest):
     """webRequest and declarativeNetRequest name a request as Firefox does
     (dubna#453): a web app manifest, an XSLT style sheet, a beacon beside a
-    link's ping, a worklet's script and a WebTransport connection. A listener
-    and a rule for a type get the requests of that type alone."""
+    link's ping, a worklet's script, a WebTransport connection, and an image of
+    a srcset or <picture> beside another (dubna#552). A listener and a rule for
+    a type get the requests of that type alone."""
 
     # Chromium has XSLT off, but for sites in its deprecation trial.
     browser_args = (*FirefoxTest.browser_args, '--enable-blink-features=XSLT')
@@ -14408,7 +14591,8 @@ class FirefoxRequestTypesTest(FirefoxTest):
     hosts = ('example.com',)
     # The path of each kind of request, and its type.
     KINDS = {'beacon': 'beacon', 'ping': 'ping', 'manifest': 'web_manifest', 'xslt': 'xslt',
-             'worklet': 'script', 'transport': 'other'}
+             'worklet': 'script', 'transport': 'other', 'image': 'image',
+             'srcset': 'imageset', 'picture': 'imageset'}
     routes = {
         # A secure context, as it is on 127.0.0.1, for worklets and WebTransport.
         '/page': (200, {'Content-Type': 'text/html'}, b"""<!doctype html>
@@ -14424,6 +14608,9 @@ class FirefoxRequestTypesTest(FirefoxTest):
                 const transport = new WebTransport(`https://example.com/${path}/transport`);
                 transport.ready.catch(() => {});
                 transport.closed.catch(() => {});
+                document.body.insertAdjacentHTML("beforeend", `<img src="/${path}/image">
+                    <img srcset="/${path}/srcset">
+                    <picture><source srcset="/${path}/picture"><img src="data:,"></picture>`);
                 const frame = document.createElement("iframe");
                 frame.src = `/${path}.xml`;
                 document.body.append(frame);
@@ -14435,6 +14622,9 @@ class FirefoxRequestTypesTest(FirefoxTest):
            for path in ('kept', 'blocked')},
         '/kept/manifest': (200, {'Content-Type': 'application/manifest+json'}, b'{}'),
         '/kept/worklet': (200, {'Content-Type': 'text/javascript'}, b''),
+        **{f'/kept/{kind}': (200, {'Content-Type': 'image/svg+xml'},
+                             b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+           for kind in ('image', 'srcset', 'picture')},
         '/kept/xslt': (200, {'Content-Type': 'text/xml'}, b"""<xsl:stylesheet version="1.0"
             xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/">
             <html><body>made</body></html></xsl:template></xsl:stylesheet>"""),
@@ -14511,6 +14701,52 @@ class FirefoxRequestTypesTest(FirefoxTest):
         kept = {f'/kept/{kind}' for kind in self.KINDS if kind != 'transport'}
         wait_for(lambda: kept <= set(self.server.requests), what='the requests that no rule blocks')
         self.assertFalse([path for path in self.server.requests if path.startswith('/blocked/')])
+        extension.unload()
+
+
+class FirefoxWorkerUrlTest(FirefoxTest):
+    """A dedicated, a shared and a service worker's request to another site has
+    the worker's script as its originUrl in webRequest, whatever the referrer
+    says (dubna#552)."""
+
+    hosts = ('example.com',)
+    WORKERS = ('dedicated', 'shared', 'service')
+    routes = {
+        '/page': (200, {'Content-Type': 'text/html'}, b"""<!doctype html><script>
+            new Worker("/dedicated.js");
+            new SharedWorker("/shared.js");
+            navigator.serviceWorker.register("/service.js");
+            </script>"""),
+        **{f'/{name}.js': (200, {'Content-Type': 'text/javascript'},
+                           f"""fetch("http://example.com/{name}",
+                                {{mode: "no-cors", referrerPolicy: "no-referrer"}});""".encode())
+           for name in WORKERS},
+        **{f'/{name}': (200, {'Content-Type': 'text/plain'}, b'') for name in WORKERS},
+    }
+
+    def test_worker_to_another_site(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['webRequest', '<all_urls>']},
+            background=JS("""function() {
+      const origins = {};
+      browser.webRequest.onBeforeRequest.addListener(({url, originUrl}) => {
+        origins[new URL(url).pathname.slice(1)] = originUrl;
+      }, {urls: ["http://example.com/*"]});
+      browser.test.onMessage.addListener(() => browser.test.sendMessage("origins", origins));
+      browser.test.sendMessage("ready");
+    }"""))
+        extension.startup()
+        extension.await_message('ready')
+        page = self.open_tab(self.server.url('/page'))
+        self.addCleanup(self.browser.close_target, page)
+
+        def origins():
+            extension.send_message('get')
+            return extension.await_message('origins')
+
+        wait_for(lambda: len(origins()) == len(self.WORKERS), what="the workers' requests")
+        self.assertEqual(origins(), {name: self.server.url(f'/{name}.js')
+                                     for name in self.WORKERS})
         extension.unload()
 
 

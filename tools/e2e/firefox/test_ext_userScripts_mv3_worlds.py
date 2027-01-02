@@ -8,9 +8,8 @@ Scripts" first (head_userScripts.py).
 
 What differs from Firefox's test:
 
-- The errors of a worldId, and of a blocked eval(), are Chromium's.
-- A worldId has at most 256 bytes here, not UTF-16 units, so the check that 256
-  double-byte characters are taken is left out.
+- The errors of a worldId of another type, and of a blocked eval(), are
+  Chromium's.
 - window.eval() of a user script runs in the script's own world, not in the
   page's, so that check is left out.
 """
@@ -165,7 +164,7 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
     try {
       await browser.test.assertRejects(
         testRegister({ worldId: "_" }),
-        "World IDs beginning with '_' are reserved.",
+        "Invalid worldId: _",
         "worldId starting with underscore are reserved"
       );
       browser.test.log("worldId containing underscore after start is OK");
@@ -174,15 +173,21 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
 
       await browser.test.assertRejects(
         testRegister({ worldId: "x".repeat(257) }),
-        "World IDs must be at most 256 characters.",
+        /^Invalid worldId: x{257}$/,
         "Too long worldId is rejected"
       );
       browser.test.log("worldId length of 256 characters is OK");
       await testRegister({ worldId: "x".repeat(256) });
       await doUnregister();
+      browser.test.log("worldId length of 256 double-byte characters is OK");
+      await testRegister({ worldId: "\u{1234}".repeat(256) });
+      await doUnregister();
+      // The above shows that we do not count by the number of bytes, but by
+      // the JS string length. The following assertion shows that we do not
+      // somehow count by the number of Unicode characters.
       await browser.test.assertRejects(
         testRegister({ worldId: "\u{1f00d}".repeat(256) }),
-        "World IDs must be at most 256 characters.",
+        /^Invalid worldId: \u{1f00d}{256}$/u,
         "worldId length of 256 multi-code unit characters is rejected."
       );
 
@@ -195,13 +200,13 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
       // Now test that worldId cannot be used with world "MAIN".
       await browser.test.assertRejects(
         testRegister({ world: "MAIN", worldId: "i" }),
-        "World ID can only be specified for USER_SCRIPT worlds.",
+        "worldId cannot be used with MAIN world.",
         "Should not support worldId with MAIN world"
       );
 
       await browser.test.assertRejects(
         testRegister({ world: "MAIN", worldId: "i" }),
-        "World ID can only be specified for USER_SCRIPT worlds.",
+        "worldId cannot be used with MAIN world.",
         "Should not support worldId with MAIN world"
       );
 
@@ -209,7 +214,7 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
       await testRegister({ world: "MAIN" });
       await browser.test.assertRejects(
         browser.userScripts.update([{ id, worldId: "y" }]),
-        "World ID can only be specified for USER_SCRIPT worlds.",
+        "worldId cannot be used with MAIN world.",
         "Should not update worldId to non-default world for world MAIN"
       );
       browser.test.log("Updating worldId + world=USER_SCRIPT at once is OK");
@@ -218,7 +223,7 @@ class UserScriptsMv3WorldsTest(FirefoxTest):
       ]);
       await browser.test.assertRejects(
         browser.userScripts.update([{ id, world: "MAIN" }]),
-        "World ID can only be specified for USER_SCRIPT worlds.",
+        "worldId cannot be used with MAIN world.",
         "Should not change world to MAIN when worldId is non-default worldId"
       );
       browser.test.log("Update can set world=MAIN and clear worldId at once");

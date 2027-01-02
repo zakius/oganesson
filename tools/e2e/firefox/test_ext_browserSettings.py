@@ -5,11 +5,12 @@ After each set(), Firefox's test reads Gecko's prefs. Here those that have an
 equal in this browser are read from its profile prefs (chrome://prefs-internals)
 and given in Firefox's form (FIREFOX_PREFS); the class's `prefs` set them first,
 as Firefox's test sets its prefs. The cache's (browser.cache.*) are the value
-that this browser stores without effect. For the others, stored the same way,
-the port checks only what the API gives, set()'s result, get() and onChange:
-the events that may open pop-ups (dom.popup_allowed_events), double-click to
-close a tab, opening bookmarks, searches and address bar results in new tabs,
-the content colour scheme, document fonts, zoom and colour management. Left out
+that this browser stores without effect. For the others the port checks only
+what the API gives, set()'s result, get() and onChange: the events that may
+open pop-ups (dom.popup_allowed_events), double-click to close a tab, opening
+bookmarks, searches and address bar results in new tabs, the content colour
+scheme, document fonts, zoom and colour management. What those with an effect do
+is in test_firefox_add_ons.py (FirefoxBrowserSettings*Test). Left out
 too: AddonTestUtils' start and stop of Gecko's add-on manager.
 
 In delay_updates_settings_after_restart the add-on installs from a signed .xpi,

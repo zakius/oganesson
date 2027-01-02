@@ -5,8 +5,6 @@ The add-ons' code is Firefox's. The user turns on "Allow User Scripts" first
 (head_userScripts.py), so the add-on updates one with its ID, and
 runtime.onInstalled has the reason "update". A restart is one of the browser.
 
-What differs from Firefox's test: the errors are Chromium's.
-
 Left out: every look into Gecko, which are the scripts of the content process
 (lookupScriptsInChild()), the blob: URLs of a script's code, and the entries of
 the database. Instead of the scripts of the content process, the test looks at
@@ -296,12 +294,12 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
 
       await browser.test.assertRejects(
         promiseDuplicateSameCall,
-        "Duplicate script ID 'duplic'",
+        "Duplicate script id: duplic",
         "userScripts.register() should reject two scripts with same id"
       );
       await browser.test.assertRejects(
         promiseReservedId,
-        "Script's ID '_reserved' must not start with '_'",
+        "Invalid id for RegisteredUserScript.",
         "userScripts.register() should reject script with reserved ID"
       );
 
@@ -312,22 +310,22 @@ class UserScriptsMv3PersistenceTest(FirefoxTest):
       );
       await browser.test.assertRejects(
         promiseDuplicateBefore,
-        "Duplicate script ID 'validBefore1'",
+        `User script with id "validBefore1" is already registered.`,
         "userScripts.register() should fail for existing ID"
       );
       await browser.test.assertRejects(
         promiseUpdateNonExistent,
-        /'non_existent' does not exist/,
+        `User script with id "non_existent" does not exist.`,
         "userScripts.update() should fail for non-existing ID"
       );
       await browser.test.assertRejects(
         promiseUpdateDuplicate,
-        "Duplicate script ID 'validBefore2'",
+        "Duplicate script id: validBefore2",
         "userScripts.update() should reject two scripts with same id"
       );
       await browser.test.assertRejects(
         promiseUpdateNoMatchesNorGlobs,
-        /'validBefore2' must specify at least one match/,
+        "matches or includeGlobs must be specified.",
         "userScripts.update() should reject update resulting in no matches"
       );
 

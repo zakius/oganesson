@@ -96,7 +96,7 @@ class UserScriptsExecuteTest(MochitestTest):
           world: "MAIN",
           worldId: "CUSTOM_WORLD",
         }),
-        "World ID can only be specified for USER_SCRIPT worlds.",
+        "worldId cannot be used with MAIN world.",
         "expected error when both world MAIN and worldId are passed"
       );
 
