@@ -9772,6 +9772,40 @@ class PopupInSmallWindowTest(FirefoxTest):
         self.browser.click_view(manage)
         wait_for(lambda: any(t['url'].startswith('chrome://extensions')
                              for t in self.browser.targets()), what='chrome://extensions')
+    @unittest.skipIf(WAYLAND, 'both always have a window of their own')
+    def test_popup_and_menu_leave_a_tiny_window(self):
+        """A window too low for either gives them a window of their own, here
+        below it. The popup closes when the user goes back to the page."""
+        extension = self.load_extension(manifest={
+            'name': 'Tiny window', 'browser_action': {'default_popup': 'popup.html'},
+        }, files={'popup.html': '<!DOCTYPE html><meta charset="utf-8">'
+                                '<style>body { margin: 0; width: 300px; height: 400px }</style>'
+                                '<input autofocus>'})
+        extension.startup()
+        head.pin_to_toolbar(self, extension, True)
+        tab = next(t for t in self.browser.targets() if t['type'] == 'page')
+        window = self.browser.browser_call('Browser.getWindowForTarget', targetId=tab['id'])
+        self.browser.browser_call('Browser.setWindowBounds', windowId=window['windowId'],
+                                  bounds={'top': 0, 'height': 80})
+        browser_view = self.browser.wait_view(
+            'BrowserView', match=lambda v: v.bounds['height'] <= 300)
+
+        popup = head_browserAction.open_browser_action_panel(self, extension, pinned=True)
+        view = self.browser.wait_view('ExtensionPopup', match=lambda v: v.bounds['height'] == 400)
+        self.assertGreater(self.bottom(view), self.bottom(browser_view))
+        wait_for(lambda: popup.eval('document.hasFocus()', gesture=False), what='the popup to have the focus')
+        self.browser.xdotool('key', 'a')
+        wait_for(lambda: popup.eval('document.querySelector("input").value', gesture=False) == 'a',
+                 what='a key to reach the popup')
+        self.browser.click_view(head.window_view(self, 'ExtensionsToolbarButton'))
+        wait_for(lambda: not self.browser.views('ExtensionPopup'), what='the popup to close')
+
+        manage = self.browser.wait_view('BubbleMenuItemButton', Text='Manage extensions')
+        self.assertGreater(self.bottom(manage), self.bottom(browser_view))
+        self.browser.click_view(manage)
+        wait_for(lambda: any(t['url'].startswith('chrome://extensions')
+                             for t in self.browser.targets()), what='chrome://extensions')
+
 
 
 class FirefoxStorageCloneTest(FirefoxTest):

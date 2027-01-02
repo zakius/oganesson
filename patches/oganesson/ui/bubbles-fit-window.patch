@@ -1,8 +1,13 @@
-# X11: an extension's popup and the Extensions menu scroll in a small window (zakius/oganesson#256).
+# X11: an extension's popup and the Extensions menu in a small window (zakius/oganesson#256).
 # Chromium draws a bubble inside its browser window there and cuts off what doesn't fit, where
 # Wayland and Windows give it a window of its own (supports_subwindows_as_accelerated_widgets).
-# - extension_popup.cc: the popup is at most as large as the room in the window.
+# - extension_popup.{h,cc}: the popup is at most as large as the room in the window, and scrolls.
 # - extensions_menu_view.{h,cc}: the list of extensions is as much shorter as the menu is too tall.
+# - Where the window has less than 200 DIP below the toolbar, both get a window of their own
+#   (LetLeaveSmallWindow()), which opens above the toolbar at the bottom of the screen. Window
+#   managers don't manage such a window: it takes the keyboard focus from the browser window and
+#   stays above other apps, so the popup closes when it loses the focus, as the menu does. Other
+#   windows keep Chromium's bubbles for that reason.
 --- a/chrome/browser/ui/views/extensions/extension_popup.cc
 +++ b/chrome/browser/ui/views/extensions/extension_popup.cc
 @@ -23,12 +23,14 @@
@@ -20,27 +25,98 @@
  #include "ui/views/window/dialog_client_view.h"
  
  #if defined(USE_AURA)
-@@ -198,6 +200,17 @@
+@@ -125,6 +127,36 @@
+       contents_has_rounded_corners ? 0 : radii.lower_left(), 0)));
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++// static
++void ExtensionPopup::LetLeaveSmallWindow(views::BubbleDialogDelegate& bubble) {
++  // Wayland gives every bubble a window of its own, and the compositor places
++  // it.
++  if (!ui::OzonePlatform::GetInstance()
++           ->GetPlatformProperties()
++           .supports_global_screen_coordinates) {
++    return;
++  }
++  // The Extensions menu with one extension is about as high.
++  constexpr int kMinRoomDip = 200;
++  const int room = bubble.anchor_widget()
++                       ->GetPrimaryWindowWidget()
++                       ->client_view()
++                       ->GetBoundsInScreen()
++                       .bottom() -
++                   bubble.GetAnchorRect().bottom();
++  bubble.set_adjust_if_offscreen(room < kMinRoomDip);
++}
++
++void ExtensionPopup::OnBeforeBubbleWidgetInit(
++    views::Widget::InitParams* params,
++    views::Widget* widget) const {
++  if (adjust_if_offscreen()) {
++    params->use_accelerated_widget_override = true;
++  }
++}
++#endif  // BUILDFLAG(IS_LINUX)
++
+ views::View* ExtensionPopup::GetInitiallyFocusedView() {
+   return extension_view_;
+ }
+@@ -198,6 +230,19 @@
        BubbleDialogDelegate::GetMaxAvailableScreenSpaceToPlaceBubble(
            GetAnchor(), arrow(), adjust_if_offscreen(),
            views::BubbleFrameView::PreferredArrowAdjustment::kMirror));
 +#if BUILDFLAG(IS_LINUX)
 +  // X11 draws the popup inside the browser window, which cuts off what doesn't
 +  // fit: a popup as large as the room there scrolls instead.
-+  gfx::Rect window_bounds = anchor_widget()
-+                                ->GetPrimaryWindowWidget()
-+                                ->client_view()
-+                                ->GetBoundsInScreen();
-+  window_bounds.Inset(2 * views::BubbleBorder::kBorderThicknessDip);
-+  max_size.SetToMin(
-+      GetAvailableSpaceToPlaceBubble(arrow(), GetAnchorRect(), window_bounds));
++  if (!adjust_if_offscreen()) {
++    gfx::Rect window_bounds = anchor_widget()
++                                  ->GetPrimaryWindowWidget()
++                                  ->client_view()
++                                  ->GetBoundsInScreen();
++    window_bounds.Inset(2 * views::BubbleBorder::kBorderThicknessDip);
++    max_size.SetToMin(GetAvailableSpaceToPlaceBubble(arrow(), GetAnchorRect(),
++                                                     window_bounds));
++  }
 +#endif  // BUILDFLAG(IS_LINUX)
    max_size.SetToMax(kMinSize);
  
    return max_size;
+@@ -279,6 +324,9 @@
+   // Set the default value before initializing |extension_view_| to use
+   // the correct value while calculating max bounds.
+   set_adjust_if_offscreen(views::PlatformStyle::kAdjustBubbleIfOffscreen);
++#if BUILDFLAG(IS_LINUX)
++  LetLeaveSmallWindow(*this);
++#endif
+ 
+   // The popup is not shown until the page finishes its first load (see the
+   // has_loaded_once() branch below), so a user is waiting on a load that
+@@ -298,6 +346,13 @@
+ 
+   // See comments in OnWidgetActivationChanged().
+   set_close_on_deactivate(false);
++#if BUILDFLAG(IS_LINUX)
++  // X11's window managers leave a bubble's own window alone, so it would stay
++  // above the other apps.
++  if (adjust_if_offscreen() && show_action_ == PopupShowAction::kShow) {
++    set_close_on_deactivate(true);
++  }
++#endif
+ 
+   browser_->GetTabStripModel()->AddObserver(this);
+ 
 --- a/chrome/browser/ui/views/extensions/extensions_menu_view.h
 +++ b/chrome/browser/ui/views/extensions/extensions_menu_view.h
-@@ -29,6 +29,7 @@
+@@ -15,6 +15,7 @@
+ #include "base/memory/raw_ref.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
+ #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
+@@ -29,6 +30,7 @@
  
  namespace views {
  class Button;
@@ -48,7 +124,20 @@
  class View;
  }  // namespace views
  
-@@ -178,6 +179,9 @@
+@@ -109,6 +111,12 @@
+   static base::AutoReset<bool> AllowInstancesForTesting();
+ 
+  private:
++#if BUILDFLAG(IS_LINUX)
++  // views::BubbleDialogDelegateView:
++  void OnBeforeBubbleWidgetInit(views::Widget::InitParams* params,
++                                views::Widget* widget) const override;
++#endif
++
+   // A "section" within the menu, based on the extension's current access to
+   // the page.
+   struct Section {
+@@ -178,6 +186,9 @@
  
    raw_ptr<views::LabelButton> manage_extensions_button_ = nullptr;
  
@@ -60,7 +149,15 @@
    Section wants_access_;
 --- a/chrome/browser/ui/views/extensions/extensions_menu_view.cc
 +++ b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
-@@ -34,6 +34,7 @@
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/controls/hover_button.h"
+ #include "chrome/browser/ui/views/extensions/extension_action_delegate_desktop.h"
++#include "chrome/browser/ui/views/extensions/extension_popup.h"
+ #include "chrome/browser/ui/views/extensions/extensions_container_views.h"
+ #include "chrome/browser/ui/views/extensions/extensions_menu_item_view.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -34,6 +35,7 @@
  #include "ui/gfx/geometry/insets.h"
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/border.h"
@@ -68,7 +165,7 @@
  #include "ui/views/controls/label.h"
  #include "ui/views/controls/scroll_view.h"
  #include "ui/views/controls/separator.h"
-@@ -42,6 +43,12 @@
+@@ -42,6 +44,12 @@
  #include "ui/views/style/typography.h"
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
@@ -81,7 +178,7 @@
  
  namespace {
  // If true, allows more than one instance of the ExtensionsMenuView, which may
-@@ -163,7 +170,7 @@
+@@ -163,7 +171,7 @@
    scroll_view->SetHorizontalScrollBarMode(
        views::ScrollView::ScrollBarMode::kDisabled);
    scroll_view->SetContents(std::move(extension_buttons));
@@ -90,8 +187,13 @@
  
    AddChildView(std::make_unique<views::Separator>());
  
-@@ -529,6 +536,29 @@
+@@ -527,12 +535,48 @@
+         base::NotFatalUntil::M162);
+   g_extensions_dialog = new ExtensionsMenuView(
        anchor, browser, extensions_container, extensions_container_views);
++#if BUILDFLAG(IS_LINUX)
++  ExtensionPopup::LetLeaveSmallWindow(*g_extensions_dialog);
++#endif
    views::Widget* widget =
        views::BubbleDialogDelegateView::CreateBubble(g_extensions_dialog);
 +#if BUILDFLAG(IS_LINUX)
@@ -120,3 +222,54 @@
    widget->Show();
    return widget;
  }
+ 
++#if BUILDFLAG(IS_LINUX)
++void ExtensionsMenuView::OnBeforeBubbleWidgetInit(
++    views::Widget::InitParams* params,
++    views::Widget* widget) const {
++  if (adjust_if_offscreen()) {
++    params->use_accelerated_widget_override = true;
++  }
++}
++#endif  // BUILDFLAG(IS_LINUX)
++
+ content::WebContents* ExtensionsMenuView::GetActiveWebContents() const {
+   if (auto* web_contents = extensions_container_->GetActiveWebContents()) {
+     return web_contents;
+--- a/chrome/browser/ui/views/extensions/extension_popup.h
++++ b/chrome/browser/ui/views/extensions/extension_popup.h
+@@ -8,6 +8,7 @@
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/extensions/extension_popup_types.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+@@ -77,6 +78,10 @@
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
+   void AddedToWidget() override;
++#if BUILDFLAG(IS_LINUX)
++  void OnBeforeBubbleWidgetInit(views::Widget::InitParams* params,
++                                views::Widget* widget) const override;
++#endif
+   views::View* GetInitiallyFocusedView() override;
+ 
+   // views::WidgetObserver:
+@@ -111,6 +116,15 @@
+   void CloseDeferredIfNecessary(views::Widget::ClosedReason reason =
+                                     views::Widget::ClosedReason::kUnspecified);
+ 
++#if BUILDFLAG(IS_LINUX)
++  // X11 draws bubbles inside the browser window. Makes `bubble`, a popup or the
++  // Extensions menu that isn't open yet, one that leaves the window, if the
++  // window has no room for it below its anchor. Such a bubble opens above its
++  // anchor where the screen ends below it. `bubble` must then ask for a window
++  // of its own in OnBeforeBubbleWidgetInit(), if adjust_if_offscreen().
++  static void LetLeaveSmallWindow(views::BubbleDialogDelegate& bubble);
++#endif
++
+   // Returns the most recently constructed popup. For testing only.
+   static ExtensionPopup* last_popup_for_testing();
+ 
