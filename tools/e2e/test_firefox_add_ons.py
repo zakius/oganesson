@@ -34,7 +34,8 @@ from firefox import (head, head_browserAction, head_containers, head_contentscri
                      head_dnr, head_mochitest, head_pageAction, head_page_overrides,
                      head_permissions, head_search, head_tabs, head_userScripts)
 from firefox.browser_ext_contextMenus import (
-    OPEN_MENU, click_in, close_webui_context_menu, find, open_webui_context_menu)
+    OPEN_MENU, TOOLBAR_FOLDER_ROW, ContextMenusTest, click_in, close_webui_context_menu, find,
+    open_webui_context_menu, webui_menu_labels)
 from firefox.head_omnibox import OmniboxTest, enter_keyword, type_text
 from firefox.head_proxy import ProxyServer
 from firefox.test_ext_dns_doh_settings import DohServer
@@ -12517,8 +12518,12 @@ class FirefoxSidebarWebsiteTest(FirefoxTest):
 class FirefoxBookmarkManagerMenuTest(FirefoxTest):
     """A Firefox add-on's bookmark items in the context menu of the bookmark
     manager, chrome://bookmarks, which its page draws itself (oganesson#104):
-    for one bookmark or folder, in the list and in the folder tree. A submenu's
-    items follow its title. The events come as on the bookmark bar."""
+    for one bookmark or folder, in the list and in the folder tree, with their
+    icons and submenus (oganesson#308). The events come as on the bookmark bar.
+    The bookmarks side panel's menu has the same items."""
+
+    # A disabled item in the submenu, a submenu in the submenu, and an item
+    # after them.
 
     BACKGROUND = JS("""async function background() {
       const {bookmarks, menus} = browser;
@@ -12535,14 +12540,76 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
       menus.create({parentId: "parent", id: "keep", type: "checkbox", checked: true,
                     title: "Keep", contexts});
       menus.create({parentId: "parent", id: "line", type: "separator", contexts});
-      menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts},
+      menus.create({parentId: "parent", id: "off", title: "Off", enabled: false, contexts});
+      menus.create({parentId: "parent", id: "more", title: "More", contexts});
+      menus.create({parentId: "more", id: "deep", title: "Deep", contexts},
                    () => browser.test.sendMessage("ready", folder.id));
     }""")
-    LABELS = ['Add-on <b>menu</b>', 'Keep', 'Off']
+    LABELS = ['Keep', 'Off', 'More']
+    SUBMENU = find('el => el.dataset.firefoxSubmenu && el.open')
+    # The innermost one that is open: a submenu comes after the one it is in.
+    LAST_SUBMENU = """(() => {
+      const root = %s?.getRootNode();
+      return [...root?.querySelectorAll("[data-firefox-submenu]") ?? []]
+          .filter(menu => menu.open).at(-1);
+    })()""" % SUBMENU
+
+    def submenu_labels(self, page):
+        return page.eval(f'[...({self.LAST_SUBMENU})?.querySelectorAll("button") ?? []]'
+                         '.map(b => b.textContent.trim())')
+
+    def wait_submenu(self, page, labels):
+        wait_for(lambda: self.submenu_labels(page) == labels,
+                 what=f'{labels}, not {self.submenu_labels(page)}')
+
+    def item(self, menu, label):
+        return (f'[...({menu}).querySelectorAll("button")]'
+                f'.find(b => b.textContent.trim() == {json.dumps(label)})')
+
+    def press(self, page, key):
+        for kind in ('keyDown', 'keyUp'):
+            page.call('Input.dispatchKeyEvent', type=kind, key=key, code=key,
+                      windowsVirtualKeyCode={'ArrowLeft': 37, 'ArrowRight': 39, 'Escape': 27}[key])
+
+    def check_submenus(self, page):
+        """The add-on's item in the open menu, with the add-on's icon, and its
+        submenus by the mouse and the keyboard. Leaves the first one open."""
+        title = self.item(OPEN_MENU, 'Add-on <b>menu</b>')
+        self.assertTrue(page.eval(
+            f'(async () => {{ const image = ({title}).querySelector("img");'
+            ' await image.decode(); return image.src.startsWith("data:image/png")'
+            ' && image.getBoundingClientRect().width == 16; })()'))
+        self.assertEqual(self.submenu_labels(page), [])
+        click_in(page, title)
+        self.wait_submenu(page, self.LABELS)
+        self.assertEqual(
+            page.eval(f'[...{self.SUBMENU}.querySelectorAll("button")]'
+                      '.map(b => [b.disabled, b.getAttribute("aria-checked"),'
+                      ' b.getAttribute("aria-haspopup")])'),
+            [[False, 'true', None], [True, None, None], [False, None, 'menu']])
+        click_in(page, self.item(self.SUBMENU, 'More'))
+        self.wait_submenu(page, ['Deep'])
+        self.press(page, 'ArrowLeft')
+        self.wait_submenu(page, self.LABELS)
+        self.press(page, 'ArrowRight')
+        self.wait_submenu(page, ['Deep'])
+        self.press(page, 'Escape')
+        self.wait_submenu(page, self.LABELS)
+        self.press(page, 'Escape')
+        self.wait_submenu(page, [])
+        self.assertIn('Add-on <b>menu</b>', webui_menu_labels(page), 'the menu stays')
+        click_in(page, title)
+        self.wait_submenu(page, self.LABELS)
+
+    def click_submenu(self, page, label):
+        """Clicks the item of the innermost submenu, and every menu closes."""
+        click_in(page, self.item(self.LAST_SUBMENU, label))
+        wait_for(lambda: page.eval(f'!{OPEN_MENU}'), what='the menus to close')
 
     def test_items(self):
         extension = self.load_extension(
-            manifest={'permissions': ['menus', 'bookmarks']}, background=self.BACKGROUND)
+            manifest={'permissions': ['menus', 'bookmarks'], 'icons': {'32': 'icon.png'}},
+            files={'icon.png': png(32)}, background=self.BACKGROUND)
         extension.startup()
         folder_id = extension.await_message('ready')
         page = self.open_tab('chrome://bookmarks/?id=1')
@@ -12553,13 +12620,10 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         for node in (folder, bookmark):
             wait_for(lambda node=node: page.eval(f'!!{node}'), what='the row in the bookmark manager')
 
-        self.assertEqual(open_webui_context_menu(page, folder)[-3:], self.LABELS)
+        self.assertEqual(open_webui_context_menu(page, folder)[-1], 'Add-on <b>menu</b>')
         self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], folder_id])
-        self.assertEqual(
-            page.eval(f'[...{OPEN_MENU}.querySelectorAll("button")].slice(-3)'
-                      '.map(b => [b.disabled, b.getAttribute("aria-checked")])'),
-            [[True, None], [False, 'true'], [True, None]])
-        close_webui_context_menu(page, 'Keep')
+        self.check_submenus(page)
+        self.click_submenu(page, 'Keep')
         self.assertEqual(extension.await_message('event'),
                          ['clicked', 'keep', folder_id, False, True])
         self.assertEqual(extension.await_message('event'), ['hidden'])
@@ -12567,7 +12631,7 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         # The folder tree, with Firefox's ID for the bookmark bar's folder.
         bar = find('el => el.tagName == "BOOKMARKS-FOLDER-NODE" && el.item_?.legacyId == 1')
         labels = open_webui_context_menu(page, f'{bar}.shadowRoot.querySelector("#container")')
-        self.assertEqual(labels[-3:], self.LABELS)
+        self.assertEqual(labels[-1], 'Add-on <b>menu</b>')
         self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], 'toolbar_____'])
         close_webui_context_menu(page)
         self.assertEqual(extension.await_message('event'), ['hidden'])
@@ -12576,10 +12640,29 @@ class FirefoxBookmarkManagerMenuTest(FirefoxTest):
         click_in(page, folder)
         page.eval(f'{bookmark}.dispatchEvent(new MouseEvent('
                   '"click", {ctrlKey: true, bubbles: true, composed: true}))')
-        self.assertNotIn('Keep', open_webui_context_menu(page, folder))
+        self.assertNotIn('Add-on <b>menu</b>', open_webui_context_menu(page, folder))
         close_webui_context_menu(page)
 
         self.browser.close_target(page)
+        extension.unload()
+
+    def test_side_panel(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['menus', 'bookmarks'], 'icons': {'32': 'icon.png'}},
+            files={'icon.png': png(32)}, background=self.BACKGROUND)
+        extension.startup()
+        extension.await_message('ready')
+        page = ContextMenusTest.show_bookmarks_side_panel(self)
+        labels = open_webui_context_menu(page, TOOLBAR_FOLDER_ROW)
+        self.assertEqual(labels[-1], 'Add-on <b>menu</b>')
+        self.assertEqual(extension.await_message('event'), ['shown', ['bookmark'], 'toolbar_____'])
+        self.check_submenus(page)
+        click_in(page, self.item(self.SUBMENU, 'More'))
+        self.wait_submenu(page, ['Deep'])
+        self.click_submenu(page, 'Deep')
+        self.assertEqual(extension.await_message('event'),
+                         ['clicked', 'deep', 'toolbar_____', None, True])
+        self.assertEqual(extension.await_message('event'), ['hidden'])
         extension.unload()
 
 
