@@ -5,9 +5,7 @@ The add-ons' code is Firefox's, but for these parts of the first test:
 - Firefox's test turns on its pref for HTTPS-First, dom.security.https_first,
   and expects http:// pages to load as https://. The harness turns such
   upgrades off, so they load as they are.
-- Left out: the two calls with openInReaderMode, which tabs.create() here
-  doesn't have, and tab.selected, which Chromium's tabs have and Firefox's
-  don't."""
+- Left out: tab.selected, which Chromium's tabs have and Firefox's don't."""
 
 from extension_test_utils import JS
 from firefox.head_tabs import TabsTest
@@ -65,6 +63,14 @@ class TabsCreateTest(TabsTest):
               result: { url: browser.runtime.getURL("bg/blank.html") },
             },
             {
+              create: { url: "https://example.com/", openInReaderMode: true },
+              result: {
+                url: `about:reader?url=${encodeURIComponent(
+                  "https://example.com/"
+                )}`,
+              },
+            },
+            {
               create: {},
               result: { url: "about:newtab" },
             },
@@ -111,6 +117,14 @@ class TabsCreateTest(TabsTest):
             {
               create: { url: "view-source:http://example.com/" },
               result: { url: "view-source:http://example.com/" },
+            },
+            {
+              create: { url: "http://example.com/", openInReaderMode: true },
+              result: {
+                url: `about:reader?url=${encodeURIComponent(
+                  "http://example.com/"
+                )}`,
+              },
             },
             {
               create: { muted: true },

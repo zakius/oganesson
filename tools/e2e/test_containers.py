@@ -365,6 +365,41 @@ class ContainersTest(BrowserTest):
             page.close()
         return None
 
+    def test_5a_edited_rule_and_its_subdomains_flag(self):
+        # An add-on's site association keeps its flag in another container, and
+        # is a plain rule once the user gives it other sites.
+        rule = {'url_filter': 'shop.example', 'container': 'work', 'enabled': True,
+                'include_subdomains': True}
+        self.set_pref('containers.traffic_control', [rule])
+        page = self.settings()
+        root = f"{DEEP}('settings-containers-page')?.shadowRoot"
+
+        def save(change):
+            wait_for(lambda: page.eval(f"!!{root}?.querySelector('.rule .edit')"), what='the rule')
+            page.eval(f"{root}.querySelector('.rule .edit').click()")
+            wait_for(lambda: page.eval(f"!!{root}.querySelector('#target option[value=personal]')"),
+                     what='the dialog')
+            # cr-textarea tells the page its value once it has rendered.
+            page.eval(f"""(async () => {{
+                const root = {root};
+                {change};
+                await root.querySelector('#sites').updateComplete;
+                root.querySelector('#saveRule').click();
+            }})()""")
+            wait_for(lambda: page.eval(f"!{root}.querySelector('#saveRule')"), what='the save')
+            return page.eval("chrome.settingsPrivate.getPref('containers.traffic_control')"
+                             ".then(p => p.value)")
+
+        self.assertEqual(
+            save("const target = root.querySelector('#target'); target.value = 'personal';"
+                 " target.dispatchEvent(new Event('change'))"),
+            [{**rule, 'container': 'personal'}])
+        self.assertEqual(
+            save("root.querySelector('#sites').value = '.shop.example'"),
+            [{'url_filter': '.shop.example', 'container': 'personal', 'enabled': True}])
+        self.browser.close_target(page)
+        self.set_pref('containers.traffic_control', [])
+
     def test_6_temporary_containers(self):
         first = self.new_tab_in('New temporary container')
         self.assertEqual(self.cookie(first), '')

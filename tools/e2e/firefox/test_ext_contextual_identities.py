@@ -13,6 +13,8 @@ Work, Banking and Shopping, with Firefox's cookieStoreIds,
 firefox-container-1 to -4. The
 test's own changes of containers and site associations (Firefox's
 ContextualIdentityService) are the user's, in Settings (head_containers.py).
+For containerForNavigation, a second add-on reads the cookieStoreId of the
+tab that actually loads the site. The test server uses plain HTTP.
 Firefox's test reads the colors and icons that it expects from
 ContextualIdentityService; here they are Firefox's, as constants, with the
 color codes that Firefox gives with browser.nova.enabled, which it has on.
@@ -66,6 +68,8 @@ FIREFOX_ICONS = [
 
 class ContextualIdentitiesTest(FirefoxTest):
     browser_args = (*FirefoxTest.browser_args, *EVENT_PAGE_ARGS)
+    hosts = ('example.com', 'www.example.com')
+    routes = {'/': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html>site')}
 
     def await_event(self, extension, name):
         """awaitMessage(name) for a message of the event page's listener.
@@ -337,7 +341,11 @@ class ContextualIdentitiesTest(FirefoxTest):
     );
 
     browser.test.assertDeepEq(
-      { site: "example.com", cookieStoreId: "firefox-container-1" },
+      {
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: false,
+      },
       await browser.contextualIdentities.getSiteAssociation({
         site: "example.com",
       }),
@@ -345,7 +353,11 @@ class ContextualIdentitiesTest(FirefoxTest):
     );
 
     browser.test.assertDeepEq(
-      { site: "example.com", cookieStoreId: "firefox-container-1" },
+      {
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: false,
+      },
       await browser.contextualIdentities.getSiteAssociation({
         site: "EXAMPLE.com",
       }),
@@ -388,7 +400,16 @@ class ContextualIdentitiesTest(FirefoxTest):
       "Filtering by an invalid store rejects"
     );
 
-    for (let site of ["", "example.com/path", "*.example.com"]) {
+    for (let site of [
+      "",
+      "example.com/path",
+      "*.example.com",
+      "https://example.com",
+      // eslint-disable-next-line sdl/no-insecure-url
+      "http://example.com",
+      "example.com:8080",
+      "user@example.com",
+    ]) {
       await browser.test.assertRejects(
         browser.contextualIdentities.setSiteAssociation({
           site,
@@ -403,6 +424,12 @@ class ContextualIdentitiesTest(FirefoxTest):
         `Invalid site: ${site}`,
         `${site} is rejected when getting an association`
       );
+
+      await browser.test.assertRejects(
+        browser.contextualIdentities.removeSiteAssociation({ site }),
+        `Invalid site: ${site}`,
+        `${site} is rejected when removing an association`
+      );
     }
 
     await browser.contextualIdentities.setSiteAssociation({
@@ -413,6 +440,7 @@ class ContextualIdentitiesTest(FirefoxTest):
       {
         site: "xn--bcher-kva.example",
         cookieStoreId: "firefox-container-2",
+        includeSubdomains: false,
       },
       await browser.contextualIdentities.getSiteAssociation({
         site: "bücher.example",
@@ -459,6 +487,236 @@ class ContextualIdentitiesTest(FirefoxTest):
         extension.startup()
         extension.await_finish('site_associations')
         extension.unload()
+
+    def test_04b_contextualIdentity_site_associations_subdomains(self):
+        extension = self.load_extension(
+            manifest={
+                'browser_specific_settings': {
+                    'gecko': {'id': 'site-associations-subdomains@thing.com'},
+                },
+                'permissions': ['contextualIdentities'],
+            },
+            background=JS(r'''async function background() {
+    function nextEvent() {
+      return new Promise(resolve => {
+        const listener = changeInfo => {
+          browser.contextualIdentities.onSiteAssociationChanged.removeListener(
+            listener
+          );
+          resolve(changeInfo);
+        };
+        browser.contextualIdentities.onSiteAssociationChanged.addListener(
+          listener
+        );
+      });
+    }
+
+    browser.test.onMessage.addListener(async msg => {
+      browser.test.assertEq("unset-subdomains", msg, "Expected message");
+
+      await browser.contextualIdentities.setSiteAssociation({
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+      });
+      browser.test.assertTrue(
+        (
+          await browser.contextualIdentities.getSiteAssociation({
+            site: "example.com",
+          })
+        ).includeSubdomains,
+        "Omitting the flag keeps the existing value"
+      );
+
+      let changedPromise = nextEvent();
+      await browser.contextualIdentities.setSiteAssociation({
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: false,
+      });
+      browser.test.assertDeepEq(
+        {
+          site: "example.com",
+          cookieStoreId: "firefox-container-1",
+          includeSubdomains: false,
+        },
+        await changedPromise,
+        "Changing only the flag fires an event with the new value"
+      );
+
+      await browser.test.assertRejects(
+        browser.contextualIdentities.setSiteAssociation({
+          site: "192.168.0.1",
+          cookieStoreId: "firefox-container-1",
+          includeSubdomains: true,
+        }),
+        "Site cannot include subdomains: 192.168.0.1",
+        "An IP address cannot include subdomains"
+      );
+      browser.test.assertEq(
+        null,
+        await browser.contextualIdentities.getSiteAssociation({
+          site: "192.168.0.1",
+        }),
+        "A rejected association is not stored"
+      );
+
+      browser.test.sendMessage("subdomains-unset");
+    });
+
+    let addedPromise = nextEvent();
+    await browser.contextualIdentities.setSiteAssociation({
+      site: "example.com",
+      cookieStoreId: "firefox-container-1",
+      includeSubdomains: true,
+    });
+    browser.test.assertDeepEq(
+      {
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: true,
+      },
+      await addedPromise,
+      "The add event carries the subdomains flag"
+    );
+
+    browser.test.assertDeepEq(
+      [
+        {
+          site: "example.com",
+          cookieStoreId: "firefox-container-1",
+          includeSubdomains: true,
+        },
+      ],
+      await browser.contextualIdentities.querySiteAssociations({}),
+      "Queried associations carry the subdomains flag"
+    );
+    browser.test.assertDeepEq(
+      {
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: true,
+      },
+      await browser.contextualIdentities.getSiteAssociation({
+        site: "a.www.example.com",
+      }),
+      "getSiteAssociation resolves to the parent domain association"
+    );
+    browser.test.assertEq(
+      null,
+      await browser.contextualIdentities.getSiteAssociation({
+        site: "notexample.com",
+      }),
+      "A host sharing only a suffix does not match"
+    );
+
+    await browser.contextualIdentities.setSiteAssociation({
+      site: "www.example.com",
+      cookieStoreId: "firefox-container-2",
+    });
+    browser.test.assertDeepEq(
+      {
+        site: "www.example.com",
+        cookieStoreId: "firefox-container-2",
+        includeSubdomains: false,
+      },
+      await browser.contextualIdentities.getSiteAssociation({
+        site: "www.example.com",
+      }),
+      "An exact association wins over the parent domain"
+    );
+    browser.test.assertDeepEq(
+      {
+        site: "example.com",
+        cookieStoreId: "firefox-container-1",
+        includeSubdomains: true,
+      },
+      await browser.contextualIdentities.getSiteAssociation({
+        site: "a.www.example.com",
+      }),
+      "A parent not including subdomains is skipped"
+    );
+
+    browser.test.assertDeepEq(
+      [
+        {
+          site: "www.example.com",
+          cookieStoreId: "firefox-container-2",
+          includeSubdomains: false,
+        },
+      ],
+      await browser.contextualIdentities.querySiteAssociations({
+        site: "WWW.example.com",
+      }),
+      "querySiteAssociations filters on the exact host"
+    );
+    browser.test.assertDeepEq(
+      [],
+      await browser.contextualIdentities.querySiteAssociations({
+        site: "a.www.example.com",
+      }),
+      "querySiteAssociations does not consult parent domains"
+    );
+    browser.test.assertDeepEq(
+      [],
+      await browser.contextualIdentities.querySiteAssociations({
+        site: "www.example.com",
+        cookieStoreId: "firefox-container-1",
+      }),
+      "The site and cookieStoreId filters are combined"
+    );
+    await browser.test.assertRejects(
+      browser.contextualIdentities.querySiteAssociations({ site: "" }),
+      "Invalid site: ",
+      "An invalid site filter is rejected"
+    );
+
+    await browser.contextualIdentities.removeSiteAssociation({
+      site: "www.example.com",
+    });
+
+    browser.test.sendMessage("subdomains-set");
+  }'''))
+
+        # Traffic Control may reopen a navigation in another tab. Read the
+        # store on completion, not the one returned by tabs.create().
+        observer = self.load_extension(
+            manifest={'permissions': ['tabs', 'cookies']},
+            background=JS('''function background() {
+              browser.test.onMessage.addListener(host => {
+                const url = `http://${host}/`;
+                const loaded = async (id, change, tab) => {
+                  if (change.status !== "complete" || tab.url !== url) {
+                    return;
+                  }
+                  browser.tabs.onUpdated.removeListener(loaded);
+                  await browser.tabs.remove(id);
+                  browser.test.sendMessage("store", tab.cookieStoreId);
+                };
+                browser.tabs.onUpdated.addListener(loaded);
+                browser.tabs.create({url});
+              });
+              browser.test.sendMessage("ready");
+            }'''))
+
+        def navigate(host):
+            observer.send_message(host)
+            return observer.await_message('store')
+
+        observer.startup()
+        observer.await_message('ready')
+        extension.startup()
+        extension.await_message('subdomains-set')
+        self.is_(navigate('www.example.com'), 'firefox-container-1', 'A subdomain is routed')
+
+        extension.send_message('unset-subdomains')
+        extension.await_message('subdomains-unset')
+        self.is_(navigate('www.example.com'), 'firefox-default',
+                 'The subdomain is no longer routed')
+        self.is_(navigate('example.com'), 'firefox-container-1', 'The host itself is still routed')
+
+        head_containers.remove_site_association(self, 'example.com')
+        extension.unload()
+        observer.unload()
 
     def test_05_contextualIdentity_with_permissions(self):
         background = JS(r'''async function background() {
@@ -800,6 +1058,7 @@ class ContextualIdentitiesTest(FirefoxTest):
                 'site': 'example.com',
                 # The hash of 'foobar' (dubna's FirefoxContainerStoreId()).
                 'cookieStoreId': 'firefox-container-2797395113',
+                'includeSubdomains': False,
             },
             'A new association woke the background and was delivered')
 

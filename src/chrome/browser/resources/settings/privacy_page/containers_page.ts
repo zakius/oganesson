@@ -37,6 +37,8 @@ interface TrafficRule {
   url_filter: string;
   container: string;
   enabled: boolean;
+  // Set by a Firefox add-on's site association (traffic_control.h).
+  include_subdomains?: boolean;
 }
 
 type ContainerEvent = Event&{model: {item: Container}};
@@ -533,10 +535,15 @@ export class SettingsContainersPageElement extends
 
   private onSaveRuleClick_() {
     const rules = this.rules_.map(r => ({...r}));
+    const rule = {...this.editingRule_!};
     if (this.editingRuleIndex_ < 0) {
-      rules.push({...this.editingRule_!});
+      rules.push(rule);
     } else {
-      rules[this.editingRuleIndex_] = {...this.editingRule_!};
+      // Other sites make it a rule of the user's own.
+      if (rule.url_filter !== rules[this.editingRuleIndex_].url_filter) {
+        delete rule.include_subdomains;
+      }
+      rules[this.editingRuleIndex_] = rule;
     }
     this.setRules_(rules);
     this.editingRule_ = null;

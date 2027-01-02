@@ -5053,13 +5053,29 @@ class FirefoxContextualIdentitiesTest(BrowserTest):
                 {'url_filter': 'news.example', 'container': 'work', 'enabled': True}])
             events = wait_for(lambda: (lambda e: len(e) >= 2 and e)(
                 self.background_eval('self.siteEvents')), what='the two association events')
-            self.assertEqual(events, [
-                {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'},
-                {'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'}])
+            shop = {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4',
+                    'includeSubdomains': False}
+            mail = {'site': 'mail.example', 'cookieStoreId': 'firefox-container-2',
+                    'includeSubdomains': False}
+            self.assertEqual(events, [shop, mail])
             self.assertEqual(
                 self.background_eval('browser.contextualIdentities.querySiteAssociations({})'),
-                [{'site': 'mail.example', 'cookieStoreId': 'firefox-container-2'},
-                 {'site': 'shop.example', 'cookieStoreId': 'firefox-container-4'}])
+                [mail, shop])
+            self.assertIsNone(self.background_eval(
+                "browser.contextualIdentities.getSiteAssociation({site: 'x.mail.example'})"))
+            self.assertEqual(self.background_eval('''(async () => {
+                const api = browser.contextualIdentities;
+                const site = 'mail.example';
+                await api.setSiteAssociation({site, cookieStoreId: 'firefox-container-2',
+                                              includeSubdomains: true});
+                await api.setSiteAssociation({site, cookieStoreId: 'firefox-container-1'});
+                return api.getSiteAssociation({site: 'x.mail.example'});
+            })()'''), {**mail, 'cookieStoreId': 'firefox-container-1', 'includeSubdomains': True})
+            for suffix in ('com', 'co.uk', 'github.io'):
+                result = self.background_eval(f'''browser.contextualIdentities.setSiteAssociation({{
+                    site: '{suffix}', cookieStoreId: 'firefox-container-2', includeSubdomains: true
+                }}).then(() => null, error => error.message)''')
+                self.assertEqual(result, f'Site cannot include subdomains: {suffix}')
         finally:
             self.set_pref('containers.traffic_control', original)
         self.assertFalse(self.browser.extension_errors(extension_id(self.unpacked)))
@@ -11475,6 +11491,138 @@ class FirefoxReaderModeTest(FirefoxTest):
         b'<!DOCTYPE html><title>Title</title><nav><a href="/">Navigation</a></nav>'
         b'<article><h1>Title</h1>' + (b'<p>' + b'A sentence of the article, with some words. ' * 12
                                       + b'</p>') * 4 + b'</article>'))}
+    routes['/created'] = routes['/landed'] = routes['/article']
+    routes['/moved'] = (302, {'Location': '/landed'}, b'')
+    routes['/missing'] = (404, *routes['/article'][1:])
+
+    def test_create_in_container(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs', 'cookies', 'http://example.com/*']},
+            background=JS("""async function background() {
+              const url = "http://example.com/created?a=1&b=2#part";
+              const cookieStoreId = "firefox-container-2";
+              await browser.cookies.set({url, storeId: cookieStoreId, name: "reader", value: "work"});
+              const created = new Map();
+              const changes = [];
+              browser.tabs.onCreated.addListener(tab => created.set(tab.id, tab));
+              browser.tabs.onUpdated.addListener((id, change, tab) => {
+                if (change.url) changes.push([id, change.url, tab.url, tab.isInReaderMode]);
+              });
+              for (const openInReaderMode of [false, true]) {
+                const initial = await browser.tabs.create({url, cookieStoreId, openInReaderMode});
+                const {id} = initial;
+                let tab;
+                do {
+                  await new Promise(resolve => setTimeout(resolve, 25));
+                  tab = await browser.tabs.get(id);
+                } while (tab.status !== "complete" || !created.has(id));
+                const updates = changes.filter(change => change[0] === id);
+                browser.test.sendMessage(openInReaderMode ? "reader" : "ordinary",
+                                         {initial, created: created.get(id), updates, tab});
+                if (!openInReaderMode) await browser.tabs.remove(id);
+              }
+            }"""))
+        extension.startup()
+        ordinary = extension.await_message('ordinary')
+        url = 'http://example.com/created?a=1&b=2#part'
+        self.assertEqual(ordinary['tab']['url'], url)
+        self.assertFalse(ordinary['tab']['isInReaderMode'])
+        reader = extension.await_message('reader')
+        tab = reader['tab']
+        expected = 'about:reader?url=http%3A%2F%2Fexample.com%2Fcreated%3Fa%3D1%26b%3D2%23part'
+        for initial in (reader['initial'], reader['created']):
+            self.assertEqual(initial['id'], tab['id'])
+            self.assertFalse(initial['isInReaderMode'])
+            self.assertFalse(initial['isArticle'])
+            self.assertNotIn('chrome-distiller:', str(initial))
+        self.assertEqual(reader['updates'], [[tab['id'], expected, expected, True]])
+        self.assertEqual(tab['url'], expected)
+        self.assertTrue(tab['isInReaderMode'])
+        self.assertFalse(tab['isArticle'])
+        self.assertEqual(tab['cookieStoreId'], 'firefox-container-2')
+        page = self.browser.page('chrome-distiller://')
+        text = wait_for(lambda: page.eval("document.getElementById('content')?.innerText"),
+                        what='the article in the new tab')
+        self.assertIn('A sentence of the article', text)
+        self.assertNotIn('Navigation', page.eval('document.body.innerText'))
+        self.assertEqual(self.server.requests.count('/created'), 2)
+        self.assertIn('reader=work', self.server.headers['/created'].get('Cookie', ''))
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_create_redirect_and_error(self):
+        # As in Firefox, the reader of a page that redirects gives way to the
+        # final page's reader, and only status 200 gives an article.
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS("""async function background() {
+              const changes = [];
+              browser.tabs.onUpdated.addListener((id, change) => {
+                if (change.url) changes.push([id, change.url]);
+              });
+              browser.test.onMessage.addListener(async (path, last) => {
+                const url = `http://example.com/${path}`;
+                const {id} = await browser.tabs.create({url, openInReaderMode: true});
+                let tab;
+                do {
+                  await new Promise(resolve => setTimeout(resolve, 25));
+                  tab = await browser.tabs.get(id);
+                } while (tab.status !== "complete" || !tab.url.endsWith(last));
+                browser.test.sendMessage("urls", {
+                  urls: changes.filter(change => change[0] === id).map(change => change[1]),
+                  isInReaderMode: tab.isInReaderMode});
+              });
+              browser.test.sendMessage("ready");
+            }"""))
+        extension.startup()
+        extension.await_message('ready')
+        reader = 'about:reader?url=http%3A%2F%2Fexample.com%2F'
+        content = "document.getElementById('content')?.innerText"
+
+        extension.send_message('moved', 'landed')
+        self.assertEqual(extension.await_message('urls'),
+                         {'urls': [reader + 'moved', reader + 'landed'], 'isInReaderMode': True})
+        page = self.browser.page('chrome-distiller://')
+        text = wait_for(lambda: page.eval(content), what='the article of the final page')
+        self.assertIn('A sentence of the article', text)
+        self.assertEqual(page.eval('history.length'), 1)
+        self.assertEqual(self.server.requests.count('/landed'), 1)
+        self.browser.close_target(page)
+
+        extension.send_message('missing', 'missing')
+        self.assertEqual(extension.await_message('urls'),
+                         {'urls': [reader + 'missing'], 'isInReaderMode': True})
+        page = self.browser.page('chrome-distiller://')
+        text = wait_for(lambda: page.eval(content), what='the error')
+        self.assertNotIn('A sentence of the article', text)
+        self.browser.close_target(page)
+        extension.unload()
+
+    def test_create_options(self):
+        extension = self.load_extension(
+            manifest={'permissions': ['tabs']},
+            background=JS("""async function background() {
+              const create = options => browser.tabs.create({...options, openInReaderMode: true});
+              const tab = await create({});
+              await browser.tabs.remove(tab.id);
+              const error = options => create(options).then(() => null, e => e.message);
+              const url = "https://example.com/";
+              browser.test.sendMessage("result", [
+                tab.isInReaderMode,
+                await error({url: "about:addons"}),
+                await error({url, discarded: true}),
+                await error({url, discarded: true, active: true}),
+                await error({url, discarded: true, pinned: true}),
+                await error({url, title: "title"}),
+              ]);
+            }"""))
+        extension.startup()
+        self.assertEqual(extension.await_message('result'), [
+            False, 'Illegal URL: about:addons', 'Cannot create a discarded new tab or "about" urls.',
+            'Active tabs cannot be created and discarded.',
+            'Pinned tabs cannot be created and discarded.',
+            'Title may only be set for discarded tabs.'])
+        extension.unload()
 
     def test_toggle(self):
         extension = self.load_extension(

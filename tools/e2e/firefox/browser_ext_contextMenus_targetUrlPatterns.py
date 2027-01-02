@@ -136,6 +136,7 @@ TEST_SCRIPT = JS('''async function testScript() {
 
 
 class ContextMenusTargetUrlPatternsTest(head.ContextMenuTest):
+    host_rules = ('MAP example.com ~NOTFOUND',)
 
     def test_01_unsupported_schemes(self):
         extension = self.load_extension(
@@ -219,3 +220,61 @@ class ContextMenusTargetUrlPatternsTest(head.ContextMenuTest):
     # targetUrlPatterns is not set.
     def test_03_invalid_http_url_without_pattern(self):
         self.link_menu_without_target_url_patterns('http://')
+
+    def video_with_target_url_patterns(self, use_media_source, expected_ids):
+        pattern = self.load_extension(
+            manifest={'permissions': ['contextMenus']},
+            background=JS('''function patternBackground() {
+    browser.contextMenus.onShown.addListener(info => {
+      browser.test.sendMessage("pattern_shown", info.menuIds);
+    });
+    browser.contextMenus.create(
+      {
+        id: "pattern",
+        contexts: ["video"],
+        title: "Item with targetUrlPatterns",
+        targetUrlPatterns: ["<all_urls>", "blob:*"],
+      },
+      () => browser.test.sendMessage("pattern_created")
+    );
+  }'''))
+        plain = self.load_extension(
+            manifest={'permissions': ['contextMenus']},
+            background=JS('''function plainBackground() {
+    browser.contextMenus.onShown.addListener(info => {
+      browser.test.sendMessage("plain_shown", info.menuIds);
+    });
+    browser.contextMenus.create(
+      {
+        id: "plain",
+        contexts: ["video"],
+        title: "Item without targetUrlPatterns",
+      },
+      () => browser.test.sendMessage("plain_created")
+    );
+  }'''))
+        pattern.startup()
+        pattern.await_message('pattern_created')
+        plain.startup()
+        plain.await_message('plain_created')
+
+        src = ('URL.createObjectURL(new MediaSource())' if use_media_source
+               else "'https://example.com/video.webm'")
+        page = self.open_tab('data:text/html,<video id="video" width="320" height="180"></video>'
+                             f'<script>video.src = {src};</script>')
+        head.open_context_menu(self, page, '#video')
+        self.is_(pattern.await_message('pattern_shown'), expected_ids,
+                 'Expected items of the extension with targetUrlPatterns')
+        self.is_(plain.await_message('plain_shown'), ['plain'],
+                 'Expected items of the extension without targetUrlPatterns')
+        head.close_context_menu(self)
+        self.browser.close_target(page)
+        pattern.unload()
+        plain.unload()
+
+    def test_04_targetUrlPatterns_video_with_srcUrl(self):
+        self.video_with_target_url_patterns(False, ['pattern'])
+
+    def test_05_targetUrlPatterns_video_without_srcUrl(self):
+        # A MediaSource URL has no backing Blob, so Firefox leaves srcUrl empty.
+        self.video_with_target_url_patterns(True, [])

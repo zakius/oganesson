@@ -47,7 +47,8 @@ MEMBERS = ['runtime.getBrowserInfo', 'runtime.getContexts', 'runtime.getDocument
            'browserAction.setBadgeTextColor', 'browserAction.getUserSettings',
            'browserAction.isEnabled', 'privacy.network.peerConnectionEnabled', 'theme', 'menus',
            'contentScripts', 'userScripts', 'storage.session', 'scripting', 'browserSettings',
-           'contextualIdentities', 'commands.update', 'commands.reset', 'commands.onChanged',
+           'contextualIdentities', 'contextualIdentities.setSiteAssociation',
+           'contextualIdentities.querySiteAssociations', 'commands.update', 'commands.reset', 'commands.onChanged',
            'commands.openShortcutSettings', 'tabs.moveInSuccession',
            'sessions.forgetClosedTab', 'sessions.forgetClosedWindow', 'sessions.getTabValue',
            'sessions.getWindowValue', 'sessions.removeTabValue', 'sessions.removeWindowValue',
@@ -83,6 +84,10 @@ CALLS = {
     'runtime.setUninstallURL null': 'chrome.runtime.setUninstallURL(null)',
     'extension.getViews sidebar': "chrome.extension.getViews({type: 'sidebar'})",
     'cookies.getAll firstPartyDomain': 'chrome.cookies.getAll({firstPartyDomain: null})',
+    'tabs.create openInReaderMode true':
+        'chrome.tabs.create({openInReaderMode: true, active: false})',
+    'tabs.create openInReaderMode false':
+        'chrome.tabs.create({openInReaderMode: false, active: false})',
     'tabs.create discarded': "chrome.tabs.create({url: 'about:blank', discarded: true})",
     'tabs.update successorTabId': 'chrome.tabs.update({successorTabId: -1})',
 
@@ -330,6 +335,9 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
             self.assertEqual(page.eval(f'document.documentElement.getAttribute({attribute.replace("dump-", "draw-")})'),
                              expected, folder.name)
         self.assertEqual(page.eval('typeof dump'), 'undefined')
+        for api in ('chrome', 'browser'):
+            self.assertEqual(page.eval(f'typeof window.{api}?.tabs?.create'), 'undefined')
+            self.assertEqual(page.eval(f'typeof window.{api}?.contextualIdentities'), 'undefined')
         self.assertEqual(page.eval(f'''new Promise(resolve => {{
             const script = URL.createObjectURL(new Blob([{json.dumps(WORKER)}]));
             new Worker(script).onmessage = event => resolve(event.data);
