@@ -600,7 +600,8 @@ class Extension:
                 page.eval(expression, gesture=False)
             finally:
                 page.close()
-        elif not ours and target['type'] in ('page', 'iframe'):
+        elif (not ours and target['type'] in ('page', 'iframe')
+              and self.can_have_content_scripts()):
             page = Page(target)
             try:
                 for context in self.content_script_contexts(page):
@@ -612,6 +613,13 @@ class Extension:
                             raise
             finally:
                 page.close()
+
+    def can_have_content_scripts(self):
+        """Whether the manifest names a site or activeTab. Without this check,
+        each message would wait for every tab that hasn't loaded, such as a
+        restored one (content_script_contexts())."""
+        manifest = json.dumps(self.manifest)
+        return any(access in manifest for access in ('://', '<all_urls>', 'activeTab'))
 
     def content_script_contexts(self, page):
         """The add-on's content scripts' worlds in `page`'s frames: Runtime.enable

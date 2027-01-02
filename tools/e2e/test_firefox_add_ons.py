@@ -10711,21 +10711,25 @@ class FirefoxSessionValuesTest(FirefoxTest):
                 const tab = (await closed()).find(s => s.url?.endsWith(`?${query}`));
                 return (await restore(tab)).tab;
             },
-            async window() {
+            async closeWindow(query, length) {
                 const {id, tabs} = await browser.windows.create(
-                    {url: ["http://example.com/?window1", "http://example.com/?window2"]});
+                    {url: [`http://example.com/?${query}`, "http://example.com/?second"]});
                 let loaded;
                 do {
                     await new Promise(resolve => setTimeout(resolve, 100));
                     loaded = await browser.tabs.query({windowId: id, status: "complete"});
                 } while (loaded.filter(t => t.url.startsWith("http:")).length < 2);
                 await browser.sessions.setTabValue(tabs[0].id, "tab", "in a window");
-                await browser.sessions.setWindowValue(id, "window", "closed");
+                await browser.sessions.setWindowValue(id, "window", "c".repeat(length));
                 await browser.windows.remove(id);
                 while ((await browser.windows.getAll()).some(w => w.id == id)) {
                     await new Promise(resolve => setTimeout(resolve, 100));
                 }
-                return restore((await closed())[0]);
+            },
+            async reopenWindow(query) {
+                const {tab, window} = await restore((await closed()).find(
+                    s => s.tabs?.some(t => t.url.endsWith(`?${query}`))));
+                return {tab, window: window == "c".repeat(window?.length) && window.length};
             },
         };
         browser.test.onMessage.addListener(async (action, ...args) => {
@@ -10755,14 +10759,16 @@ class FirefoxSessionValuesTest(FirefoxTest):
                     'window': [1, None, 'x']}
         self.run_action(extension, 'set', self.LONG)
         self.assertEqual(self.run_action(extension, 'get'), expected)
-        self.assertEqual(self.run_action(extension, 'window'),
-                         {'tab': 'in a window', 'window': 'closed'})
+        self.run_action(extension, 'closeWindow', 'window1', 6)
+        self.assertEqual(self.run_action(extension, 'reopenWindow', 'window1'),
+                         {'tab': 'in a window', 'window': 6})
 
         for query in ('forgotten', 'reopened'):
             self.open_tab(f'http://example.com/?{query}')
             self.run_action(extension, 'closeTab', query, query)
         self.run_action(extension, 'forget', 'forgotten')
         self.assertNotIn('http://example.com/?forgotten', self.run_action(extension, 'closed'))
+        self.run_action(extension, 'closeWindow', 'window2', self.LONG)
 
         self.restart_browser()
         extension.await_message('ready')
@@ -10771,6 +10777,9 @@ class FirefoxSessionValuesTest(FirefoxTest):
         self.assertIn('http://example.com/?reopened', closed)
         self.assertNotIn('http://example.com/?forgotten', closed)
         self.assertEqual(self.run_action(extension, 'reopen', 'reopened'), 'reopened')
+        # A window closed before the restart (dubna#544).
+        self.assertEqual(self.run_action(extension, 'reopenWindow', 'window2'),
+                         {'tab': 'in a window', 'window': self.LONG})
         extension.unload()
 
 
@@ -11172,6 +11181,18 @@ class FirefoxFindTest(FirefoxTest):
                   b'<!DOCTYPE html><style>* {margin: 0; font: 20px/20px monospace}</style>'
                   b'<p>needle one</p><div style="height: 3000px"></div><p>a Needle two</p>'),
         '/framed': (200, {'Content-Type': 'text/html'}, b'<!DOCTYPE html><p>needle framed</p>'),
+        '/fields': (200, {'Content-Type': 'text/html; charset=utf-8'}, """<!DOCTYPE html>
+            <style>* {font: 20px/20px monospace}</style>
+            <p>first needle</p>
+            <x-card><template shadowrootmode="open">
+              <p>shadow needle <slot></slot><span>own</span></p></template>slotted needle</x-card>
+            <input value="a needle in text"><input type="email" value="needle@example.com">
+            <input type="password" value="needle"><input placeholder="needle">
+            <div style="height: 3000px"></div>
+            <textarea rows="4">old</textarea><p>last needle</p>
+            <p>Łódź – smørrebrød, it’s</p>
+            <script>document.querySelector("textarea").value = "two\\nneedle lines"</script>
+            """.encode()),
     }
     HIGHLIGHTED = "[...(CSS.highlights.get('firefox-add-on-find') || [])].map(String)"
 
@@ -11228,6 +11249,55 @@ class FirefoxFindTest(FirefoxTest):
         page.wait_loaded('http://example.com/page')
         wait_for(lambda: find('highlightResults') == 'no search results to highlight',
                  what='the matches to go with the page')
+        extension.unload()
+        self.browser.close_target(page)
+
+    def test_fields_and_shadow_trees(self):
+        """Text in form fields and open shadow trees (dubna#554)."""
+        page = self.open_tab('http://example.com/fields')
+        extension, find = self.finder()
+        result = find('find', 'needle', {'includeRectData': True, 'includeRangeData': True})
+        # Not the password or the placeholder.
+        self.assertEqual(result['count'], 7)
+        offsets = [match['startOffset'] for match in result['rangeData']]
+        self.assertEqual(offsets, [6, 7, 8, 2, 0, 4, 5])
+        nodes = page.eval("""(() => {
+          const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+          const texts = [];
+          while (walker.nextNode()) texts.push(walker.currentNode.data);
+          return texts;
+        })()""")
+        positions = [match['startTextNodePos'] for match in result['rangeData']]
+        self.assertEqual([nodes[position] for position in (positions[0], positions[2], positions[6])],
+                         ['first needle', 'slotted needle', 'last needle'])
+        for index in (1, 3, 4, 5):
+            self.assertEqual(positions[index], len(nodes) - 1)
+        field = page.eval("""(() => {
+          const {top, bottom} = document.querySelector('textarea').getBoundingClientRect();
+          return [top + scrollY, bottom + scrollY];
+        })()""")
+        rects = result['rectData'][5]['rectsAndTexts']
+        self.assertEqual(rects['textList'], ['needle'])
+        self.assertGreater(rects['rectList'][0]['top'], field[0] + 15)  # Its second line.
+        self.assertLess(rects['rectList'][0]['bottom'], field[1])
+
+        find('highlightResults')
+        # All but the email field, whose text no range can be in.
+        self.assertEqual(page.eval("CSS.highlights.get('firefox-add-on-find').size"), 6)
+        self.assertGreater(page.eval("""(() => {
+          const {top, left} = document.querySelector('input').getBoundingClientRect();
+          return CSS.highlights.highlightsFromPoint(left + 40, top + 12).length;
+        })()"""), 0)
+        find('highlightResults', {'rangeIndex': 5})
+        self.assertGreater(page.eval('scrollY'), 1500)
+        find('highlightResults', {'rangeIndex': 1})
+        self.assertLess(page.eval('scrollY'), 500)
+
+        for text, count in {'two needle': 1, 'needle slotted': 0, 'needle own': 1,
+                            'lodz - smorrebrod': 1, "it's": 1}.items():
+            with self.subTest(text=text):
+                self.assertEqual(find('find', text)['count'], count)
+        self.assertEqual(find('find', 'lodz', {'matchDiacritics': True})['count'], 0)
         extension.unload()
         self.browser.close_target(page)
 
@@ -12058,6 +12128,14 @@ class FirefoxRedeclaredTopTest(FirefoxTest):
               await run("var count = (window.count || 0) + 1; throw new Error('own error');")
                 .catch(() => {});
               browser.test.assertDeepEq([1], await run("count"), "the script that threw ran once");
+              // No result is undefined, and only null is null (dubna#545).
+              const kinds = async code => (await run(code)).map(
+                result => result === undefined ? "undefined" : JSON.stringify(result));
+              browser.test.assertDeepEq(["undefined"], await kinds("undefined"), "undefined");
+              browser.test.assertDeepEq(["undefined"], await kinds("var unused = 1;"), "no result");
+              browser.test.assertDeepEq(["null"], await kinds("null"), "null");
+              browser.test.assertDeepEq(['{"a":null}'], await kinds("({a: null, b: undefined})"),
+                                        "inside an object");
               await browser.tabs.remove(id);
               browser.test.notifyPass("executed");
             }"""))
