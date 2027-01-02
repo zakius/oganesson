@@ -10,7 +10,6 @@ What differs from Firefox's test:
 - An error's stack has the engine's own form, and only Gecko's errors have a
   fileName. So the test looks for the function and the add-on's address in the
   stack.
-- The errors of a worldId are Chromium's.
 - browser.runtime of a user script has more members than connect() and
   sendMessage() here, so the test looks only for these.
 - Left out: connect(null, ...), a null in place of the extension ID.
@@ -152,7 +151,7 @@ class UserScriptsExecuteWorldTest(MochitestTest):
           js: [{ code: "'Unexpected execution';" }],
           worldId: "_RESERVED_WORLD_IDENTIFIER",
         }),
-        "World IDs beginning with '_' are reserved.",
+        "Invalid worldId: _RESERVED_WORLD_IDENTIFIER",
         "execute should throw when a reserved worldId is passed"
       );
 
@@ -163,7 +162,7 @@ class UserScriptsExecuteWorldTest(MochitestTest):
           js: [{ code: "'Unexpected execution';" }],
           worldId: oversizedWorldId,
         }),
-        "World IDs must be at most 256 characters.",
+        `Invalid worldId: ${oversizedWorldId}`,
         "execute should throw when the worldId exceeds the character limit"
       );
 

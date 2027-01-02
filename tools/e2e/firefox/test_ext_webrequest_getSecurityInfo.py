@@ -1,10 +1,9 @@
 """Port of Firefox's
 toolkit/components/extensions/test/mochitest/test_ext_webrequest_getSecurityInfo.html.
 
-The add-on's code is Firefox's, but for two properties of the result: Chromium
-doesn't tell whether a host's keys are pinned (hpkp) or whether the host's
-address came over a private DNS (usedPrivateDns), so getSecurityInfo() leaves
-them out. mochitest's hosts are local servers here (head_mochitest.py).
+The add-on's code is Firefox's, but for one property of the result: Chromium
+doesn't tell whether the host's address came over a private DNS
+(usedPrivateDns), so getSecurityInfo() leaves it out. mochitest's hosts are local servers here (head_mochitest.py).
 
 Left out: test_getSecurityInfo_without_permission. Its add-on is Manifest V3,
 which has no blocking webRequest here yet, and it takes back a host permission
@@ -83,6 +82,7 @@ class WebRequestGetSecurityInfoTest(MochitestTest):
           isExtendedValidation: false,
           certificateTransparencyStatus: "not_applicable",
           hsts: false,
+          hpkp: false,
           usedEch: false,
           usedDelegatedCredentials: false,
           usedOcsp: false,
