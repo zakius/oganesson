@@ -267,6 +267,7 @@ PASTE_PAGE = b'''<!doctype html><input id="code"><script>
     callable: Object.assign(make.bind(null), {viaCall: call, viaApply: apply}),
     date: Object.assign(new Date(0), {toISOString: make}),
     options: Object.defineProperty({}, "detail", {get: make}),
+    init: Object.defineProperty({}, "bubbles", {get: make}),
   };
 </script>'''
 
@@ -279,7 +280,11 @@ class PasteEventTest(FirefoxTest):
 
     Every expected value is what Firefox 162 gives for the same page and add-on, but for the
     page's own event, whose clipboardData has the text in Firefox, and a `clipboardData` that the
-    add-on gives, which Firefox ignores."""
+    add-on gives, which Firefox ignores.
+
+    The page's constructor makes Firefox's event only when the script itself calls it, in
+    CallView() of firefox_membrane.cc. Without that hook test_data_and_data_type and
+    test_clipboard_data fail for it."""
 
     hosts = ('example.com',)
     routes = {'/': (200, HTML, PASTE_PAGE)}
@@ -346,7 +351,6 @@ class PasteEventTest(FirefoxTest):
                                   for name in uses})
 
     def test_page_s_bound_functions(self):
-        """Needs the membrane of dubna#534, which makes the page the caller of what a view runs."""
         self.check_lures({
             'bound': 'lures.make()', 'nested': 'lures.nested()', 'constructor': 'new lures.Bound()',
             'getter': 'lures.accessor.x', 'setter': 'lures.accessor.x = 1',
@@ -354,14 +358,16 @@ class PasteEventTest(FirefoxTest):
             'applyTrap': 'lures.proxied()'})
 
     def test_page_s_bound_functions_in_native_ones(self):
-        """The script calls one of the browser's functions, which runs the page's bound one. Needs
-        more than dubna#534, whose membrane takes every call of a native function for the
-        script's own (IsBrowsersFunction() in firefox_membrane.cc)."""
+        """The script calls one of the browser's functions, which runs the page's bound one. The
+        page's constructor makes Chromium's event here, whoever calls it, and since dubna#534 the
+        membrane names the page as the caller too."""
         self.check_lures({
             'call': 'lures.make.call(null)', 'apply': 'lures.make.apply(null)',
             'callMethod': 'lures.callable.viaCall()', 'applyMethod': 'lures.callable.viaApply()',
             'toJSON': 'lures.date.toJSON()',
-            'options': 'new page.CustomEvent("x", lures.options).detail'})
+            'options': 'new page.CustomEvent("x", lures.options).detail',
+            # The script's own call, which gives Firefox's event, reads the page's getter.
+            'init': '(new page.ClipboardEvent("x", lures.init), null)'})
 
     def test_clipboard_data(self):
         result, _ = self.run_content_script('''() => {

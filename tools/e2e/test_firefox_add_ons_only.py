@@ -359,6 +359,14 @@ class FirefoxAddOnsOnlyTest(BrowserTest):
         self.assertEqual(
             self.paste_in_content_script(page, extension_id(self.chrome)), CHROMIUM_PASTE)
         self.assertEqual(json.loads(page.eval(PASTE)), CHROMIUM_PASTE)
+        # The constructor of a frame that is gone.
+        self.assertEqual(page.eval(f"""(() => {{
+          const frame = document.createElement('iframe');
+          document.documentElement.append(frame);
+          const {{ClipboardEvent}} = frame.contentWindow;
+          frame.remove();
+          return {PASTE};
+        }})()"""), page.eval(PASTE))
 
     def test_url_isolation(self):
         for folder in (self.firefox, self.chrome):
