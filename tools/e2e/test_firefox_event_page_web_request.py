@@ -135,7 +135,7 @@ class EventPageWebRequestTest(FirefoxTest):
         stops, and the request goes on."""
         extension = self.load(JS('''() => {
           browser.webRequest.onBeforeRequest.addListener(
-            () => new Promise(() => {}), {urls: ["http://example.com/slow"]}, ["blocking"]);
+            () => globalThis.pending = new Promise(() => {}), {urls: ["http://example.com/slow"]}, ["blocking"]);
           browser.test.sendMessage("started");
         }'''))
         page = self.open()
@@ -174,28 +174,38 @@ class EventPageWebRequestTest(FirefoxTest):
             extension.await_message('suspends')
             self.assertEqual(self.fetch(page, path), answer)
             extension.await_message('stays')
-        # It never started again.
-        self.assertTrue(self.runs(extension))
+        # unload() would fail for the "started" of a page that started again.
         extension.await_message('suspends')
         extension.terminate_background()
         extension.unload()
 
     def test_tab_with_the_same_listener(self):
         """A tab of the add-on that adds the same listener while the page is
-        stopped doesn't take its place."""
-        listener = '''browser.webRequest.onBeforeRequest.addListener(
-            () => ({cancel: true}), {urls: ["http://example.com/blocked"]}, ["blocking"]);'''
-        extension = self.load(JS('() => {' + listener + 'browser.test.sendMessage("started"); }'),
+        stopped doesn't take its place, and each of the two gets a request
+        once."""
+        listener = '''const where = location.pathname.split("/").pop();
+          browser.webRequest.onBeforeRequest.addListener(async ({url}) => {
+            browser.test.sendMessage("seen", where);
+            await new Promise(resolve => setTimeout(resolve, 300));
+            return {cancel: true};
+          }, {urls: ["http://example.com/blocked"]}, ["blocking"]);
+          browser.test.sendMessage(where == "tab.html" ? "tab" : "started");'''
+        extension = self.load(JS('() => {' + listener + '}'),
                               files={'tab.html': '<script src="tab.js"></script>', 'tab.js': listener})
         page = self.open()
         extension.terminate_background()
         tab = self.open_tab(f'chrome-extension://{extension.id}/tab.html')
+        extension.await_message('tab')
         self.assertEqual(self.fetch(page, 'blocked'), 'failed')
         extension.await_message('started')
+        seen = {extension.await_message('seen') for _ in range(2)}
+        self.assertEqual(len(seen), 2, seen)
         self.browser.close_target(tab)
         extension.terminate_background()
         self.assertEqual(self.fetch(page, 'blocked'), 'failed')
         extension.await_message('started')
+        extension.await_message('seen')
+        # unload() fails for a message that nothing awaited.
         extension.unload()
 
     def test_removed_after_a_restart(self):

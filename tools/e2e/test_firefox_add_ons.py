@@ -11257,7 +11257,10 @@ class FirefoxResponseFilterTest(FirefoxTest):
         extension = self.load_extension(manifest=self.manifest, background=JS("""function () {
             browser.webRequest.onBeforeRequest.addListener(({requestId}) => {
               const filter = browser.webRequest.filterResponseData(requestId);
-              filter.onstart = () => filter.disconnect();
+              filter.onstart = () => {
+                filter.disconnect();
+                browser.test.sendMessage("filtered");
+              };
             }, {urls: ["http://example.com/?*"]}, ["blocking"]);
           }"""))
         extension.startup()
@@ -11269,6 +11272,8 @@ class FirefoxResponseFilterTest(FirefoxTest):
               }
             })(); 0""")
         wait_for(lambda: page.eval('ended') == 400, what='every response to end')
+        for _ in range(400):
+            extension.await_message('filtered')
         self.browser.close_target(page)
         extension.unload()
 

@@ -179,7 +179,7 @@ class CustomElementsTest(FirefoxTest):
         """An element's internals, with its closed shadow root, are the
         script's alone. The page's own elements are as ever."""
         result, page = self.run_in_page('''
-            let internals;
+            let internals, reset = false;
             class FormElement extends HTMLElement {
               static formAssociated = true;
               constructor() {
@@ -190,7 +190,7 @@ class CustomElementsTest(FirefoxTest):
                 internals ??= this.attachInternals();
                 internals.setFormValue("value");
               }
-              formResetCallback() { browser.test.sendMessage("reset"); }
+              formResetCallback() { reset = true; }
             }
             customElements.define("form-el", FormElement);
             const form = document.createElement("form");
@@ -199,7 +199,7 @@ class CustomElementsTest(FirefoxTest):
             document.body.append(form, document.createElement("form-el"));
             const value = new FormData(form).get("field");
             form.reset();
-            return [value, internals.shadowRoot.textContent, internals.form === form];
+            return [value, internals.shadowRoot.textContent, internals.form === form, reset];
         ''', '''(() => {
             const attempt = f => { try { return String(f()); } catch (e) { return e.name; } };
             return [
@@ -209,12 +209,12 @@ class CustomElementsTest(FirefoxTest):
               document.querySelector("#form form-el").shadowRoot,
             ];
         })()''')
-        self.assertEqual(result, ['value', 'hidden', True])
+        self.assertEqual(result, ['value', 'hidden', True, True])
         self.assertEqual(page, ['NotSupportedError', 'NotSupportedError',
                                 '[object ElementInternals]', None])
 
     def test_constructor_that_throws(self):
-        """The page doesn't see the script's error."""
+        """The page that makes the element doesn't see the script's error."""
         result, page = self.run_in_page('''
             const script = document.createElement("script");
             script.textContent = `window.errors = [];
@@ -225,9 +225,13 @@ class CustomElementsTest(FirefoxTest):
             });
             const made = document.createElement("bad-el");
             return [made instanceof HTMLUnknownElement, made.localName];
-        ''', 'errors')
+        ''', '''(() => {
+            const made = document.createElement("bad-el");
+            document.body.insertAdjacentHTML("beforeend", "<bad-el></bad-el>");
+            return [made instanceof HTMLUnknownElement, errors];
+        })()''')
         self.assertEqual(result, [True, 'bad-el'])
-        self.assertEqual(page, [])
+        self.assertEqual(page, [True, []])
 
     def test_waits_for_each_other(self):
         """A promise of whenDefined() stays in the world that asked."""
